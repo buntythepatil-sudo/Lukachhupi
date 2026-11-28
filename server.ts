@@ -50,10 +50,11 @@ const MIN_PLAYERS_TO_START = 2;
 const MATCH_DURATION_SECONDS = 180;
 const HEADSTART_SECONDS = 12;
 const SERVER_TAG_RANGE = 3.95; // Slight latency tolerance above client 3.25m tag range
-const SERVER_TAG_MAX_DY = 2.35; // Prevent tagging players on a different floor/roof
+const SERVER_TAG_MAX_DY = 1.65; // Prevent tagging players on a different floor/terrace/roof
 const SERVER_TAG_COOLDOWN_MS = 250; // Prevent duplicate simultaneous tag bursts
 const SERVER_MAX_MOVE_SPEED = 11.5; // m/s upper bound for anti-teleport clamping
 const SERVER_SLAP_RANGE = 3.4; // Proximity tolerance for playful hider-to-hider slap
+const SERVER_SLAP_MAX_DY = 1.35; // Prevent slapping players on a different floor/terrace
 const HIDER_SLAP_COOLDOWN_MS = 1500;
 const MIN_VERIFIED_ONLINE_MATCH_MS = 15_000;
 const LOBBY_DISCONNECT_GRACE_MS = 8_000;
@@ -92,6 +93,7 @@ const ALLOWED_ANIM_STATES = new Set<CharacterAnimState>([
   'hide_cover',
   'counting_eyes_closed',
   'tag_lunge',
+  'ring_bell',
   'caught_funny',
   'showcase',
   'handshake',
@@ -111,6 +113,7 @@ const ALLOWED_EXPRESSIONS = new Set<FacialExpression>([
   'happy',
   'laughing',
   'excited',
+  'nervous',
   'fear',
   'surprise',
   'sad',
@@ -119,6 +122,7 @@ const ALLOWED_EXPRESSIONS = new Set<FacialExpression>([
 ]);
 
 const SERVER_HANDSHAKE_RANGE = 3.5;
+const SERVER_HANDSHAKE_MAX_DY = 1.35;
 const HANDSHAKE_COOLDOWN_MS = 2200;
 
 const MAX_CHAT_HISTORY = 40;
@@ -1620,6 +1624,49 @@ export function createMultiplayerHub(
       if (Math.abs(dy) > maxDy) {
         nextY = prevY + Math.sign(dy) * maxDy;
       }
+      if (nextY < 0) nextY = 0;
+
+      // Server-authoritative circular arena boundary clamp
+      const radialDist = Math.hypot(nextX, nextZ);
+      if (radialDist > maxR && radialDist > 0.001) {
+        const scale = maxR / radialDist;
+        nextX *= scale;
+        nextZ *= scale;
+      }
+
+      // Server-side same-floor player-to-player solid body separation (prevents 10-player stacking/overlap)
+      const SERVER_PLAYER_MIN_SEP = 0.68;
+      const SERVER_PLAYER_VERT_SEP = 1.38;
+      for (const other of room.players.values()) {
+        if (other.id === player.id) continue;
+        if (other.role === 'hider' && other.caught) continue;
+        if (Math.abs(nextY - other.y) >= SERVER_PLAYER_VERT_SEP) continue;
+        const odx = nextX - other.x;
+        const odz = nextZ - other.z;
+        const odSq = odx * odx + odz * odz;
+        if (odSq < SERVER_PLAYER_MIN_SEP * SERVER_PLAYER_MIN_SEP) {
+          if (odSq > 1e-6) {
+            const od = Math.sqrt(odSq);
+            const push = SERVER_PLAYER_MIN_SEP - od;
+            nextX += (odx / od) * push;
+            nextZ += (odz / od) * push;
+          } else {
+            // Deterministic fallback separation when coordinates coincide exactly
+            const seed = (player.id.charCodeAt(0) + other.id.charCodeAt(0)) % 12;
+            const angle = (seed / 12) * Math.PI * 2;
+            nextX += Math.cos(angle) * SERVER_PLAYER_MIN_SEP;
+            nextZ += Math.sin(angle) * SERVER_PLAYER_MIN_SEP;
+          }
+        }
+      }
+
+      // Re-clamp to world boundary after player separation
+      const postSepDist = Math.hypot(nextX, nextZ);
+      if (postSepDist > maxR && postSepDist > 0.001) {
+        const scale = maxR / postSepDist;
+        nextX *= scale;
+        nextZ *= scale;
+      }
 
       player.x = nextX;
       player.y = nextY;
@@ -1763,7 +1810,7 @@ export function createMultiplayerHub(
         ) {
           const d = Math.hypot(candidate.x - player.x, candidate.z - player.z);
           const dy = Math.abs(candidate.y - player.y);
-          if (d <= SERVER_SLAP_RANGE && dy <= SERVER_TAG_MAX_DY) {
+          if (d <= SERVER_SLAP_RANGE && dy <= SERVER_SLAP_MAX_DY) {
             target = candidate;
           }
         }
@@ -1780,7 +1827,7 @@ export function createMultiplayerHub(
           }
           const d = Math.hypot(candidate.x - player.x, candidate.z - player.z);
           const dy = Math.abs(candidate.y - player.y);
-          if (d <= bestDist && dy <= SERVER_TAG_MAX_DY) {
+          if (d <= bestDist && dy <= SERVER_SLAP_MAX_DY) {
             bestDist = d;
             target = candidate;
           }
@@ -1825,7 +1872,7 @@ export function createMultiplayerHub(
         ) {
           const d = Math.hypot(candidate.x - player.x, candidate.z - player.z);
           const dy = Math.abs(candidate.y - player.y);
-          if (d <= SERVER_HANDSHAKE_RANGE && dy <= SERVER_TAG_MAX_DY) {
+          if (d <= SERVER_HANDSHAKE_RANGE && dy <= SERVER_HANDSHAKE_MAX_DY) {
             target = candidate;
           }
         }
@@ -1842,7 +1889,7 @@ export function createMultiplayerHub(
           }
           const d = Math.hypot(candidate.x - player.x, candidate.z - player.z);
           const dy = Math.abs(candidate.y - player.y);
-          if (d <= bestDist && dy <= SERVER_TAG_MAX_DY) {
+          if (d <= bestDist && dy <= SERVER_HANDSHAKE_MAX_DY) {
             bestDist = d;
             target = candidate;
           }

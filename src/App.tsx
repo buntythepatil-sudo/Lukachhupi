@@ -63,6 +63,7 @@ import {
 import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
 import { TouchJoystick } from './components/TouchJoystick';
+import { WhatsAppInviteButton } from './components/WhatsAppInviteButton';
 import { auth, googleProvider } from './firebase';
 import { createDefaultAudioSettings } from './game/audioEngine';
 import {
@@ -1498,6 +1499,7 @@ export default function App() {
     setShowScoreboard(false);
     setShowCameraSettings(false);
     setShowAudioSettings(false);
+    setShowSpectatorPicker(false);
     setStartScreen('menu');
     engineRef.current?.returnToStart();
   };
@@ -2111,16 +2113,34 @@ export default function App() {
                 type="button"
                 onClick={handleLeaveOnlineRoom}
                 onPointerDown={(e) => e.stopPropagation()}
-                aria-label="Leave online room"
-                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[28px] min-h-[30px] sm:min-h-[42px] rounded-lg bg-[#1d140e]/82 hover:bg-[#3a1f18] active:scale-[0.98] border border-amber-100/20 px-1 sm:px-3.5 py-1 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400"
+                aria-label={hud.playerCaught ? 'Exit match' : 'Leave online room'}
+                className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[28px] min-h-[30px] sm:min-h-[42px] rounded-lg active:scale-[0.98] border px-1.5 sm:px-3.5 py-1 sm:py-2 text-[10.5px] sm:text-sm font-semibold text-amber-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  hud.playerCaught
+                    ? 'bg-[#3a1f18]/92 hover:bg-[#4e261d] border-rose-300/35'
+                    : 'bg-[#1d140e]/82 hover:bg-[#3a1f18] border-amber-100/20'
+                }`}
               >
                 <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Leave</span>
+                <span className={hud.playerCaught ? 'inline' : 'hidden sm:inline'}>
+                  {hud.playerCaught ? 'Exit' : 'Leave'}
+                </span>
+              </button>
+            ) : hud.playerCaught ? (
+              <button
+                type="button"
+                onClick={handleSwitchTeam}
+                onPointerDown={(e) => e.stopPropagation()}
+                aria-label="Exit to main menu"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[28px] min-h-[30px] sm:min-h-[42px] rounded-lg bg-[#3a1f18]/92 hover:bg-[#4e261d] active:scale-[0.98] border border-rose-300/35 px-1.5 sm:px-3.5 py-1 sm:py-2 text-[10.5px] sm:text-sm font-semibold text-amber-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400"
+              >
+                <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                <span>Exit</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleRestart}
+                onPointerDown={(e) => e.stopPropagation()}
                 aria-label="Restart match"
                 className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[28px] min-h-[30px] sm:min-h-[42px] rounded-lg bg-[#1d140e]/82 hover:bg-[#2c1f16] active:scale-[0.98] border border-amber-100/20 px-1 sm:px-3.5 py-1 sm:py-2 text-xs sm:text-sm font-semibold text-amber-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400"
               >
@@ -4101,6 +4121,8 @@ export default function App() {
                           />
                         </div>
                       </form>
+
+                      <WhatsAppInviteButton label="Invite Friends via WhatsApp" />
                     </>
                   ) : (
                     <>
@@ -4185,6 +4207,15 @@ export default function App() {
                               <span>{copiedNotice === 'link' ? 'Copied' : 'Invite'}</span>
                             </button>
                           </div>
+                        </div>
+
+                        <div className="mt-2">
+                          <WhatsAppInviteButton
+                            roomCode={onlineRoom.code}
+                            mapName={getLevelConfig(onlineRoom.levelId).name}
+                            hasPasscode={onlineRoom.hasPasscode}
+                            label={`Invite via WhatsApp (${onlineRoom.code})`}
+                          />
                         </div>
 
                         <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium">

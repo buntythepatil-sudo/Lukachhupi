@@ -23,6 +23,7 @@ import {
 } from '../game/friendsService';
 import { getLevelConfig } from '../game/levels';
 import { ProfileAvatar } from './ProfileAvatar';
+import { WhatsAppInviteButton } from './WhatsAppInviteButton';
 
 export type FriendsTab = 'friends' | 'requests' | 'search' | 'blocked';
 
@@ -134,6 +135,16 @@ export function FriendsPanel({
               {authBusy ? 'Connecting...' : 'Sign in with Google'}
             </span>
           </button>
+          <div className="mt-2">
+            <WhatsAppInviteButton
+              roomCode={activeRoomCode}
+              label={
+                activeRoomCode
+                  ? `Invite via WhatsApp (${activeRoomCode})`
+                  : 'Invite Friends via WhatsApp'
+              }
+            />
+          </div>
         </div>
       </div>
     );
@@ -272,6 +283,14 @@ export function FriendsPanel({
       {/* TAB 1: Friends List */}
       {activeTab === 'friends' && (
         <div className="space-y-1.5">
+          <WhatsAppInviteButton
+            roomCode={activeRoomCode}
+            label={
+              activeRoomCode
+                ? `Invite to Room ${activeRoomCode} via WhatsApp`
+                : 'Invite Friends via WhatsApp'
+            }
+          />
           {friends.length === 0 ? (
             <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/85 p-4 text-center">
               <p className="text-[11px] font-semibold text-amber-100/85">

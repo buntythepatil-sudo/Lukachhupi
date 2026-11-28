@@ -289,6 +289,68 @@ export function getFaceProfile(presetId: string): CharacterFaceProfile {
 let cachedMaxAnisotropy = 4;
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const eyeTextureCache = new Map<string, THREE.CanvasTexture>();
+const headGeometryCache = new Map<string, THREE.BufferGeometry>();
+
+interface SharedFaceGeometries {
+  eyeball: THREE.SphereGeometry;
+  cornea: THREE.SphereGeometry;
+  upperLid: THREE.SphereGeometry;
+  lowerLid: THREE.SphereGeometry;
+  cheekPad: THREE.SphereGeometry;
+  mouthCavity: THREE.SphereGeometry;
+  neck: THREE.CylinderGeometry;
+}
+let sharedFaceGeos: SharedFaceGeometries | null = null;
+
+function markSharedGeo<T extends THREE.BufferGeometry>(geo: T): T {
+  geo.userData.shared = true;
+  return geo;
+}
+
+function getSharedFaceGeometries(): SharedFaceGeometries {
+  if (sharedFaceGeos) return sharedFaceGeos;
+  const eyeRadius = 0.0278;
+  sharedFaceGeos = {
+    eyeball: markSharedGeo(
+      new THREE.SphereGeometry(
+        eyeRadius,
+        24,
+        20,
+        -Math.PI / 2,
+        Math.PI * 2,
+        0,
+        Math.PI,
+      ),
+    ),
+    cornea: markSharedGeo(new THREE.SphereGeometry(eyeRadius + 0.0009, 16, 12)),
+    upperLid: markSharedGeo(
+      new THREE.SphereGeometry(
+        eyeRadius + 0.0022,
+        18,
+        10,
+        -Math.PI * 0.08,
+        Math.PI * 1.16,
+        0,
+        Math.PI * 0.52,
+      ),
+    ),
+    lowerLid: markSharedGeo(
+      new THREE.SphereGeometry(
+        eyeRadius + 0.002,
+        18,
+        10,
+        -Math.PI * 0.06,
+        Math.PI * 1.12,
+        Math.PI * 0.5,
+        Math.PI * 0.5,
+      ),
+    ),
+    cheekPad: markSharedGeo(new THREE.SphereGeometry(0.036, 12, 10)),
+    mouthCavity: markSharedGeo(new THREE.SphereGeometry(0.022, 12, 8)),
+    neck: markSharedGeo(new THREE.CylinderGeometry(0.068, 0.078, 0.085, 14)),
+  };
+  return sharedFaceGeos;
+}
 
 export function setFaceTextureAnisotropy(maxAnisotropy: number): void {
   cachedMaxAnisotropy = Math.min(8, Math.max(1, maxAnisotropy));
@@ -327,7 +389,7 @@ function getOrCreateFaceSkinTexture(
   preset: CharacterPreset,
   profile: CharacterFaceProfile,
 ): THREE.CanvasTexture {
-  const cacheKey = `${preset.id}_${preset.skinHex}_v3`;
+  const cacheKey = `${preset.id}_${preset.skinHex}_v4`;
   const existing = faceTextureCache.get(cacheKey);
   if (existing) return existing;
 
@@ -434,12 +496,36 @@ function getOrCreateFaceSkinTexture(
   ctx.fillStyle = neckShadow;
   ctx.fillRect(0, 432, W, H - 432);
 
-  // Subtle philtrum vertical groove shading
+  // Subtle philtrum vertical groove & Cupid's-bow edge warmth
   const philtrumGrad = ctx.createLinearGradient(512, 286, 512, 310);
-  philtrumGrad.addColorStop(0, colorToSrgbCss(shadowColor, 0.13));
+  philtrumGrad.addColorStop(0, colorToSrgbCss(shadowColor, 0.14));
   philtrumGrad.addColorStop(1, colorToSrgbCss(shadowColor, 0));
   ctx.fillStyle = philtrumGrad;
   ctx.fillRect(507, 286, 10, 24);
+
+  // Delicate nasolabial smile-line warmth & brow-bone light bridge for lifelike skin depth
+  for (const side of [-1, 1]) {
+    ctx.strokeStyle = colorToSrgbCss(shadowColor, 0.12);
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(512 + side * 22, 278);
+    ctx.quadraticCurveTo(512 + side * 34, 298, 512 + side * 30, 317);
+    ctx.stroke();
+
+    // Subtle brow-bone highlight arch just below the eyebrow
+    const browBone = ctx.createRadialGradient(
+      512 + side * 54,
+      231,
+      2,
+      512 + side * 54,
+      231,
+      22,
+    );
+    browBone.addColorStop(0, colorToSrgbCss(highlightColor, 0.18));
+    browBone.addColorStop(1, colorToSrgbCss(highlightColor, 0));
+    ctx.fillStyle = browBone;
+    ctx.fillRect(512 + side * 54 - 24, 208, 48, 44);
+  }
 
   // 6. Soft organic hairline feathering around temples & forehead crown
   const hairCol = new THREE.Color(preset.hairColor);
@@ -532,7 +618,7 @@ function getOrCreateFaceSkinTexture(
  * dark limbal ring, deep pupil, and crisp corneal catchlight.
  */
 function getOrCreateEyeTexture(profile: CharacterFaceProfile): THREE.CanvasTexture {
-  const key = `${profile.eyeColorHex}_${profile.eyeIrisDetailHex}`;
+  const key = `${profile.eyeColorHex}_${profile.eyeIrisDetailHex}_v2`;
   const existing = eyeTextureCache.get(key);
   if (existing) return existing;
 
@@ -544,54 +630,59 @@ function getOrCreateEyeTexture(profile: CharacterFaceProfile): THREE.CanvasTextu
   const ctx = canvas.getContext('2d')!;
 
   // 1. Warm natural ivory sclera (never harsh pure #fff)
-  ctx.fillStyle = '#f3ece2';
+  ctx.fillStyle = '#f4ede4';
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle sclera ambient curvature shading from poles & corners
-  const scleraShade = ctx.createRadialGradient(256, 128, 30, 256, 128, 125);
-  scleraShade.addColorStop(0, 'rgba(255, 252, 248, 0.25)');
-  scleraShade.addColorStop(0.55, 'rgba(235, 220, 206, 0.16)');
-  scleraShade.addColorStop(1, 'rgba(182, 134, 118, 0.42)');
+  // Subtle sclera ambient curvature shading + warm caruncle corner tint
+  const scleraShade = ctx.createRadialGradient(256, 128, 28, 256, 128, 126);
+  scleraShade.addColorStop(0, 'rgba(255, 252, 248, 0.28)');
+  scleraShade.addColorStop(0.55, 'rgba(236, 222, 209, 0.16)');
+  scleraShade.addColorStop(0.84, 'rgba(196, 146, 132, 0.28)');
+  scleraShade.addColorStop(1, 'rgba(176, 118, 106, 0.44)');
   ctx.fillStyle = scleraShade;
   ctx.fillRect(0, 0, W, H);
 
   // Subtle upper eyelid contact shadow on sclera
-  const upperLidAO = ctx.createLinearGradient(0, 68, 0, 118);
-  upperLidAO.addColorStop(0, 'rgba(120, 82, 70, 0.34)');
-  upperLidAO.addColorStop(1, 'rgba(120, 82, 70, 0)');
+  const upperLidAO = ctx.createLinearGradient(0, 66, 0, 118);
+  upperLidAO.addColorStop(0, 'rgba(116, 78, 66, 0.36)');
+  upperLidAO.addColorStop(1, 'rgba(116, 78, 66, 0)');
   ctx.fillStyle = upperLidAO;
-  ctx.fillRect(150, 68, 212, 52);
+  ctx.fillRect(150, 66, 212, 54);
 
-  // 2. Outer dark limbal ring + Iris (radius ~36px at 2:1 scale -> 1:1 round on sphere!)
+  // 2. Outer dark limbal ring + Iris (radius ~36.5px at 2:1 scale -> crisp round iris on sphere)
   const cx = 256;
   const cy = 128;
-  const irisR = 36;
-  const pupilR = 15.5;
+  const irisR = 36.5;
+  const pupilR = 15.2;
 
-  const irisGrad = ctx.createRadialGradient(cx, cy, pupilR * 0.7, cx, cy, irisR);
+  const irisGrad = ctx.createRadialGradient(cx, cy, pupilR * 0.68, cx, cy, irisR);
   irisGrad.addColorStop(0, profile.eyeIrisDetailHex);
-  irisGrad.addColorStop(0.62, profile.eyeColorHex);
-  irisGrad.addColorStop(0.88, '#140c08');
-  irisGrad.addColorStop(1, '#100906');
+  irisGrad.addColorStop(0.58, profile.eyeColorHex);
+  irisGrad.addColorStop(0.86, '#140c08');
+  irisGrad.addColorStop(1, '#0e0805');
 
   ctx.fillStyle = irisGrad;
   ctx.beginPath();
   ctx.arc(cx, cy, irisR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle organic radial iris fibers for lifelike depth in close-ups
+  // Organic radial iris crypt fibers & golden collarette detail for lifelike depth in portrait close-ups
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, irisR - 2, 0, Math.PI * 2);
   ctx.clip();
   const rng = seededRand(9041);
-  for (let i = 0; i < 48; i++) {
-    const ang = (i / 48) * Math.PI * 2 + (rng() - 0.5) * 0.08;
-    const r0 = pupilR + 1.5;
-    const r1 = irisR - 4;
+  for (let i = 0; i < 64; i++) {
+    const ang = (i / 64) * Math.PI * 2 + (rng() - 0.5) * 0.07;
+    const r0 = pupilR + 1.4;
+    const r1 = irisR - 3.2;
     ctx.strokeStyle =
-      i % 2 === 0 ? 'rgba(218, 165, 108, 0.16)' : 'rgba(20, 10, 6, 0.22)';
-    ctx.lineWidth = 1.2;
+      i % 3 === 0
+        ? 'rgba(228, 178, 118, 0.22)'
+        : i % 3 === 1
+          ? 'rgba(18, 9, 5, 0.24)'
+          : 'rgba(164, 108, 62, 0.16)';
+    ctx.lineWidth = i % 3 === 0 ? 1.35 : 1.05;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
     ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
@@ -599,36 +690,38 @@ function getOrCreateEyeTexture(profile: CharacterFaceProfile): THREE.CanvasTextu
   }
   ctx.restore();
 
-  // Soft golden-brown peripupillary ring
-  ctx.strokeStyle = 'rgba(182, 128, 72, 0.25)';
-  ctx.lineWidth = 2;
+  // Soft golden-amber peripupillary collarette ring
+  ctx.strokeStyle = 'rgba(198, 142, 82, 0.3)';
+  ctx.lineWidth = 2.1;
   ctx.beginPath();
-  ctx.arc(cx, cy, pupilR + 3, 0, Math.PI * 2);
+  ctx.arc(cx, cy, pupilR + 3.5, 0, Math.PI * 2);
   ctx.stroke();
 
   // 3. Deep black crisp pupil
-  ctx.fillStyle = '#090707';
+  ctx.fillStyle = '#080606';
   ctx.beginPath();
   ctx.arc(cx, cy, pupilR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. Crisp dual corneal catchlights & warm lower-iris light scatter (lifelike eye depth)
-  const lowerScatter = ctx.createRadialGradient(cx, cy + 16, 2, cx, cy + 16, 20);
-  lowerScatter.addColorStop(0, 'rgba(218, 165, 108, 0.34)');
-  lowerScatter.addColorStop(1, 'rgba(218, 165, 108, 0)');
+  // 4. Warm lower-iris light scatter + crisp dual corneal catchlights (alive human gaze)
+  const lowerScatter = ctx.createRadialGradient(cx, cy + 16, 2, cx, cy + 16, 21);
+  lowerScatter.addColorStop(0, 'rgba(228, 176, 116, 0.38)');
+  lowerScatter.addColorStop(1, 'rgba(228, 176, 116, 0)');
   ctx.fillStyle = lowerScatter;
   ctx.beginPath();
-  ctx.arc(cx, cy + 16, 20, 0, Math.PI * 2);
+  ctx.arc(cx, cy + 16, 21, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 254, 248, 0.96)';
+  // Primary bright skylight catchlight
+  ctx.fillStyle = 'rgba(255, 254, 248, 0.98)';
   ctx.beginPath();
-  ctx.arc(cx + 11, cy - 11, 5.5, 0, Math.PI * 2);
+  ctx.arc(cx + 11.5, cy - 11.5, 5.8, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 250, 238, 0.62)';
+  // Soft secondary catchlight rim
+  ctx.fillStyle = 'rgba(255, 250, 238, 0.68)';
   ctx.beginPath();
-  ctx.arc(cx - 8, cy + 9, 2.5, 0, Math.PI * 2);
+  ctx.arc(cx - 8.5, cy + 9.5, 2.7, 0, Math.PI * 2);
   ctx.fill();
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -737,10 +830,22 @@ export function buildSculptedHeadGeometry(
   return geo;
 }
 
+function getOrCreateSculptedHeadGeometry(
+  presetId: string,
+  profile: CharacterFaceProfile,
+): THREE.BufferGeometry {
+  const existing = headGeometryCache.get(presetId);
+  if (existing) return existing;
+  const geo = markSharedGeo(buildSculptedHeadGeometry(profile));
+  headGeometryCache.set(presetId, geo);
+  return geo;
+}
+
 export interface FacialExpressionRig {
   updateExpression: (input: {
     dt: number;
     state: CharacterAnimState;
+    moveSpeed?: number;
     expression?: FacialExpression;
     lookAroundPhase?: number;
     caughtElapsed?: number;
@@ -756,132 +861,222 @@ interface ExpressionTargets {
   upperLidRot: number; // negative = open wide, positive = closed
   lowerLidRot: number; // smaller = squinted/closed, larger = open wide
   browYOffset: number;
-  browTilt: number; // positive = cheerful arch, negative = worried/sad inner lift or determined V
+  browTilt: number; // positive = cheerful arch/determined V, negative = worried/sad inner lift
+  browFurrow: number; // 0 = neutral, +1 = pinched inward (focused/scared/nervous), -0.4 = relaxed wide
   mouthOpen: number; // 0 = closed, 1 = wide open
   mouthSmile: number; // -1 = frown, 0 = neutral, +1 = big smile
   mouthWidthScale: number;
+  cheekLift: number; // 0 = neutral, +1 = warm Duchenne cheek raise, -0.3 = drawn/tense
+  nostrilFlare: number; // 0 = relaxed, +1 = breath/exertion/gasp flare
   eyeScale: number;
 }
 
-function resolveExpressionTargets(
+export function resolveExpressionTargets(
   expr: FacialExpression,
   state: CharacterAnimState,
   idlePhase: number,
   caughtElapsed: number,
+  moveSpeed = 0,
 ): ExpressionTargets {
   switch (expr) {
     case 'counting':
       return {
-        upperLidRot: 0.26,
+        upperLidRot: 0.27,
         lowerLidRot: 0.02,
-        browYOffset: -0.003,
+        browYOffset: -0.0032,
         browTilt: -0.04,
-        mouthOpen: 0.04,
-        mouthSmile: 0.0,
+        browFurrow: 0.28,
+        mouthOpen: 0.05 + Math.abs(Math.sin(idlePhase * 4.2)) * 0.08,
+        mouthSmile: 0.02,
         mouthWidthScale: 0.96,
+        cheekLift: 0.05,
+        nostrilFlare: 0.05,
         eyeScale: 1.0,
       };
     case 'surprise': {
-      const gaspPulse = Math.sin(idlePhase * 7.5) * 0.03;
+      const gaspPulse = Math.sin(idlePhase * 7.8) * 0.035;
       return {
-        upperLidRot: -0.72,
-        lowerLidRot: 0.52,
-        browYOffset: 0.0155,
-        browTilt: 0.11,
-        mouthOpen: 0.94 + gaspPulse,
-        mouthSmile: -0.05,
-        mouthWidthScale: 0.66,
-        eyeScale: 1.11,
+        upperLidRot: -0.76,
+        lowerLidRot: 0.54,
+        browYOffset: 0.017,
+        browTilt: 0.12,
+        browFurrow: -0.32,
+        mouthOpen: 0.92 + gaspPulse,
+        mouthSmile: -0.04,
+        mouthWidthScale: 0.65,
+        cheekLift: -0.25,
+        nostrilFlare: 0.65,
+        eyeScale: 1.12,
       };
     }
-    case 'fear':
+    case 'nervous': {
+      // Alert, tense hiding look: knitted inner brows, slightly wide watchful eyes, subtle lip tension
+      const tenseBreath = Math.sin(idlePhase * 4.6) * 0.015;
       return {
-        upperLidRot: -0.6,
-        lowerLidRot: 0.44,
-        browYOffset: 0.008,
-        browTilt: -0.22, // raised inner eyebrows (classic fear/worry)
-        mouthOpen: 0.42,
-        mouthSmile: -0.45,
-        mouthWidthScale: 1.08,
-        eyeScale: 1.05,
+        upperLidRot: -0.52,
+        lowerLidRot: 0.36,
+        browYOffset: 0.0055,
+        browTilt: -0.17,
+        browFurrow: 0.52,
+        mouthOpen: 0.14 + Math.max(0, tenseBreath),
+        mouthSmile: -0.24,
+        mouthWidthScale: 0.94,
+        cheekLift: -0.1,
+        nostrilFlare: 0.24,
+        eyeScale: 1.03,
       };
+    }
+    case 'fear': {
+      const tremble = Math.sin(idlePhase * 15.5) * 0.025;
+      return {
+        upperLidRot: -0.66,
+        lowerLidRot: 0.46,
+        browYOffset: 0.0095,
+        browTilt: -0.26, // raised inner eyebrows (scared/worried)
+        browFurrow: 0.72,
+        mouthOpen: 0.44 + tremble,
+        mouthSmile: -0.52,
+        mouthWidthScale: 1.09,
+        cheekLift: -0.22,
+        nostrilFlare: 0.72,
+        eyeScale: 1.07,
+      };
+    }
     case 'sad': {
       const quiver = state === 'emote_cry' ? Math.sin(idlePhase * 12) * 0.08 : 0;
-      const slump = state === 'caught_funny' && caughtElapsed > 1.35 ? 0.1 : 0;
+      const slump = state === 'caught_funny' && caughtElapsed > 1.35 ? 0.12 : 0;
       return {
-        upperLidRot: -0.2 + slump * 0.4,
-        lowerLidRot: 0.22,
-        browYOffset: 0.002,
-        browTilt: -0.28,
-        mouthOpen: state === 'emote_cry' ? 0.36 + quiver : 0.1,
-        mouthSmile: -0.78,
-        mouthWidthScale: 0.92,
-        eyeScale: 0.98,
+        upperLidRot: -0.18 + slump * 0.4,
+        lowerLidRot: 0.21,
+        browYOffset: 0.0015,
+        browTilt: -0.31,
+        browFurrow: 0.46,
+        mouthOpen: state === 'emote_cry' ? 0.36 + quiver : 0.08,
+        mouthSmile: -0.84,
+        mouthWidthScale: 0.9,
+        cheekLift: -0.2,
+        nostrilFlare: 0.06,
+        eyeScale: 0.97,
       };
     }
     case 'laughing': {
-      const chuckle = Math.abs(Math.sin(idlePhase * 13.5));
-      const softSquint = 0.03 * chuckle;
+      const chuckle = Math.abs(Math.sin(idlePhase * 13.2));
+      const softSquint = 0.036 * chuckle;
       return {
-        // Joyful crinkled Duchenne-smile eyes + open rhythmic laughing mouth
-        upperLidRot: -0.21 + softSquint,
-        lowerLidRot: 0.075 - softSquint * 0.4,
-        browYOffset: 0.0085 + chuckle * 0.002,
-        browTilt: 0.16,
-        mouthOpen: 0.58 + chuckle * 0.32,
+        // Joyful crinkled Duchenne-smile eyes + lifted cheeks + open rhythmic laughing mouth
+        upperLidRot: -0.2 + softSquint,
+        lowerLidRot: 0.068 - softSquint * 0.45,
+        browYOffset: 0.0095 + chuckle * 0.0022,
+        browTilt: 0.17,
+        browFurrow: -0.2,
+        mouthOpen: 0.56 + chuckle * 0.34,
         mouthSmile: 1.0,
-        mouthWidthScale: 1.22,
+        mouthWidthScale: 1.24,
+        cheekLift: 0.95 + chuckle * 0.12,
+        nostrilFlare: 0.42,
         eyeScale: 1.01,
       };
     }
     case 'excited': {
+      const cheerPulse = Math.abs(Math.sin(idlePhase * 8.5)) * 0.16;
       const laughPulse =
         state === 'emote_laugh' ? Math.abs(Math.sin(idlePhase * 13)) * 0.25 : 0;
       return {
-        upperLidRot: state === 'emote_laugh' ? -0.26 : -0.48,
-        lowerLidRot: state === 'emote_laugh' ? 0.1 : 0.2,
-        browYOffset: 0.007,
-        browTilt: 0.14,
-        mouthOpen: 0.56 + laughPulse,
-        mouthSmile: 0.95,
-        mouthWidthScale: 1.14,
-        eyeScale: 1.02,
+        upperLidRot: state === 'emote_laugh' ? -0.24 : -0.5,
+        lowerLidRot: state === 'emote_laugh' ? 0.09 : 0.17,
+        browYOffset: 0.009 + cheerPulse * 0.008,
+        browTilt: 0.16,
+        browFurrow: -0.22,
+        mouthOpen: 0.54 + laughPulse + cheerPulse * 0.45,
+        mouthSmile: 0.98,
+        mouthWidthScale: 1.18,
+        cheekLift: 0.84,
+        nostrilFlare: 0.34,
+        eyeScale: 1.04,
       };
     }
     case 'happy':
       return {
-        upperLidRot: -0.4,
-        lowerLidRot: 0.2,
-        browYOffset: 0.0035,
-        browTilt: 0.09,
-        mouthOpen: 0.08,
-        mouthSmile: 0.72,
-        mouthWidthScale: 1.12,
+        upperLidRot: -0.37,
+        lowerLidRot: 0.17,
+        browYOffset: 0.0042,
+        browTilt: 0.1,
+        browFurrow: -0.1,
+        mouthOpen: 0.09,
+        mouthSmile: 0.78,
+        mouthWidthScale: 1.14,
+        cheekLift: 0.68,
+        nostrilFlare: 0.14,
         eyeScale: 1.0,
       };
-    case 'determined':
+    case 'determined': {
+      // Focused seeking or intense sprinting expression
+      const sprintEffort = moveSpeed > 3.5 ? 0.14 : 0;
       return {
-        upperLidRot: -0.36,
-        lowerLidRot: 0.28,
-        browYOffset: -0.004,
-        browTilt: 0.16, // outer brow raised slightly (focused)
-        mouthOpen: 0.0,
-        mouthSmile: 0.08,
-        mouthWidthScale: 0.98,
-        eyeScale: 1.0,
+        upperLidRot: -0.33,
+        lowerLidRot: 0.25,
+        browYOffset: -0.0052,
+        browTilt: 0.2, // sharp focused brow angle
+        browFurrow: 0.66,
+        mouthOpen: sprintEffort > 0 ? 0.14 + Math.abs(Math.sin(idlePhase * 6.5)) * 0.08 : 0.02,
+        mouthSmile: 0.04,
+        mouthWidthScale: 0.96,
+        cheekLift: 0.08,
+        nostrilFlare: 0.22 + sprintEffort * 1.4,
+        eyeScale: 0.99,
       };
+    }
     case 'neutral':
-    default:
+    default: {
+      // Natural locomotion-responsive expression for walking, running, and relaxed idle
+      const isRunning = state === 'run' || moveSpeed > 3.45;
+      const isWalking = !isRunning && (state === 'walk' || moveSpeed > 0.35);
+      if (isRunning) {
+        const breath = Math.abs(Math.sin(idlePhase * 6.4));
+        return {
+          upperLidRot: -0.39,
+          lowerLidRot: 0.27,
+          browYOffset: -0.0022,
+          browTilt: 0.11,
+          browFurrow: 0.3,
+          mouthOpen: 0.17 + breath * 0.1,
+          mouthSmile: 0.26,
+          mouthWidthScale: 1.04,
+          cheekLift: 0.28,
+          nostrilFlare: 0.45 + breath * 0.2,
+          eyeScale: 1.01,
+        };
+      }
+      if (isWalking) {
+        return {
+          upperLidRot: -0.4,
+          lowerLidRot: 0.28,
+          browYOffset: 0.0014,
+          browTilt: 0.06,
+          browFurrow: 0.04,
+          mouthOpen: 0.03,
+          mouthSmile: 0.34,
+          mouthWidthScale: 1.04,
+          cheekLift: 0.24,
+          nostrilFlare: 0.12,
+          eyeScale: 1.0,
+        };
+      }
+      const gentleBreath = Math.sin(idlePhase * 1.8) * 0.0012;
       return {
         upperLidRot: -0.41,
-        lowerLidRot: 0.33,
-        browYOffset: 0.0,
-        browTilt: 0.03,
+        lowerLidRot: 0.31,
+        browYOffset: gentleBreath,
+        browTilt: 0.04,
+        browFurrow: 0.0,
         mouthOpen: 0.0,
-        mouthSmile: 0.22,
-        mouthWidthScale: 1.0,
+        mouthSmile: 0.26,
+        mouthWidthScale: 1.01,
+        cheekLift: 0.16,
+        nostrilFlare: 0.04,
         eyeScale: 1.0,
       };
+    }
   }
 }
 
@@ -899,7 +1094,7 @@ export function deriveAutoExpression(
   }
   if (state === 'emote_laugh') return 'laughing';
   if (state === 'emote_surprise') return 'surprise';
-  if (state === 'handshake') return 'happy';
+  if (state === 'handshake' || state === 'ring_bell') return 'happy';
   if (state === 'jump') return 'excited';
   if (state === 'emote_dance' || state === 'tag_lunge') {
     return 'excited';
@@ -918,8 +1113,11 @@ export function deriveAutoExpression(
     if (waveWindow > 0.6 && waveWindow < 2.2) return 'happy';
     return defaultExpr;
   }
-  if (state === 'sneak' || state === 'hide_cover') {
-    return defaultExpr === 'determined' ? 'determined' : 'neutral';
+  if (state === 'sneak' || state === 'hide_cover' || state === 'crouch') {
+    return defaultExpr === 'determined' ? 'determined' : 'nervous';
+  }
+  if (state === 'run' || state === 'walk') {
+    return 'neutral';
   }
   return defaultExpr;
 }
@@ -952,19 +1150,36 @@ export function buildDetailedCharacterFace(
     ),
   });
 
-  const skullGeo = buildSculptedHeadGeometry(profile);
+  const sharedGeos = getSharedFaceGeometries();
+  const skullGeo = getOrCreateSculptedHeadGeometry(preset.id, profile);
   const skull = new THREE.Mesh(skullGeo, headSkinMat);
   skull.position.y = 0.16;
   skull.castShadow = true;
   head.add(skull);
 
   // Subtle sculpted neck bridging head & torso collar so tilted poses look seamless
-  const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.068, 0.078, 0.085, 14),
-    bodySkinMat,
-  );
+  const neck = new THREE.Mesh(sharedGeos.neck, bodySkinMat);
   neck.position.set(0, 0.005, -0.005);
   head.add(neck);
+
+  // Subtle zygomatic cheek muscle pads (animate during smiles, laughter & surprise)
+  const cheekPadMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(preset.skinColor).lerp(
+      new THREE.Color(profile.cheekTintHex),
+      0.16,
+    ),
+    roughness: 0.62,
+  });
+  const cheekPads: Array<{ mesh: THREE.Mesh; baseY: number; baseZ: number }> = [];
+  for (const side of [-1, 1]) {
+    const baseY = 0.132;
+    const baseZ = 0.151 + profile.cheekFullness * 0.45;
+    const pad = new THREE.Mesh(sharedGeos.cheekPad, cheekPadMat);
+    pad.position.set(side * 0.072, baseY, baseZ);
+    pad.scale.set(1.05, 0.72, 0.42);
+    head.add(pad);
+    cheekPads.push({ mesh: pad, baseY, baseZ });
+  }
 
   // 2. Sculpted multi-part Ears (helix rim + inner bowl + lobe + optional ear studs)
   const innerEarMat = new THREE.MeshStandardMaterial({
@@ -1058,7 +1273,12 @@ export function buildDetailedCharacterFace(
   const lowerLids: THREE.Group[] = [];
   const eyeLookGroups: THREE.Group[] = [];
   const eyeSockets: THREE.Group[] = [];
-  const browGroups: Array<{ group: THREE.Group; side: number; baseY: number }> = [];
+  const browGroups: Array<{
+    group: THREE.Group;
+    side: number;
+    baseX: number;
+    baseY: number;
+  }> = [];
 
   for (const side of [-1, 1]) {
     const socket = new THREE.Group();
@@ -1072,24 +1292,10 @@ export function buildDetailedCharacterFace(
     socket.add(lookGroup);
     eyeLookGroups.push(lookGroup);
 
-    const eyeball = new THREE.Mesh(
-      new THREE.SphereGeometry(
-        eyeRadius,
-        24,
-        20,
-        -Math.PI / 2,
-        Math.PI * 2,
-        0,
-        Math.PI,
-      ),
-      eyeballMat,
-    );
+    const eyeball = new THREE.Mesh(sharedGeos.eyeball, eyeballMat);
     lookGroup.add(eyeball);
 
-    const cornea = new THREE.Mesh(
-      new THREE.SphereGeometry(eyeRadius + 0.0009, 18, 14),
-      corneaMat,
-    );
+    const cornea = new THREE.Mesh(sharedGeos.cornea, corneaMat);
     lookGroup.add(cornea);
 
     // Upper eyelid shell pivoted at exact eyeball center
@@ -1098,18 +1304,7 @@ export function buildDetailedCharacterFace(
     socket.add(upperLidPivot);
     upperLids.push(upperLidPivot);
 
-    const upperLidMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(
-        eyeRadius + 0.0022,
-        20,
-        10,
-        -Math.PI * 0.08,
-        Math.PI * 1.16,
-        0,
-        Math.PI * 0.52,
-      ),
-      eyelidSkinMat,
-    );
+    const upperLidMesh = new THREE.Mesh(sharedGeos.upperLid, eyelidSkinMat);
     upperLidPivot.add(upperLidMesh);
 
     const upperLashRim = new THREE.Mesh(
@@ -1132,18 +1327,7 @@ export function buildDetailedCharacterFace(
     socket.add(lowerLidPivot);
     lowerLids.push(lowerLidPivot);
 
-    const lowerLidMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(
-        eyeRadius + 0.002,
-        20,
-        10,
-        -Math.PI * 0.06,
-        Math.PI * 1.12,
-        Math.PI * 0.5,
-        Math.PI * 0.5,
-      ),
-      eyelidSkinMat,
-    );
+    const lowerLidMesh = new THREE.Mesh(sharedGeos.lowerLid, eyelidSkinMat);
     lowerLidPivot.add(lowerLidMesh);
 
     if (profile.kajalLiner) {
@@ -1207,7 +1391,8 @@ export function buildDetailedCharacterFace(
       browGroup.add(nick);
     }
 
-    browGroups.push({ group: browGroup, side, baseY: browBaseY });
+    const browBaseX = side * profile.eyeSpacing;
+    browGroups.push({ group: browGroup, side, baseX: browBaseX, baseY: browBaseY });
   }
 
   // 4. Properly shaped multi-part Nose (nasal bridge + rounded tip + alae wings + nostril shading)
@@ -1277,30 +1462,33 @@ export function buildDetailedCharacterFace(
   const naturalLipBase = skinBaseCol
     .clone()
     .lerp(new THREE.Color(profile.lipColorHex), 0.52);
-  const upperLipMat = new THREE.MeshStandardMaterial({
+  const upperLipMat = new THREE.MeshPhysicalMaterial({
     color: naturalLipBase.clone().multiplyScalar(0.92),
-    roughness: 0.58,
-  });
-  const lowerLipMat = new THREE.MeshStandardMaterial({
-    color: naturalLipBase,
     roughness: 0.5,
+    metalness: 0.0,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.45,
+  });
+  const lowerLipMat = new THREE.MeshPhysicalMaterial({
+    color: naturalLipBase,
+    roughness: 0.42,
+    metalness: 0.0,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.38,
   });
   const mouthInnerMat = new THREE.MeshStandardMaterial({
     color: 0x3b1315,
     roughness: 0.85,
   });
   const teethMat = new THREE.MeshStandardMaterial({
-    color: 0xf1e8d8,
-    roughness: 0.28,
+    color: 0xf3ebdc,
+    roughness: 0.26,
   });
 
   const mw = 0.027 * profile.mouthWidth;
   const lipTubeR = 0.0044 * profile.lipFullness;
 
-  const mouthCavity = new THREE.Mesh(
-    new THREE.SphereGeometry(0.022, 12, 8),
-    mouthInnerMat,
-  );
+  const mouthCavity = new THREE.Mesh(sharedGeos.mouthCavity, mouthInnerMat);
   mouthCavity.scale.set(profile.mouthWidth * 0.95, 0.18, 0.35);
   mouthCavity.position.set(0, -0.001, -0.002);
   mouthCavity.visible = false;
@@ -1313,6 +1501,14 @@ export function buildDetailedCharacterFace(
   upperTeeth.position.set(0, 0.0015, 0.0005);
   upperTeeth.visible = false;
   mouthGroup.add(upperTeeth);
+
+  const lowerTeeth = new THREE.Mesh(
+    new THREE.BoxGeometry(mw * 1.14, 0.0048, 0.007),
+    teethMat,
+  );
+  lowerTeeth.position.set(0, -0.0065, 0.0);
+  lowerTeeth.visible = false;
+  mouthGroup.add(lowerTeeth);
 
   // Upper lip with Cupid's bow contour
   const upperLipGroup = new THREE.Group();
@@ -1348,18 +1544,25 @@ export function buildDetailedCharacterFace(
   );
   lowerLipGroup.add(lowerLipMesh);
 
-  // Natural blinking & smooth expression interpolation state
-  let blinkTimer = 1.6 + Math.random() * 2.8;
+  // Natural blinking, human saccadic gaze & smooth facial muscle interpolation state
+  let blinkTimer = 1.4 + Math.random() * 2.6;
   let blinkProgress = 0; // 0 = not blinking, 0..1 = blink cycle
   let isDoubleBlink = false;
 
+  let saccadeTimer = 0.7 + Math.random() * 1.5;
+  let saccadeTargetX = 0;
+  let saccadeTargetY = 0;
+
   let curUpperLid = -0.41;
-  let curLowerLid = 0.33;
+  let curLowerLid = 0.31;
   let curBrowY = 0;
-  let curBrowTilt = 0.03;
+  let curBrowTilt = 0.04;
+  let curBrowFurrow = 0;
   let curMouthOpen = 0;
-  let curMouthSmile = 0.22;
+  let curMouthSmile = 0.24;
   let curMouthWidth = 1;
+  let curCheekLift = 0.16;
+  let curNostrilFlare = 0.04;
   let curEyeScale = 1;
   let curEyeLookX = 0;
   let curEyeLookY = 0;
@@ -1368,6 +1571,7 @@ export function buildDetailedCharacterFace(
     updateExpression({
       dt,
       state,
+      moveSpeed = 0,
       expression,
       lookAroundPhase = 0,
       caughtElapsed = 0,
@@ -1385,35 +1589,53 @@ export function buildDetailedCharacterFace(
         state,
         idlePhase,
         caughtElapsed,
+        moveSpeed,
       );
 
-      // Realistic randomized blinking (suppressed when eyes tightly shut for counting)
+      // Emotion-modulated natural blinking (faster when nervous/scared, steady when focused/surprised)
       let blinkFactor = 0;
       if (resolvedExpr !== 'counting') {
         if (blinkProgress > 0) {
-          blinkProgress += dt / 0.19;
+          const blinkDur =
+            resolvedExpr === 'nervous' || resolvedExpr === 'fear' ? 0.16 : 0.19;
+          blinkProgress += dt / blinkDur;
           if (blinkProgress >= 1) {
             if (isDoubleBlink) {
               isDoubleBlink = false;
               blinkProgress = 0.001;
             } else {
               blinkProgress = 0;
-              blinkTimer = isConversing
-                ? 1.9 + Math.random() * 2.4
-                : 2.3 + Math.random() * 3.4;
+              if (resolvedExpr === 'nervous' || resolvedExpr === 'fear') {
+                blinkTimer = 1.15 + Math.random() * 1.6;
+              } else if (
+                resolvedExpr === 'surprise' ||
+                resolvedExpr === 'determined'
+              ) {
+                blinkTimer = 3.1 + Math.random() * 3.4;
+              } else if (isConversing) {
+                blinkTimer = 1.85 + Math.random() * 2.3;
+              } else {
+                blinkTimer = 2.25 + Math.random() * 3.2;
+              }
             }
           } else {
-            // Asymmetric fast-close / smooth-open curve
+            // Asymmetric fast-close / smooth-open organic eyelid curve
             blinkFactor =
-              blinkProgress < 0.42
-                ? blinkProgress / 0.42
-                : 1 - (blinkProgress - 0.42) / 0.58;
+              blinkProgress < 0.38
+                ? blinkProgress / 0.38
+                : 1 - (blinkProgress - 0.38) / 0.62;
           }
         } else {
           blinkTimer -= dt;
           if (blinkTimer <= 0) {
             blinkProgress = 0.001;
-            isDoubleBlink = Math.random() < (isConversing ? 0.24 : 0.18);
+            const doubleChance =
+              resolvedExpr === 'nervous'
+                ? 0.3
+                : isConversing
+                  ? 0.24
+                  : 0.17;
+            isDoubleBlink = Math.random() < doubleChance;
           }
         }
       } else {
@@ -1423,7 +1645,7 @@ export function buildDetailedCharacterFace(
       const k = 14;
       const targetUpperWithBlink = THREE.MathUtils.lerp(
         targets.upperLidRot,
-        0.26,
+        0.27,
         blinkFactor,
       );
       const targetLowerWithBlink = THREE.MathUtils.lerp(
@@ -1438,10 +1660,10 @@ export function buildDetailedCharacterFace(
           ? (0.14 + Math.abs(Math.sin(idlePhase * 12.5)) * 0.22) *
             (0.65 + 0.35 * Math.sin(idlePhase * 4.3))
           : 0;
-      const speechBrowLift = isSpeaking ? Math.sin(idlePhase * 5.2) * 0.0022 : 0;
+      const speechBrowLift = isSpeaking ? Math.sin(idlePhase * 5.2) * 0.0024 : 0;
 
-      curUpperLid = THREE.MathUtils.damp(curUpperLid, targetUpperWithBlink, 24, dt);
-      curLowerLid = THREE.MathUtils.damp(curLowerLid, targetLowerWithBlink, 24, dt);
+      curUpperLid = THREE.MathUtils.damp(curUpperLid, targetUpperWithBlink, 25, dt);
+      curLowerLid = THREE.MathUtils.damp(curLowerLid, targetLowerWithBlink, 25, dt);
       curBrowY = THREE.MathUtils.damp(
         curBrowY,
         targets.browYOffset + speechBrowLift,
@@ -1449,6 +1671,7 @@ export function buildDetailedCharacterFace(
         dt,
       );
       curBrowTilt = THREE.MathUtils.damp(curBrowTilt, targets.browTilt, k, dt);
+      curBrowFurrow = THREE.MathUtils.damp(curBrowFurrow, targets.browFurrow, k, dt);
       curMouthOpen = THREE.MathUtils.damp(
         curMouthOpen,
         Math.min(1, targets.mouthOpen + speechMouthBoost),
@@ -1457,33 +1680,101 @@ export function buildDetailedCharacterFace(
       );
       curMouthSmile = THREE.MathUtils.damp(curMouthSmile, targets.mouthSmile, k, dt);
       curMouthWidth = THREE.MathUtils.damp(curMouthWidth, targets.mouthWidthScale, k, dt);
+      curCheekLift = THREE.MathUtils.damp(curCheekLift, targets.cheekLift, 11, dt);
+      curNostrilFlare = THREE.MathUtils.damp(
+        curNostrilFlare,
+        targets.nostrilFlare,
+        12,
+        dt,
+      );
       curEyeScale = THREE.MathUtils.damp(curEyeScale, targets.eyeScale, k, dt);
 
-      // Subtle natural eye glances + attentive conversational eye micro-saccades
+      // Human-like jump-and-hold eye saccades + attentive gaze toward nearby players/objects
+      saccadeTimer -= dt;
+      if (saccadeTimer <= 0) {
+        if (resolvedExpr === 'nervous' || resolvedExpr === 'fear') {
+          // Quick watchful glances side-to-side when hiding or scared
+          saccadeTimer = 0.38 + Math.random() * 0.65;
+          saccadeTargetX = (Math.random() * 2 - 1) * 0.26;
+          saccadeTargetY = (Math.random() * 2 - 1) * 0.08;
+        } else if (resolvedExpr === 'determined' || state === 'run') {
+          // Focused forward scanning with subtle micro-checks
+          saccadeTimer = 0.75 + Math.random() * 1.1;
+          saccadeTargetX = (Math.random() * 2 - 1) * 0.11;
+          saccadeTargetY = (Math.random() * 2 - 1) * 0.04;
+        } else {
+          // Relaxed natural eye micro-glances
+          saccadeTimer = 0.9 + Math.random() * 1.8;
+          saccadeTargetX = (Math.random() * 2 - 1) * 0.13;
+          saccadeTargetY = (Math.random() * 2 - 1) * 0.06;
+        }
+      }
+
+      const hasExternalGaze =
+        eyeLookX !== undefined &&
+        eyeLookY !== undefined &&
+        (Math.abs(eyeLookX) > 0.005 || Math.abs(eyeLookY) > 0.005);
+
       let targetLookX = eyeLookX ?? 0;
       let targetLookY = eyeLookY ?? 0;
       if (isConversing) {
-        // Organic conversational eye contact micro-saccades (briefly flicking between eyes & slight glance)
-        const saccadeX =
-          Math.sin(idlePhase * 1.9) * 0.042 + Math.sin(idlePhase * 4.7) * 0.018;
-        const saccadeY =
-          Math.cos(idlePhase * 1.4) * 0.025 + Math.sin(idlePhase * 3.1) * 0.012;
-        targetLookX = THREE.MathUtils.clamp(targetLookX + saccadeX, -0.34, 0.34);
-        targetLookY = THREE.MathUtils.clamp(targetLookY + saccadeY, -0.22, 0.22);
-      } else if (eyeLookX === undefined && eyeLookY === undefined) {
-        if (lookAroundPhase) {
-          targetLookX = Math.sin(lookAroundPhase) * 0.2;
-        } else if (state === 'showcase') {
-          targetLookX = Math.sin(idlePhase * 0.85) * 0.08;
-          targetLookY = Math.sin(idlePhase * 1.15) * 0.04;
-        } else if (state === 'hide_cover') {
-          targetLookX = Math.sin(idlePhase * 1.7) * 0.18;
-        }
+        // Organic conversational eye contact micro-saccades
+        const microX =
+          saccadeTargetX * 0.24 + Math.sin(idlePhase * 4.3) * 0.015;
+        const microY =
+          saccadeTargetY * 0.22 + Math.cos(idlePhase * 2.9) * 0.01;
+        targetLookX = THREE.MathUtils.clamp(targetLookX + microX, -0.34, 0.34);
+        targetLookY = THREE.MathUtils.clamp(targetLookY + microY, -0.22, 0.22);
+      } else if (hasExternalGaze) {
+        // Looking naturally toward a nearby player or map object with tiny micro-saccades
+        targetLookX = THREE.MathUtils.clamp(
+          targetLookX + saccadeTargetX * 0.16,
+          -0.34,
+          0.34,
+        );
+        targetLookY = THREE.MathUtils.clamp(
+          targetLookY + saccadeTargetY * 0.16,
+          -0.22,
+          0.22,
+        );
+      } else if (lookAroundPhase) {
+        targetLookX = THREE.MathUtils.clamp(
+          Math.sin(lookAroundPhase) * 0.22 + saccadeTargetX * 0.25,
+          -0.32,
+          0.32,
+        );
+        targetLookY = saccadeTargetY * 0.4;
+      } else if (state === 'showcase') {
+        targetLookX = saccadeTargetX * 0.65;
+        targetLookY = saccadeTargetY * 0.5;
+      } else if (
+        state === 'hide_cover' ||
+        resolvedExpr === 'nervous' ||
+        resolvedExpr === 'fear'
+      ) {
+        targetLookX = saccadeTargetX;
+        targetLookY = saccadeTargetY;
+      } else if (resolvedExpr === 'sad') {
+        targetLookX = saccadeTargetX * 0.4;
+        targetLookY = 0.11 + saccadeTargetY * 0.25; // slightly downcast disappointed eyes
+      } else {
+        targetLookX = saccadeTargetX * 0.65;
+        targetLookY = saccadeTargetY * 0.55;
       }
-      curEyeLookX = THREE.MathUtils.damp(curEyeLookX, targetLookX, 14, dt);
-      curEyeLookY = THREE.MathUtils.damp(curEyeLookY, targetLookY, 14, dt);
 
-      // Apply to eye sockets & lids
+      // Crisp saccade damping (human eyes dart faster than heads turn)
+      curEyeLookX = THREE.MathUtils.damp(curEyeLookX, targetLookX, 20, dt);
+      curEyeLookY = THREE.MathUtils.damp(curEyeLookY, targetLookY, 20, dt);
+
+      // Subtle brow asymmetry makes faces feel genuinely alive instead of mirror-robotic
+      const browAsym =
+        resolvedExpr === 'nervous'
+          ? Math.sin(idlePhase * 2.1) * 0.0018
+          : resolvedExpr === 'neutral'
+            ? Math.sin(idlePhase * 0.95) * 0.001
+            : 0;
+
+      // Apply to eye sockets, eyelids & articulated eyebrows
       for (let i = 0; i < 2; i++) {
         upperLids[i].rotation.x = curUpperLid;
         lowerLids[i].rotation.x = curLowerLid;
@@ -1496,42 +1787,63 @@ export function buildDetailedCharacterFace(
         );
 
         const bg = browGroups[i];
-        bg.group.position.y = bg.baseY + curBrowY;
+        bg.group.position.x = bg.baseX - bg.side * curBrowFurrow * 0.0042;
+        bg.group.position.y = bg.baseY + curBrowY + (i === 1 ? browAsym : -browAsym * 0.4);
         bg.group.rotation.z = bg.side * curBrowTilt;
+
+        // Zygomatic cheek muscle pads lift gently during Duchenne smiles & laughs
+        const pad = cheekPads[i];
+        pad.mesh.position.y = pad.baseY + curCheekLift * 0.0068;
+        pad.mesh.position.z = pad.baseZ + Math.max(-0.002, curCheekLift * 0.0042);
+        pad.mesh.scale.set(
+          1.05 + curCheekLift * 0.09,
+          0.72 + curCheekLift * 0.08,
+          0.42 + curCheekLift * 0.06,
+        );
       }
+
+      // Subtle nose/nostril flare during running breath, laughter, surprise & fear
+      noseGroup.scale.set(1 + curNostrilFlare * 0.065, 1, 1 + curNostrilFlare * 0.03);
 
       // Apply to mouth, lips, teeth & cavity
       mouthGroup.scale.x = curMouthWidth;
 
-      // Upper lip curves gently without curling into an 'o' on smiles
-      upperLipGroup.position.y = curMouthSmile * 0.0014 + curMouthOpen * 0.0024;
-      upperLipGroup.rotation.x = -curMouthSmile * 0.06;
+      // Upper lip lifts smoothly on smiles & open gasps
+      upperLipGroup.position.y = curMouthSmile * 0.0017 + curMouthOpen * 0.0026;
+      upperLipGroup.rotation.x = -curMouthSmile * 0.07;
 
-      // Lower lip drops downward when open & stays wide/smiling rather than puckered
-      lowerLipGroup.position.y = -curMouthOpen * 0.0105 + curMouthSmile * 0.0008;
-      lowerLipGroup.rotation.x = curMouthOpen * 0.14 - curMouthSmile * 0.1;
+      // Lower lip drops naturally with jaw opening & widens cleanly during smiles
+      lowerLipGroup.position.y = -curMouthOpen * 0.011 + curMouthSmile * 0.001;
+      lowerLipGroup.rotation.x = curMouthOpen * 0.16 - curMouthSmile * 0.11;
 
-      // Smile/frown curvature
-      mouthGroup.rotation.x = -curMouthSmile * 0.12;
+      // Smile/frown mouth-corner curvature
+      mouthGroup.rotation.x = -curMouthSmile * 0.14;
 
-      if (curMouthOpen > 0.11) {
+      if (curMouthOpen > 0.1) {
         mouthCavity.visible = true;
         mouthCavity.scale.set(
-          profile.mouthWidth * (curMouthOpen > 0.7 ? 0.72 : 1.02),
-          THREE.MathUtils.clamp(curMouthOpen * 0.44, 0.05, 0.52),
+          profile.mouthWidth * (curMouthOpen > 0.72 ? 0.72 : 1.03),
+          THREE.MathUtils.clamp(curMouthOpen * 0.45, 0.05, 0.54),
           0.3,
         );
-        mouthCavity.position.y = -curMouthOpen * 0.004;
+        mouthCavity.position.y = -curMouthOpen * 0.0042;
 
-        const showTeeth = curMouthOpen > 0.14 && curMouthSmile >= -0.35;
-        upperTeeth.visible = showTeeth;
-        if (showTeeth) {
-          upperTeeth.position.y = 0.001 + curMouthSmile * 0.0012;
+        const showUpperTeeth = curMouthOpen > 0.13 && curMouthSmile >= -0.35;
+        upperTeeth.visible = showUpperTeeth;
+        if (showUpperTeeth) {
+          upperTeeth.position.y = 0.0012 + curMouthSmile * 0.0013;
           upperTeeth.scale.y = THREE.MathUtils.clamp(curMouthOpen * 1.1, 0.45, 0.95);
+        }
+
+        const showLowerTeeth = curMouthOpen > 0.48 && curMouthSmile >= 0.25;
+        lowerTeeth.visible = showLowerTeeth;
+        if (showLowerTeeth) {
+          lowerTeeth.position.y = -curMouthOpen * 0.0082;
         }
       } else {
         mouthCavity.visible = false;
         upperTeeth.visible = false;
+        lowerTeeth.visible = false;
       }
     },
   };

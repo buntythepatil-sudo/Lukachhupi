@@ -6,7 +6,11 @@ import {
   VillageColliders,
   VillageMinimapLayout,
 } from './types';
-import { resolveLargeAnimalCapsuleCollision } from './collisionSolver';
+import {
+  Point3Like,
+  resolveLargeAnimalCapsuleCollision,
+  segmentIntersectsLargeAnimal,
+} from './collisionSolver';
 import {
   AnimalAnimMode,
   AnimalRig,
@@ -180,6 +184,7 @@ interface CricketScene {
 interface AnimalNpc {
   rig: AnimalRig;
   species: AnimalSpecies;
+  seed: number;
   homeX: number;
   homeZ: number;
   roamRadius: number;
@@ -192,6 +197,8 @@ interface AnimalNpc {
   currentSpeed: number;
   state: AnimalAnimMode;
   stateTimer: number;
+  soundCooldown: number;
+  stuckTimer: number;
   radius: number;
   minQuality: QualityTier;
   lodOffset: number;
@@ -519,6 +526,30 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
             roamRadius: 6.5,
             minQuality: 'high',
           },
+          {
+            species: 'chicken',
+            x: -11.4,
+            z: 10.6,
+            roamRadius: 4.0,
+            initialState: 'peck',
+            minQuality: 'low',
+          },
+          {
+            species: 'chicken',
+            x: -13.2,
+            z: 12.1,
+            roamRadius: 3.8,
+            initialState: 'walk',
+            minQuality: 'medium',
+          },
+          {
+            species: 'cat',
+            x: 11.8,
+            z: -7.6,
+            roamRadius: 5.2,
+            initialState: 'groom',
+            minQuality: 'low',
+          },
         ],
       };
 
@@ -673,6 +704,8 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'goat', x: -16.2, z: 26.0, roamRadius: 4.0, minQuality: 'low' },
           { species: 'dog', x: 2.5, z: 21.5, roamRadius: 7.0, minQuality: 'low' },
           { species: 'dog', x: -9.5, z: 14.5, roamRadius: 5.5, minQuality: 'high' },
+          { species: 'cat', x: 14.2, z: 12.5, roamRadius: 4.8, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: -17.5, z: 22.0, roamRadius: 3.6, initialState: 'peck', minQuality: 'medium' },
         ],
       };
 
@@ -826,6 +859,9 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'dog', x: 2.5, z: -2.2, roamRadius: 6.5, minQuality: 'low' },
           { species: 'cow', x: 28.5, z: -18.5, roamRadius: 4.5, minQuality: 'medium' },
           { species: 'goat', x: -28.5, z: -28.5, roamRadius: 4.5, minQuality: 'high' },
+          { species: 'chicken', x: -6.8, z: -6.4, roamRadius: 4.2, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: -4.2, z: -8.2, roamRadius: 3.8, initialState: 'walk', minQuality: 'medium' },
+          { species: 'cat', x: 11.2, z: -6.8, roamRadius: 5.0, initialState: 'groom', minQuality: 'low' },
         ],
       };
 
@@ -984,6 +1020,9 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'goat', x: -34.5, z: 20.5, roamRadius: 4.5, minQuality: 'low' },
           { species: 'dog', x: 1.8, z: 18.0, roamRadius: 6.5, minQuality: 'low' },
           { species: 'dog', x: -17.5, z: 6.0, roamRadius: 5.0, minQuality: 'high' },
+          { species: 'cat', x: 10.5, z: -14.0, roamRadius: 5.2, initialState: 'idle', minQuality: 'low' },
+          { species: 'cat', x: -14.0, z: 14.2, roamRadius: 4.6, initialState: 'groom', minQuality: 'medium' },
+          { species: 'chicken', x: -31.0, z: 16.5, roamRadius: 4.0, initialState: 'peck', minQuality: 'low' },
         ],
       };
 
@@ -1134,6 +1173,8 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'goat', x: -24.5, z: 39.5, roamRadius: 4.5, minQuality: 'low' },
           { species: 'dog', x: 3.5, z: -5.5, roamRadius: 6.5, minQuality: 'low' },
           { species: 'dog', x: -22.5, z: -21.0, roamRadius: 5.0, minQuality: 'high' },
+          { species: 'cat', x: 14.5, z: 16.5, roamRadius: 5.0, initialState: 'groom', minQuality: 'low' },
+          { species: 'chicken', x: -28.0, z: 34.5, roamRadius: 4.0, initialState: 'peck', minQuality: 'medium' },
         ],
       };
 
@@ -1223,6 +1264,8 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'buffalo', x: 36.5, z: 39.5, roamRadius: 4.5, initialState: 'rest', minQuality: 'low' },
           { species: 'goat', x: -36.5, z: -8.5, roamRadius: 4.0, minQuality: 'low' },
           { species: 'dog', x: 0.0, z: 22.5, roamRadius: 5.5, minQuality: 'low' },
+          { species: 'cat', x: 16.5, z: 28.0, roamRadius: 5.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: -24.5, z: 36.5, roamRadius: 3.8, initialState: 'peck', minQuality: 'medium' },
         ],
       };
 
@@ -1369,6 +1412,9 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'dog', x: -12.5, z: 6.5, roamRadius: 6.5, minQuality: 'low' },
           { species: 'buffalo', x: -10.5, z: -24.5, roamRadius: 4.0, initialState: 'rest', minQuality: 'medium' },
           { species: 'cow', x: 34.5, z: 22.5, roamRadius: 4.5, minQuality: 'high' },
+          { species: 'chicken', x: -24.0, z: 14.5, roamRadius: 4.0, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 24.5, z: 18.0, roamRadius: 3.8, initialState: 'walk', minQuality: 'medium' },
+          { species: 'cat', x: -17.0, z: -14.5, roamRadius: 4.8, initialState: 'groom', minQuality: 'low' },
         ],
       };
 
@@ -1441,11 +1487,15 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
             ? [
                 { species: 'dog', x: -8.5, z: 11.0, roamRadius: 5.0, minQuality: 'low' },
                 { species: 'goat', x: 12.0, z: -11.5, roamRadius: 4.5, minQuality: 'medium' },
+                { species: 'cat', x: 8.5, z: 10.5, roamRadius: 4.6, initialState: 'idle', minQuality: 'low' },
+                { species: 'chicken', x: -13.5, z: -8.5, roamRadius: 3.8, initialState: 'peck', minQuality: 'low' },
               ]
             : [
                 { species: 'dog', x: -9.5, z: 9.5, roamRadius: 5.5, minQuality: 'low' },
                 { species: 'goat', x: 10.5, z: -10.5, roamRadius: 5.0, minQuality: 'medium' },
                 { species: 'cow', x: -19.0, z: 15.0, roamRadius: 4.0, minQuality: 'high' },
+                { species: 'cat', x: 11.5, z: 8.5, roamRadius: 4.6, initialState: 'groom', minQuality: 'low' },
+                { species: 'chicken', x: -13.5, z: -10.5, roamRadius: 4.0, initialState: 'peck', minQuality: 'low' },
               ],
       };
 
@@ -1575,6 +1625,8 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { species: 'goat', x: 23.0, z: 14.5, roamRadius: 4.5, minQuality: 'low' },
           { species: 'dog', x: 1.8, z: 12.5, roamRadius: 7.5, minQuality: 'low' },
           { species: 'dog', x: -16.5, z: -2.0, roamRadius: 6.0, minQuality: 'high' },
+          { species: 'cat', x: -14.5, z: 12.5, roamRadius: 5.0, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: 18.5, z: 20.5, roamRadius: 3.8, initialState: 'peck', minQuality: 'low' },
         ],
       };
   }
@@ -1583,11 +1635,24 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
 // Reusable scratch output to keep per-frame allocations at ZERO
 const _avoidOut = { x: 0, z: 0 };
 
+/** Deterministic integer hash [0..mod-1] so multiplayer clients share consistent animal rhythms with zero network traffic. */
+function detAnimalRoll(seed: number, step: number, mod: number): number {
+  const h = Math.imul(seed * 73 + step * 31 + 17, 2654435761) >>> 0;
+  return h % mod;
+}
+
+export type AnimalSoundCallback = (
+  species: AnimalSpecies,
+  distance: number,
+  excited: boolean,
+) => void;
+
 export class VillageNpcSystem {
   public readonly group: THREE.Group;
   private pool: NpcAssetPool;
   private colliders: VillageColliders;
   private waterRects: NonNullable<VillageMinimapLayout['waterRects']>;
+  private grazeZones: Array<{ x: number; z: number; rx: number; rz: number }> = [];
   private levelId: number;
   private quality: QualityTier = 'high';
 
@@ -1600,6 +1665,7 @@ export class VillageNpcSystem {
   private ambientSeats: Array<{ seat: SeatSpot; minQuality: QualityTier }> = [];
 
   private frameCounter = 0;
+  private simTime = 0;
 
   private registerSlappableHuman(
     id: string,
@@ -1635,6 +1701,14 @@ export class VillageNpcSystem {
     this.levelId = levelId;
     this.colliders = colliders;
     this.waterRects = minimapLayout.waterRects ?? [];
+    this.grazeZones = (minimapLayout.landmarks ?? [])
+      .filter((lm) => lm.kind === 'farm' || lm.kind === 'grass' || lm.kind === 'garden')
+      .map((lm) => ({
+        x: lm.x,
+        z: lm.z,
+        rx: Math.max(2.5, lm.radius || 3.0),
+        rz: Math.max(2.5, lm.radius || 3.0),
+      }));
     this.quality = initialQuality;
 
     this.group = new THREE.Group();
@@ -1716,6 +1790,19 @@ export class VillageNpcSystem {
     return { x, z };
   }
 
+  private isPointInGrazeZone(x: number, z: number, margin = 1.6): boolean {
+    for (let i = 0; i < this.grazeZones.length; i++) {
+      const g = this.grazeZones[i];
+      if (
+        Math.abs(x - g.x) <= g.rx + margin &&
+        Math.abs(z - g.z) <= g.rz + margin
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private resolveMovementObstacles(
     x: number,
     z: number,
@@ -1724,71 +1811,75 @@ export class VillageNpcSystem {
   ): void {
     let rx = x;
     let rz = z;
-
-    // Push gently out of boxes
     const boxes = this.colliders.boxes;
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
-      const closestX = Math.max(b.minX, Math.min(rx, b.maxX));
-      const closestZ = Math.max(b.minZ, Math.min(rz, b.maxZ));
-      const dx = rx - closestX;
-      const dz = rz - closestZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < radius * radius) {
-        if (distSq > 1e-6) {
-          const dist = Math.sqrt(distSq);
-          const push = radius - dist;
-          rx += (dx / dist) * push;
-          rz += (dz / dist) * push;
-        } else {
-          // Inside box: eject along shallowest axis
-          const dLeft = Math.abs(rx - b.minX);
-          const dRight = Math.abs(b.maxX - rx);
-          const dTop = Math.abs(rz - b.minZ);
-          const dBot = Math.abs(b.maxZ - rz);
-          const m = Math.min(dLeft, dRight, dTop, dBot);
-          if (m === dLeft) rx = b.minX - radius;
-          else if (m === dRight) rx = b.maxX + radius;
-          else if (m === dTop) rz = b.minZ - radius;
-          else rz = b.maxZ + radius;
+    const circles = this.colliders.circles;
+
+    // 2 solver passes eliminate corner clipping where resolving wall A nudges into wall B or a tree
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        // Ignore overhead roofs/balconies & flush ground strips
+        if ((b.minY ?? 0) >= 1.8 || (b.topY ?? 3) <= 0.08) continue;
+        const closestX = Math.max(b.minX, Math.min(rx, b.maxX));
+        const closestZ = Math.max(b.minZ, Math.min(rz, b.maxZ));
+        const dx = rx - closestX;
+        const dz = rz - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            rx += (dx / dist) * push;
+            rz += (dz / dist) * push;
+          } else {
+            // Inside box: eject along shallowest axis
+            const dLeft = Math.abs(rx - b.minX);
+            const dRight = Math.abs(b.maxX - rx);
+            const dTop = Math.abs(rz - b.minZ);
+            const dBot = Math.abs(b.maxZ - rz);
+            const m = Math.min(dLeft, dRight, dTop, dBot);
+            if (m === dLeft) rx = b.minX - radius;
+            else if (m === dRight) rx = b.maxX + radius;
+            else if (m === dTop) rz = b.minZ - radius;
+            else rz = b.maxZ + radius;
+          }
         }
       }
-    }
 
-    // Push gently out of circles
-    const circles = this.colliders.circles;
-    for (let i = 0; i < circles.length; i++) {
-      const c = circles[i];
-      const dx = rx - c.x;
-      const dz = rz - c.z;
-      const rr = c.radius + radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < rr * rr && distSq > 1e-6) {
-        const dist = Math.sqrt(distSq);
-        const push = rr - dist;
-        rx += (dx / dist) * push;
-        rz += (dz / dist) * push;
+      // Push gently out of circular obstacles (tree trunks, pillars, wells, haystacks)
+      for (let i = 0; i < circles.length; i++) {
+        const c = circles[i];
+        const dx = rx - c.x;
+        const dz = rz - c.z;
+        const rr = c.radius + radius;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < rr * rr && distSq > 1e-6) {
+          const dist = Math.sqrt(distSq);
+          const push = rr - dist;
+          rx += (dx / dist) * push;
+          rz += (dz / dist) * push;
+        }
       }
-    }
 
-    // Keep out of water rects (except bridges on River Village)
-    if (this.isPointInWater(rx, rz, radius + 0.25)) {
-      for (let i = 0; i < this.waterRects.length; i++) {
-        const w = this.waterRects[i];
-        const minX = w.x - w.width * 0.5 - radius - 0.3;
-        const maxX = w.x + w.width * 0.5 + radius + 0.3;
-        const minZ = w.z - w.length * 0.5 - radius - 0.3;
-        const maxZ = w.z + w.length * 0.5 + radius + 0.3;
-        if (rx > minX && rx < maxX && rz > minZ && rz < maxZ) {
-          const dL = Math.abs(rx - minX);
-          const dR = Math.abs(maxX - rx);
-          const dT = Math.abs(rz - minZ);
-          const dB = Math.abs(maxZ - rz);
-          const m = Math.min(dL, dR, dT, dB);
-          if (m === dL) rx = minX;
-          else if (m === dR) rx = maxX;
-          else if (m === dT) rz = minZ;
-          else rz = maxZ;
+      // Keep out of water rects (except bridges on River Village)
+      if (this.isPointInWater(rx, rz, radius + 0.25)) {
+        for (let i = 0; i < this.waterRects.length; i++) {
+          const w = this.waterRects[i];
+          const minX = w.x - w.width * 0.5 - radius - 0.3;
+          const maxX = w.x + w.width * 0.5 + radius + 0.3;
+          const minZ = w.z - w.length * 0.5 - radius - 0.3;
+          const maxZ = w.z + w.length * 0.5 + radius + 0.3;
+          if (rx > minX && rx < maxX && rz > minZ && rz < maxZ) {
+            const dL = Math.abs(rx - minX);
+            const dR = Math.abs(maxX - rx);
+            const dT = Math.abs(rz - minZ);
+            const dB = Math.abs(maxZ - rz);
+            const m = Math.min(dL, dR, dT, dB);
+            if (m === dL) rx = minX;
+            else if (m === dR) rx = maxX;
+            else if (m === dT) rz = minZ;
+            else rz = maxZ;
+          }
         }
       }
     }
@@ -2305,31 +2396,77 @@ export class VillageNpcSystem {
       };
     }
 
-    // 7. Village Animals: Cows, Buffaloes, Goats, Indie Dogs
+    // 7. Village Animals: Cows, Buffaloes, Goats, Indie Dogs, Cats & Chickens
     for (const an of bp.animals) {
+      const anSeed = seed++;
       const anRadius =
-        an.species === 'cow' || an.species === 'buffalo' ? 0.78 : 0.42;
+        an.species === 'cow' || an.species === 'buffalo'
+          ? 0.78
+          : an.species === 'chicken'
+            ? 0.24
+            : an.species === 'cat'
+              ? 0.3
+              : 0.42;
       const home = this.findClearSpot(an.x, an.z, anRadius);
-      const rig = createVillageAnimal(this.pool, an.species, seed++);
-      const initRot = ((seed * 1.17) % (Math.PI * 2)) - Math.PI;
+      const rig = createVillageAnimal(this.pool, an.species, anSeed);
+      const initRot = ((anSeed * 1.17) % (Math.PI * 2)) - Math.PI;
       rig.root.position.set(home.x, 0, home.z);
       rig.root.rotation.y = initRot;
 
       const baseSpeed =
         an.species === 'dog'
           ? 2.1
-          : an.species === 'goat'
-            ? 1.35
-            : an.species === 'cow'
-              ? 0.85
-              : 0.72;
+          : an.species === 'cat'
+            ? 1.45
+            : an.species === 'goat'
+              ? 1.35
+              : an.species === 'chicken'
+                ? 1.15
+                : an.species === 'cow'
+                  ? 0.85
+                  : 0.72;
 
-      // Build gentle natural roam loop around home spot
+      // Build gentle natural roam loop around home spot, biasing grazers toward nearby grass/farms!
       const roamPoints: Waypoint2D[] = [];
+      let nearestGraze: { x: number; z: number; rx: number; rz: number } | null = null;
+      if (
+        an.species === 'cow' ||
+        an.species === 'buffalo' ||
+        an.species === 'goat' ||
+        an.species === 'chicken'
+      ) {
+        let bestDistSq = (an.roamRadius + 10) * (an.roamRadius + 10);
+        for (let g = 0; g < this.grazeZones.length; g++) {
+          const gz = this.grazeZones[g];
+          const dSq = (gz.x - home.x) ** 2 + (gz.z - home.z) ** 2;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            nearestGraze = gz;
+          }
+        }
+      }
+
       const count = 4;
       for (let i = 0; i < count; i++) {
-        const ang = (i / count) * Math.PI * 2 + (seed % 5) * 0.4;
-        const r = an.roamRadius * (0.55 + ((i + seed) % 3) * 0.18);
+        if (i === 1 && nearestGraze) {
+          // Pull one graze waypoint naturally toward the nearest grass/farm patch edge
+          const gx = nearestGraze.x + ((anSeed % 3) - 1) * Math.min(2.2, nearestGraze.rx * 0.45);
+          const gz = nearestGraze.z + (((anSeed >> 1) % 3) - 1) * Math.min(2.2, nearestGraze.rz * 0.45);
+          const dx = gx - home.x;
+          const dz = gz - home.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const maxPull = Math.min(d, an.roamRadius * 1.15);
+          roamPoints.push(
+            this.findClearSpot(
+              home.x + (dx / d) * maxPull,
+              home.z + (dz / d) * maxPull,
+              anRadius,
+            ),
+          );
+          continue;
+        }
+        const ang = (i / count) * Math.PI * 2 + (anSeed % 5) * 0.4;
+        const r = an.roamRadius * (0.55 + ((i + anSeed) % 3) * 0.18);
         roamPoints.push(
           this.findClearSpot(
             home.x + Math.cos(ang) * r,
@@ -2339,13 +2476,30 @@ export class VillageNpcSystem {
         );
       }
 
-      const initState = an.initialState ?? (seed % 2 === 0 ? 'walk' : 'graze');
+      const defaultInit: AnimalAnimMode =
+        an.species === 'chicken'
+          ? anSeed % 2 === 0
+            ? 'peck'
+            : 'walk'
+          : an.species === 'cat'
+            ? anSeed % 2 === 0
+              ? 'groom'
+              : 'walk'
+            : an.species === 'dog'
+              ? anSeed % 2 === 0
+                ? 'sniff'
+                : 'walk'
+              : anSeed % 2 === 0
+                ? 'walk'
+                : 'graze';
+      const initState = an.initialState ?? defaultInit;
       rig.updatePose(initState, 0.016, 0);
       this.group.add(rig.root);
 
       this.animals.push({
         rig,
         species: an.species,
+        seed: anSeed,
         homeX: home.x,
         homeZ: home.z,
         roamRadius: an.roamRadius,
@@ -2357,7 +2511,9 @@ export class VillageNpcSystem {
         baseSpeed,
         currentSpeed: 0,
         state: initState,
-        stateTimer: 3.5 + (seed % 6),
+        stateTimer: 3.5 + (anSeed % 6),
+        soundCooldown: 4.5 + (anSeed % 11) * 1.4,
+        stuckTimer: 0,
         radius: anRadius,
         minQuality: an.minQuality,
         lodOffset: lodCounter++,
@@ -2412,9 +2568,11 @@ export class VillageNpcSystem {
     dt: number,
     cameraPos: THREE.Vector3,
     playerPos?: THREE.Vector3 | null,
+    onAnimalSound?: AnimalSoundCallback,
   ): void {
     const safeDt = Math.min(dt, 0.05);
     this.frameCounter++;
+    this.simTime += safeDt;
     const rank = QUALITY_RANK[this.quality];
     const camX = cameraPos.x;
     const camZ = cameraPos.z;
@@ -2690,7 +2848,8 @@ export class VillageNpcSystem {
       }
     }
 
-    // 4. Update village animals (cows, buffaloes, goats, dogs)
+    // 4. Update village animals (cows, buffaloes, goats, dogs, cats, chickens)
+    const simStepBucket = Math.floor(this.simTime * 0.5);
     for (let i = 0; i < this.animals.length; i++) {
       const an = this.animals[i];
       if (QUALITY_RANK[an.minQuality] > rank) continue;
@@ -2714,7 +2873,8 @@ export class VillageNpcSystem {
         const toPx = px - an.x;
         const toPz = pz - an.z;
         pDistSq = toPx * toPx + toPz * toPz;
-        const watchRadius = an.species === 'dog' ? 5.6 : 5.0;
+        const watchRadius =
+          an.species === 'dog' ? 5.8 : an.species === 'cat' ? 5.2 : 5.0;
         if (pDistSq < watchRadius * watchRadius && pDistSq > 0.04) {
           const angleToPlayer = Math.atan2(toPx, toPz);
           lookYawOffset = normalizeAngle(angleToPlayer - an.rotY);
@@ -2724,94 +2884,226 @@ export class VillageNpcSystem {
         }
       }
 
+      // Deterministic natural ambient vocalizations when within earshot
+      an.soundCooldown -= stepDt;
+      const listenerDistSq = hasPlayer ? Math.min(pDistSq, dCamSq) : dCamSq;
+      if (onAnimalSound && an.soundCooldown <= 0 && listenerDistSq < 22 * 22) {
+        const dist = Math.sqrt(listenerDistSq);
+        onAnimalSound(an.species, dist, excited);
+        const baseCd =
+          an.species === 'chicken'
+            ? 8.5
+            : an.species === 'goat' || an.species === 'cat'
+              ? 12.5
+              : 15.0;
+        an.soundCooldown = baseCd + detAnimalRoll(an.seed, simStepBucket + i, 9) * 1.4;
+      }
+
+      const onGrassOrFarm =
+        (an.species === 'cow' ||
+          an.species === 'buffalo' ||
+          an.species === 'goat' ||
+          an.species === 'chicken') &&
+        this.isPointInGrazeZone(an.x, an.z);
+
       an.stateTimer -= stepDt;
       if (an.stateTimer <= 0) {
-        // Rich species-authentic behavioral cycling
-        const roll = (this.frameCounter + i * 7) % 6;
-        if (an.state === 'walk') {
+        // Deterministic species-authentic behavioral cycling (consistent across multiplayer with zero network cost)
+        const roll = detAnimalRoll(an.seed, simStepBucket + i * 3, 6);
+        if (an.state === 'walk' || an.state === 'scurry') {
           if (an.species === 'dog') {
             an.state = roll === 0 ? 'rest' : roll <= 2 ? 'sniff' : 'idle';
-            an.stateTimer = an.state === 'rest' ? 6.5 + (i % 4) : 3.2 + ((i * 3) % 4);
+            an.stateTimer = an.state === 'rest' ? 6.5 + (an.seed % 4) : 3.4 + ((an.seed * 3) % 4);
+          } else if (an.species === 'cat') {
+            an.state = roll === 0 ? 'rest' : roll <= 2 ? 'groom' : 'idle';
+            an.stateTimer = an.state === 'rest' ? 7.0 + (an.seed % 4) : 4.0 + ((an.seed * 2) % 4);
+          } else if (an.species === 'chicken') {
+            an.state = roll === 0 ? 'rest' : roll === 1 ? 'idle' : 'peck';
+            an.stateTimer = an.state === 'peck' ? 3.8 + (an.seed % 4) : 3.2 + (an.seed % 3);
           } else if (an.species === 'goat') {
-            an.state = roll === 0 ? 'idle' : 'graze';
-            an.stateTimer = 4.2 + ((i * 3) % 5);
+            an.state = roll === 0 ? 'idle' : roll === 1 && !onGrassOrFarm ? 'rest' : 'graze';
+            an.stateTimer = (onGrassOrFarm ? 5.6 : 4.2) + ((an.seed * 3) % 5);
           } else {
-            an.state = roll === 0 ? 'rest' : roll === 1 ? 'idle' : 'graze';
+            // Cows & buffaloes graze longer when on real grass/farm patches!
+            an.state =
+              onGrassOrFarm && roll >= 2
+                ? 'graze'
+                : roll === 0
+                  ? 'rest'
+                  : roll === 1
+                    ? 'idle'
+                    : 'graze';
             an.stateTimer =
-              an.state === 'rest' ? 8.5 + (i % 5) : 5.2 + ((i * 5) % 6);
+              an.state === 'rest'
+                ? 8.5 + (an.seed % 5)
+                : (onGrassOrFarm ? 6.8 : 5.2) + ((an.seed * 5) % 6);
           }
         } else {
           an.state = 'walk';
           an.wpIndex = (an.wpIndex + 1) % an.waypoints.length;
-          an.stateTimer = 6.2 + ((i * 4) % 7);
+          an.stateTimer = 6.2 + ((an.seed * 4) % 7);
         }
       }
 
-      // Dogs perk up curiously into alert stance when player strolls nearby
-      if (
-        an.species === 'dog' &&
-        (an.state === 'idle' || an.state === 'sniff') &&
-        pDistSq < 4.0 * 4.0 &&
-        pDistSq > 2.2 * 2.2
-      ) {
-        an.state = 'alert';
-        an.stateTimer = Math.max(an.stateTimer, 1.8);
-      } else if (an.state === 'alert' && pDistSq > 5.0 * 5.0) {
-        an.state = 'idle';
+      // Natural per-species reactions when a player approaches (never attacks/harms players)
+      if (hasPlayer) {
+        if (an.species === 'chicken') {
+          if (pDistSq < 2.8 * 2.8) {
+            if (an.state !== 'scurry') {
+              an.state = 'scurry';
+              an.stateTimer = 2.4;
+              if (onAnimalSound && an.soundCooldown <= 15.0) {
+                onAnimalSound('chicken', Math.sqrt(pDistSq), true);
+                an.soundCooldown = 6.5;
+              }
+            }
+            excited = true;
+          } else if (pDistSq < 4.2 * 4.2 && (an.state === 'peck' || an.state === 'idle')) {
+            an.state = 'alert';
+            an.stateTimer = Math.max(an.stateTimer, 1.4);
+          } else if (an.state === 'alert' && pDistSq > 4.8 * 4.8) {
+            an.state = 'peck';
+          }
+        } else if (an.species === 'cat') {
+          if (pDistSq < 2.35 * 2.35 && an.state !== 'walk') {
+            // Cats calmly turn and walk away when approached closely
+            an.state = 'walk';
+            an.stateTimer = 3.2;
+            if (onAnimalSound && an.soundCooldown <= 16.0) {
+              onAnimalSound('cat', Math.sqrt(pDistSq), false);
+              an.soundCooldown = 9.0;
+            }
+          } else if (
+            pDistSq < 4.4 * 4.4 &&
+            pDistSq >= 2.35 * 2.35 &&
+            (an.state === 'idle' || an.state === 'groom')
+          ) {
+            an.state = 'alert';
+            an.stateTimer = Math.max(an.stateTimer, 1.8);
+          } else if (an.state === 'alert' && pDistSq > 5.0 * 5.0) {
+            an.state = 'idle';
+          }
+        } else if (an.species === 'dog') {
+          if (pDistSq < 2.0 * 2.0 && an.state !== 'walk') {
+            an.state = 'walk';
+            an.stateTimer = 2.6;
+          } else if (
+            (an.state === 'idle' || an.state === 'sniff') &&
+            pDistSq < 4.2 * 4.2 &&
+            pDistSq >= 2.0 * 2.0
+          ) {
+            an.state = 'alert';
+            an.stateTimer = Math.max(an.stateTimer, 1.8);
+            if (onAnimalSound && an.soundCooldown <= 16.0) {
+              onAnimalSound('dog', Math.sqrt(pDistSq), true);
+              an.soundCooldown = 10.5;
+            }
+          } else if (an.state === 'alert' && pDistSq > 5.2 * 5.2) {
+            an.state = 'idle';
+          }
+        } else if (an.species === 'goat') {
+          if (pDistSq < 2.65 * 2.65 && an.state !== 'walk') {
+            an.state = 'walk';
+            an.stateTimer = 3.4;
+            if (onAnimalSound && an.soundCooldown <= 16.0) {
+              onAnimalSound('goat', Math.sqrt(pDistSq), true);
+              an.soundCooldown = 9.5;
+            }
+          }
+        } else {
+          // Cow & Buffalo: calm, dignified village giants — if resting and crowded closely, slowly rise & amble away
+          if (an.state === 'rest' && pDistSq < 2.1 * 2.1) {
+            an.state = 'walk';
+            an.stateTimer = 4.2;
+          }
+        }
       }
 
-      // Nimble goats step briskly aside if player runs right next to them
-      const goatStartled =
-        an.species === 'goat' && pDistSq < 2.4 * 2.4 && an.state !== 'walk';
-      if (goatStartled) {
-        an.state = 'walk';
-        an.stateTimer = 3.5;
-      }
-
-      if (an.state === 'walk') {
+      if (an.state === 'walk' || an.state === 'scurry') {
         const wp = an.waypoints[an.wpIndex];
         const toX = wp.x - an.x;
         const toZ = wp.z - an.z;
         const distSq = toX * toX + toZ * toZ;
 
-        if (distSq < 1.1 * 1.1) {
+        const isFleeingPlayer =
+          hasPlayer &&
+          ((an.species === 'chicken' && pDistSq < 3.2 * 3.2) ||
+            (an.species === 'cat' && pDistSq < 2.8 * 2.8) ||
+            (an.species === 'goat' && pDistSq < 2.9 * 2.9));
+
+        if (!isFleeingPlayer && distSq < 1.1 * 1.1) {
           an.wpIndex = (an.wpIndex + 1) % an.waypoints.length;
           an.state =
             an.species === 'dog'
-              ? (i + this.frameCounter) % 2 === 0
+              ? (an.seed + simStepBucket) % 2 === 0
                 ? 'sniff'
                 : 'idle'
-              : 'graze';
-          an.stateTimer = 4.2 + (i % 4);
+              : an.species === 'cat'
+                ? (an.seed + simStepBucket) % 2 === 0
+                  ? 'groom'
+                  : 'idle'
+                : an.species === 'chicken'
+                  ? 'peck'
+                  : 'graze';
+          an.stateTimer = 4.2 + (an.seed % 4);
           an.currentSpeed = 0;
+          an.stuckTimer = 0;
         } else {
           const dist = Math.sqrt(distSq) || 1;
           let dirX = toX / dist;
           let dirZ = toZ / dist;
 
-          // Gentle yield if player gets close so animals never walk through standing players
-          let speedBoost = 1.0;
-          if (hasPlayer && pDistSq < 2.65 * 2.65 && pDistSq > 0.01) {
+          // Gentle yield / walk-away if player gets close so animals behave naturally
+          let speedBoost = an.state === 'scurry' ? 1.85 : 1.0;
+          const personalRadius =
+            an.species === 'chicken'
+              ? 3.2
+              : an.species === 'cat' || an.species === 'goat'
+                ? 2.85
+                : 2.65;
+          if (hasPlayer && pDistSq < personalRadius * personalRadius && pDistSq > 0.01) {
             const pDist = Math.sqrt(pDistSq);
             const fromPx = an.x - px;
             const fromPz = an.z - pz;
             const repulseWeight =
-              an.species === 'cow' || an.species === 'buffalo' ? 1.55 : 1.05;
+              an.species === 'chicken'
+                ? 2.6
+                : an.species === 'cat'
+                  ? 1.9
+                  : an.species === 'cow' || an.species === 'buffalo'
+                    ? 1.55
+                    : 1.4;
             dirX += (fromPx / pDist) * repulseWeight;
             dirZ += (fromPz / pDist) * repulseWeight;
-            if (an.species === 'goat' || an.species === 'dog') {
+            if (an.species === 'chicken') {
+              speedBoost = 1.9;
+            } else if (an.species === 'cat') {
+              speedBoost = 1.3;
+            } else if (an.species === 'goat' || an.species === 'dog') {
               speedBoost = 1.38;
             }
           }
 
-          // Smooth animal-to-animal separation so cows, buffaloes & other animals never block or overlap each other
+          // Soft leash to keep wandering animals naturally inside their designated village area
+          const homeDx = an.homeX - an.x;
+          const homeDz = an.homeZ - an.z;
+          const homeDistSq = homeDx * homeDx + homeDz * homeDz;
+          const maxRoam = an.roamRadius * 1.45;
+          if (homeDistSq > maxRoam * maxRoam) {
+            const hd = Math.sqrt(homeDistSq) || 1;
+            const pull = Math.min(2.4, ((hd - maxRoam) / Math.max(1, an.roamRadius)) * 2.2 + 0.8);
+            dirX += (homeDx / hd) * pull;
+            dirZ += (homeDz / hd) * pull;
+          }
+
+          // Smooth animal-to-animal separation so village animals never overlap each other
           for (let j = 0; j < this.animals.length; j++) {
             if (j === i) continue;
             const other = this.animals[j];
             if (QUALITY_RANK[other.minQuality] > rank) continue;
             const sepDx = an.x - other.x;
             const sepDz = an.z - other.z;
-            const minSep = an.radius + other.radius + 0.45;
+            const minSep = an.radius + other.radius + 0.4;
             const sepSq = sepDx * sepDx + sepDz * sepDz;
             if (sepSq < minSep * minSep && sepSq > 0.0001) {
               const sepD = Math.sqrt(sepSq);
@@ -2823,16 +3115,17 @@ export class VillageNpcSystem {
 
           const dLen = Math.hypot(dirX, dirZ) || 1;
           const targetRot = Math.atan2(dirX / dLen, dirZ / dLen);
-          an.rotY = dampAngle(
-            an.rotY,
-            targetRot,
-            an.species === 'dog' || an.species === 'goat' ? 5.6 : 3.8,
-            stepDt,
-          );
+          const turnRate =
+            an.species === 'chicken'
+              ? 8.5
+              : an.species === 'cat' || an.species === 'dog' || an.species === 'goat'
+                ? 5.8
+                : 3.8;
+          an.rotY = dampAngle(an.rotY, targetRot, turnRate, stepDt);
           an.currentSpeed = THREE.MathUtils.damp(
             an.currentSpeed,
             an.baseSpeed * speedBoost,
-            5.5,
+            an.species === 'chicken' ? 8.0 : 5.5,
             stepDt,
           );
 
@@ -2875,11 +3168,20 @@ export class VillageNpcSystem {
             }
           }
 
+          // Re-verify obstacles after pairwise separation so nudging never pushes an animal into a wall!
+          this.resolveMovementObstacles(_avoidOut.x, _avoidOut.z, an.radius, _avoidOut);
+
           const movedSq =
             (_avoidOut.x - an.x) * (_avoidOut.x - an.x) +
             (_avoidOut.z - an.z) * (_avoidOut.z - an.z);
-          if (movedSq < 0.0001 && an.currentSpeed > 0.35) {
-            an.wpIndex = (an.wpIndex + 1) % an.waypoints.length;
+          if (movedSq < 0.0004 && an.currentSpeed > 0.25) {
+            an.stuckTimer += stepDt;
+            if (an.stuckTimer > 0.7) {
+              an.wpIndex = (an.wpIndex + 1) % an.waypoints.length;
+              an.stuckTimer = 0;
+            }
+          } else {
+            an.stuckTimer = 0;
           }
 
           an.x = _avoidOut.x;
@@ -2889,10 +3191,10 @@ export class VillageNpcSystem {
         }
       } else {
         an.currentSpeed = THREE.MathUtils.damp(an.currentSpeed, 0, 6, stepDt);
-        // Subtle body turn toward player when dog is alert & excited
+        // Subtle body turn toward player when dog, cat, or chicken is curiously alert
         if (an.state === 'alert' && hasPlayer && pDistSq < 4.5 * 4.5) {
           const targetRot = Math.atan2(px - an.x, pz - an.z);
-          an.rotY = dampAngle(an.rotY, targetRot, 3.2, stepDt);
+          an.rotY = dampAngle(an.rotY, targetRot, 3.6, stepDt);
           an.rig.root.rotation.y = an.rotY;
           lookYawOffset = normalizeAngle(targetRot - an.rotY);
         }
@@ -2915,6 +3217,35 @@ export class VillageNpcSystem {
         mat.opacity = life < 0.25 ? life / 0.25 : 1;
       }
     }
+  }
+
+  /**
+   * Read-only snapshot of active village animals for diagnostics & automated tests.
+   */
+  public getAnimalsSnapshot(): Array<{
+    species: AnimalSpecies;
+    x: number;
+    z: number;
+    homeX: number;
+    homeZ: number;
+    roamRadius: number;
+    radius: number;
+    state: AnimalAnimMode;
+    minQuality: QualityTier;
+    rig: AnimalRig;
+  }> {
+    return this.animals.map((a) => ({
+      species: a.species,
+      x: a.x,
+      z: a.z,
+      homeX: a.homeX,
+      homeZ: a.homeZ,
+      roamRadius: a.roamRadius,
+      radius: a.radius,
+      state: a.state,
+      minQuality: a.minQuality,
+      rig: a.rig,
+    }));
   }
 
   /**
@@ -2949,13 +3280,41 @@ export class VillageNpcSystem {
   }
 
   /**
-   * Finds the nearest visible human NPC within slap range.
-   * Strictly excludes animals (cows, buffaloes, goats, dogs).
+   * Checks whether any active cow or buffalo stands physically between two actors.
+   */
+  public isSegmentBlockedByLargeAnimal(from: Point3Like, to: Point3Like): boolean {
+    const rank = QUALITY_RANK[this.quality];
+    for (let i = 0; i < this.animals.length; i++) {
+      const an = this.animals[i];
+      if (an.species !== 'cow' && an.species !== 'buffalo') continue;
+      if (QUALITY_RANK[an.minQuality] > rank) continue;
+      if (
+        segmentIntersectsLargeAnimal(from, to, {
+          species: an.species,
+          x: an.x,
+          z: an.z,
+          rotY: an.rotY,
+          isResting: an.state === 'rest',
+          scale: an.rig.root.scale.x || 1,
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Finds the nearest visible & physically reachable human NPC within slap range.
+   * Strictly excludes animals (cows, buffaloes, goats, dogs) and NPCs blocked by walls/trees/objects.
    */
   public findNearestSlappableHuman(
     x: number,
     z: number,
     maxRange = 2.9,
+    y = 0,
+    maxDy = 1.25,
+    canReach?: (tx: number, ty: number, tz: number) => boolean,
   ): SlappableNpcTarget | null {
     const rank = QUALITY_RANK[this.quality];
     let best: SlappableNpcTarget | null = null;
@@ -2968,11 +3327,14 @@ export class VillageNpcSystem {
       if (h.slapTimer > 0.45) continue;
 
       const hx = h.rig.root.position.x;
+      const hy = h.rig.root.position.y;
       const hz = h.rig.root.position.z;
+      if (Math.abs(hy - y) > maxDy) continue;
       const dx = hx - x;
       const dz = hz - z;
       const dSq = dx * dx + dz * dz;
       if (dSq <= bestDistSq) {
+        if (canReach && !canReach(hx, hy, hz)) continue;
         bestDistSq = dSq;
         best = { id: h.id, label: h.label, x: hx, z: hz };
       }

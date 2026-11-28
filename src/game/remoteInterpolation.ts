@@ -221,6 +221,7 @@ export class RemotePlayerInterpolator {
       const jumpDist = Math.hypot(latest.x - prev.x, latest.z - prev.z);
 
       if (
+        latest.moveSpeed >= 0.05 &&
         segDtMs >= 16 &&
         segDtMs <= 500 &&
         aheadMs > 0 &&
@@ -303,18 +304,29 @@ export class RemotePlayerInterpolator {
 
     if (teleported || outputDist >= TELEPORT_SNAP_DISTANCE) {
       this.lastOutputX = targetX;
-      this.lastOutputY = targetY;
+      this.lastOutputY = Math.max(0, targetY);
       this.lastOutputZ = targetZ;
       this.lastOutputRotY = targetRotY;
       teleported = true;
     } else {
-      // Light smoothing pass eliminates micro-steps if clock offset nudges
-      const posBlend = 1 - Math.exp(-22 * safeDt);
-      const yBlend = 1 - Math.exp(-24 * safeDt);
+      // Stationary micro-jitter deadzone prevents sub-millimeter wobble when standing still
+      const yDiff = Math.abs(targetY - this.lastOutputY);
+      if (targetSpeed < 0.05 && outputDist < 0.003 && yDiff < 0.003) {
+        this.lastOutputX = targetX;
+        this.lastOutputY = Math.max(0, targetY);
+        this.lastOutputZ = targetZ;
+      } else {
+        // Light smoothing pass eliminates micro-steps if clock offset nudges
+        const posBlend = 1 - Math.exp(-22 * safeDt);
+        const yBlend = 1 - Math.exp(-24 * safeDt);
+        this.lastOutputX += (targetX - this.lastOutputX) * posBlend;
+        this.lastOutputY = Math.max(
+          0,
+          this.lastOutputY + (targetY - this.lastOutputY) * yBlend,
+        );
+        this.lastOutputZ += (targetZ - this.lastOutputZ) * posBlend;
+      }
       const rotBlend = 1 - Math.exp(-18 * safeDt);
-      this.lastOutputX += (targetX - this.lastOutputX) * posBlend;
-      this.lastOutputY += (targetY - this.lastOutputY) * yBlend;
-      this.lastOutputZ += (targetZ - this.lastOutputZ) * posBlend;
       this.lastOutputRotY = lerpShortestAngle(
         this.lastOutputRotY,
         targetRotY,
@@ -324,7 +336,7 @@ export class RemotePlayerInterpolator {
 
     return {
       x: this.lastOutputX,
-      y: this.lastOutputY,
+      y: Math.max(0, this.lastOutputY),
       z: this.lastOutputZ,
       rotY: this.lastOutputRotY,
       moveSpeed: targetSpeed,

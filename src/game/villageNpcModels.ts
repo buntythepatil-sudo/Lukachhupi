@@ -25,8 +25,17 @@ export type VillagerAnimMode =
   | 'slapped'
   | 'slapped_seated';
 
-export type AnimalSpecies = 'cow' | 'buffalo' | 'goat' | 'dog';
-export type AnimalAnimMode = 'walk' | 'graze' | 'idle' | 'rest' | 'sniff' | 'alert';
+export type AnimalSpecies = 'cow' | 'buffalo' | 'goat' | 'dog' | 'cat' | 'chicken';
+export type AnimalAnimMode =
+  | 'walk'
+  | 'graze'
+  | 'idle'
+  | 'rest'
+  | 'sniff'
+  | 'alert'
+  | 'peck'
+  | 'groom'
+  | 'scurry';
 
 export interface VillagerBikeParts {
   root: THREE.Group;
@@ -75,6 +84,8 @@ export interface AnimalRig {
   legs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]; // FL, FR, BL, BR hip/shoulder pivots
   lowerLegs: [THREE.Group, THREE.Group, THREE.Group, THREE.Group]; // FL, FR, BL, BR knee/hock pivots
   ears: [THREE.Object3D, THREE.Object3D];
+  wings?: [THREE.Object3D, THREE.Object3D];
+  eyelids?: [THREE.Object3D, THREE.Object3D];
   species: AnimalSpecies;
   walkPhase: number;
   idlePhase: number;
@@ -1451,38 +1462,122 @@ function createAnimalCoatTexture(
 
   if (species === 'cow' || species === 'goat') {
     // Organic dappled / piebald hide patches with feathered edges
-    const patchCount = species === 'cow' ? 5 : 4;
+    const patchCount = species === 'cow' ? 6 : 5;
     for (let i = 0; i < patchCount; i++) {
       const px = rand() * 128;
-      const py = 18 + rand() * 92;
+      const py = 16 + rand() * 96;
       const rx = 14 + rand() * 22;
       const ry = 10 + rand() * 18;
-      const pGrad = ctx.createRadialGradient(px, py, rx * 0.25, px, py, Math.max(rx, ry));
-      pGrad.addColorStop(0, `rgba(${sr}, ${sg}, ${sb}, 0.88)`);
-      pGrad.addColorStop(0.75, `rgba(${sr}, ${sg}, ${sb}, 0.62)`);
+      const pGrad = ctx.createRadialGradient(px, py, rx * 0.22, px, py, Math.max(rx, ry));
+      pGrad.addColorStop(0, `rgba(${sr}, ${sg}, ${sb}, 0.9)`);
+      pGrad.addColorStop(0.74, `rgba(${sr}, ${sg}, ${sb}, 0.62)`);
       pGrad.addColorStop(1, `rgba(${sr}, ${sg}, ${sb}, 0)`);
       ctx.fillStyle = pGrad;
       ctx.beginPath();
       ctx.ellipse(px, py, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (species === 'cow') {
+      // Subtle neck/shoulder skin-fold shading for authentic Gir/Sahiwal hide depth
+      ctx.strokeStyle = 'rgba(72, 52, 38, 0.14)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 4; i++) {
+        const fx = 18 + i * 28;
+        ctx.beginPath();
+        ctx.moveTo(fx, 18);
+        ctx.quadraticCurveTo(fx + 5, 64, fx - 2, 110);
+        ctx.stroke();
+      }
+    }
   } else if (species === 'buffalo') {
     // Authentic damp slate hide sheen + subtle village mud-dust weathering along lower belly
-    const mudGrad = ctx.createLinearGradient(0, 74, 0, 128);
+    const sheenGrad = ctx.createLinearGradient(0, 0, 0, 58);
+    sheenGrad.addColorStop(0, 'rgba(130, 140, 155, 0.16)');
+    sheenGrad.addColorStop(1, 'rgba(130, 140, 155, 0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(0, 0, 128, 58);
+
+    const mudGrad = ctx.createLinearGradient(0, 72, 0, 128);
     mudGrad.addColorStop(0, 'rgba(92, 78, 64, 0)');
-    mudGrad.addColorStop(1, 'rgba(92, 78, 64, 0.34)');
+    mudGrad.addColorStop(1, 'rgba(96, 80, 62, 0.38)');
     ctx.fillStyle = mudGrad;
-    ctx.fillRect(0, 74, 128, 54);
+    ctx.fillRect(0, 72, 128, 56);
 
     // Subtle skin fold lines along shoulder/neck
-    ctx.strokeStyle = 'rgba(14, 15, 18, 0.34)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 6; i++) {
-      const x = 14 + i * 20;
+    ctx.strokeStyle = 'rgba(12, 13, 16, 0.38)';
+    ctx.lineWidth = 2.1;
+    for (let i = 0; i < 7; i++) {
+      const x = 10 + i * 18;
       ctx.beginPath();
-      ctx.moveTo(x, 12);
-      ctx.quadraticCurveTo(x + 4, 64, x - 3, 116);
+      ctx.moveTo(x, 10);
+      ctx.quadraticCurveTo(x + 4, 64, x - 3, 118);
       ctx.stroke();
+    }
+  } else if (species === 'cat') {
+    // Indian village cat (billi) patterns: mackerel tabby, ginger tabby, calico, or tuxedo
+    if (variant === 0 || variant === 1) {
+      // Curved mackerel tabby stripes along flanks + pale cream belly
+      ctx.strokeStyle = `rgba(${sr}, ${sg}, ${sb}, 0.78)`;
+      for (let s = 0; s < 9; s++) {
+        const sx = 8 + s * 14;
+        ctx.lineWidth = 3.2 + (s % 2) * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(sx, 4);
+        ctx.quadraticCurveTo(sx + 5, 58, sx - 3, 108);
+        ctx.stroke();
+      }
+      const bellyGrad = ctx.createLinearGradient(0, 86, 0, 128);
+      bellyGrad.addColorStop(0, 'rgba(248, 240, 226, 0)');
+      bellyGrad.addColorStop(1, 'rgba(248, 240, 226, 0.72)');
+      ctx.fillStyle = bellyGrad;
+      ctx.fillRect(0, 86, 128, 42);
+    } else if (variant === 2) {
+      // Classic Indian village calico patches (ginger + dark charcoal over warm white)
+      const patchColors = [
+        `rgba(${sr}, ${sg}, ${sb}, 0.88)`,
+        'rgba(46, 40, 38, 0.84)',
+      ];
+      for (let i = 0; i < 7; i++) {
+        ctx.fillStyle = patchColors[i % 2];
+        ctx.beginPath();
+        ctx.ellipse(
+          rand() * 128,
+          14 + rand() * 88,
+          14 + rand() * 18,
+          11 + rand() * 14,
+          rand() * Math.PI,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+    } else {
+      // Tuxedo cat: rich charcoal back + crisp white bib & belly
+      const whiteBelly = ctx.createLinearGradient(0, 74, 0, 128);
+      whiteBelly.addColorStop(0, 'rgba(244, 240, 232, 0)');
+      whiteBelly.addColorStop(0.45, 'rgba(244, 240, 232, 0.85)');
+      whiteBelly.addColorStop(1, 'rgba(244, 240, 232, 0.95)');
+      ctx.fillStyle = whiteBelly;
+      ctx.fillRect(0, 74, 128, 54);
+    }
+  } else if (species === 'chicken') {
+    // Layered scalloped Desi poultry feather plumage
+    for (let row = 0; row < 10; row++) {
+      const fy = 6 + row * 12.5;
+      const offset = (row % 2) * 8;
+      for (let col = -1; col < 9; col++) {
+        const fx = col * 16 + offset;
+        const shade = (row + col) % 3 === 0 ? 0.52 : 0.24;
+        ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${shade})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 7.2, 0, Math.PI, false);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 245, 224, 0.18)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 7.0, 0.15, Math.PI - 0.15, false);
+        ctx.stroke();
+      }
     }
   } else {
     // Indian Indie Pariah dog: warm fawn saddle + lighter cream belly/chest
@@ -1499,17 +1594,17 @@ function createAnimalCoatTexture(
     ctx.fillRect(0, 78, 128, 50);
   }
 
-  // Fine directional fur / hide bristle strokes for crisp close-up texture
-  const strokeCount = species === 'buffalo' ? 140 : 280;
-  ctx.lineWidth = 1.1;
+  // Fine directional fur / hide / feather bristle strokes for crisp close-up texture
+  const strokeCount = species === 'buffalo' ? 150 : species === 'chicken' ? 120 : 280;
+  ctx.lineWidth = species === 'goat' ? 1.35 : 1.05;
   for (let i = 0; i < strokeCount; i++) {
     const x = rand() * 128;
     const y = rand() * 128;
-    const len = 4 + rand() * 7;
+    const len = species === 'goat' ? 6 + rand() * 8 : 4 + rand() * 7;
     const light = rand() > 0.5;
     ctx.strokeStyle = light
-      ? 'rgba(255, 248, 236, 0.11)'
-      : 'rgba(22, 16, 12, 0.12)';
+      ? 'rgba(255, 248, 236, 0.12)'
+      : 'rgba(22, 16, 12, 0.13)';
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + len * 0.85, y + (rand() - 0.5) * 2.5);
@@ -1522,6 +1617,71 @@ function createAnimalCoatTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Pooled procedural keratin ridge texture for realistic cow, buffalo & goat horns.
+ */
+function getPooledAnimalHornMaterial(
+  pool: NpcAssetPool,
+  species: AnimalSpecies,
+  hornHex: number,
+): THREE.MeshStandardMaterial {
+  const key = `horn_${species}`;
+  const existing = pool.animalCoatMats.get(key);
+  if (existing) return existing;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const base = new THREE.Color(hornHex);
+  const r = Math.round(base.r * 255);
+  const g = Math.round(base.g * 255);
+  const b = Math.round(base.b * 255);
+
+  // Base-to-tip keratin gradient (weathered paler base to dark polished tip)
+  const grad = ctx.createLinearGradient(0, 0, 64, 0);
+  grad.addColorStop(0, `rgb(${Math.min(255, r + 26)}, ${Math.min(255, g + 22)}, ${Math.min(255, b + 16)})`);
+  grad.addColorStop(0.58, `rgb(${r}, ${g}, ${b})`);
+  grad.addColorStop(1, `rgb(${Math.max(0, r - 38)}, ${Math.max(0, g - 34)}, ${Math.max(0, b - 30)})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+
+  // Natural transverse growth ridges along base/mid horn
+  const ridges = species === 'buffalo' ? 14 : 10;
+  for (let i = 0; i < ridges; i++) {
+    const x = 3 + i * (44 / ridges);
+    ctx.strokeStyle = 'rgba(12, 10, 8, 0.35)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 1.5, 64);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 246, 230, 0.14)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x + 1.4, 0);
+    ctx.lineTo(x + 2.8, 64);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  pool.textures.push(tex);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: species === 'buffalo' ? 0.34 : 0.42,
+    metalness: 0.08,
+  });
+  pool.materials.push(mat);
+  pool.animalCoatMats.set(key, mat);
+  return mat;
 }
 
 function getPooledAnimalCoatMaterial(
@@ -1541,7 +1701,7 @@ function getPooledAnimalCoatMaterial(
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness,
-    metalness: species === 'buffalo' ? 0.06 : 0.02,
+    metalness: species === 'buffalo' ? 0.08 : 0.02,
   });
   pool.materials.push(mat);
   pool.animalCoatMats.set(key, mat);
@@ -1622,47 +1782,68 @@ function createSculptedTorsoGeometry(
 
   // Profile pairs: [normalizedZ from -1 (rump) to +1 (chest), radiusMultiplier]
   const profile: Array<[number, number]> =
-    species === 'dog'
+    species === 'chicken'
       ? [
           [-1.0, 0.0],
-          [-0.92, 0.48],
-          [-0.68, 0.78], // Hind haunches
-          [-0.25, 0.72], // Athletic tucked waist
-          [0.22, 0.94], // Deep ribcage
-          [0.68, 1.0], // Muscular chest
-          [0.92, 0.62],
+          [-0.86, 0.42], // Tapered tail base
+          [-0.45, 0.86],
+          [0.05, 1.0], // Plump feathered body
+          [0.58, 0.94], // Full rounded breast
+          [0.9, 0.58],
           [1.0, 0.0],
         ]
-      : species === 'buffalo'
+      : species === 'cat'
         ? [
             [-1.0, 0.0],
-            [-0.92, 0.56],
-            [-0.65, 0.94],
-            [-0.1, 1.06], // Heavy broad barrel
-            [0.45, 1.04], // Massive shoulders
-            [0.86, 0.78],
+            [-0.92, 0.44],
+            [-0.62, 0.84], // Supple feline haunches
+            [-0.18, 0.78], // Sleek flexible waist
+            [0.32, 0.92], // Lithe ribcage
+            [0.72, 0.88], // Narrow agile shoulders
+            [0.93, 0.56],
             [1.0, 0.0],
           ]
-        : species === 'cow'
+        : species === 'dog'
           ? [
               [-1.0, 0.0],
-              [-0.92, 0.52],
-              [-0.62, 0.9], // Rounded rump
-              [-0.08, 1.02], // Full barrel belly
-              [0.42, 0.95], // Shoulder girth
-              [0.86, 0.68],
+              [-0.92, 0.48],
+              [-0.68, 0.78], // Hind haunches
+              [-0.25, 0.72], // Athletic tucked waist
+              [0.22, 0.94], // Deep ribcage
+              [0.68, 1.0], // Muscular chest
+              [0.92, 0.62],
               [1.0, 0.0],
             ]
-          : [
-              // Slender agile village goat
-              [-1.0, 0.0],
-              [-0.9, 0.48],
-              [-0.58, 0.88],
-              [-0.05, 0.96],
-              [0.48, 0.88],
-              [0.88, 0.58],
-              [1.0, 0.0],
-            ];
+          : species === 'buffalo'
+            ? [
+                [-1.0, 0.0],
+                [-0.92, 0.56],
+                [-0.65, 0.94],
+                [-0.1, 1.06], // Heavy broad barrel
+                [0.45, 1.04], // Massive shoulders
+                [0.86, 0.78],
+                [1.0, 0.0],
+              ]
+            : species === 'cow'
+              ? [
+                  [-1.0, 0.0],
+                  [-0.92, 0.52],
+                  [-0.62, 0.9], // Rounded rump
+                  [-0.08, 1.02], // Full barrel belly
+                  [0.42, 0.95], // Shoulder girth
+                  [0.86, 0.68],
+                  [1.0, 0.0],
+                ]
+              : [
+                  // Slender agile village goat
+                  [-1.0, 0.0],
+                  [-0.9, 0.48],
+                  [-0.58, 0.88],
+                  [-0.05, 0.96],
+                  [0.48, 0.88],
+                  [0.88, 0.58],
+                  [1.0, 0.0],
+                ];
 
   const pts = profile.map(([nz, rm]) => new THREE.Vector2(Math.max(0.002, rBase * rm), nz * halfL));
   const geo = new THREE.LatheGeometry(pts, 12);
@@ -1672,18 +1853,20 @@ function createSculptedTorsoGeometry(
   const xRatio = bodyW / bodyH;
   geo.scale(xRatio, 1, 1);
 
-  // Subtle anatomical ventral tuck on dog waist & dorsal flatness on cattle
+  // Subtle anatomical ventral tuck on dog/cat waist, avian keel, & dorsal flatness on cattle
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    if (species === 'dog' && y < 0 && z < 0.05) {
-      // Lift belly slightly behind ribcage for authentic pariah silhouette
+    if ((species === 'dog' || species === 'cat') && y < 0 && z < 0.05) {
       const tuck = Math.max(0, 1 - Math.abs(z + halfL * 0.35) / (halfL * 0.55));
-      pos.setY(i, y + tuck * bodyH * 0.14);
+      pos.setY(i, y + tuck * bodyH * (species === 'cat' ? 0.11 : 0.14));
     } else if ((species === 'cow' || species === 'buffalo') && y > rBase * 0.55) {
       // Gently flatten upper spine ridge
       pos.setY(i, y - (y - rBase * 0.55) * 0.18);
+    } else if (species === 'chicken' && z < 0 && y > 0) {
+      // Gently lift rear saddle toward raised tail fan
+      pos.setY(i, y + (-z / halfL) * bodyH * 0.18);
     }
   }
   geo.computeVertexNormals();
@@ -1691,18 +1874,424 @@ function createSculptedTorsoGeometry(
 }
 
 /**
+ * Builds an authentic 1995 Indian village chicken (Desi murgi / murga):
+ * Plump scalloped-feather teardrop body, twin articulated flapping wings,
+ * fanned tail feathers, bright red comb & wattles, tapered golden beak,
+ * blinking expressive eyes, and 2 slender 3-toed legs flush at y = 0.
+ */
+function createVillageChicken(pool: NpcAssetPool, seed: number): AnimalRig {
+  const root = new THREE.Group();
+  root.userData.isAmbientNpc = true;
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    pool.geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    pool.materials.push(m);
+    return m;
+  };
+
+  const variant = Math.abs(seed) % 4;
+  const isRooster = variant === 0 || variant === 2;
+  const coatHex = [0xa64224, 0x8d6342, 0xc78234, 0xede6d8][variant];
+  const spotHex = [0x4c2416, 0x563924, 0x723718, 0xc9b08e][variant];
+  const tailHex = isRooster ? 0x1c2824 : spotHex;
+
+  const sizeJitter = 0.92 + ((seed * 29) % 16) * 0.01;
+  root.scale.setScalar(sizeJitter);
+
+  const shadowPlane = new THREE.Mesh(pool.shadowGeo, pool.shadowMat);
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.y = 0.02;
+  shadowPlane.scale.set(0.36, 0.44, 1);
+  root.add(shadowPlane);
+
+  const coatMat = getPooledAnimalCoatMaterial(
+    pool,
+    'chicken',
+    variant,
+    coatHex,
+    spotHex,
+    0.84,
+  );
+  const tailFeatherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: tailHex,
+      roughness: isRooster ? 0.42 : 0.78,
+      metalness: isRooster ? 0.14 : 0.02,
+    }),
+  );
+  const combMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc9251e, roughness: 0.56 }),
+  );
+  const beakMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xd9a134, roughness: 0.44 }),
+  );
+  const legMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc99636, roughness: 0.62 }),
+  );
+  const eyeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x140e0a, roughness: 0.08, metalness: 0.14 }),
+  );
+  const eyeGlintMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+
+  const bodyW = 0.19;
+  const bodyH = 0.2;
+  const bodyL = 0.3;
+  const legH = 0.19;
+  const hipOffsetY = -bodyH * 0.36;
+  const baseBodyY = legH - hipOffsetY;
+
+  const bodyGroup = new THREE.Group();
+  bodyGroup.position.y = baseBodyY;
+  root.add(bodyGroup);
+
+  // 1. Sculpted plump avian torso
+  const torso = new THREE.Mesh(
+    trackGeo(createSculptedTorsoGeometry('chicken', bodyW, bodyH, bodyL)),
+    coatMat,
+  );
+  bodyGroup.add(torso);
+
+  // 2. Twin articulated folded wings (flutter cleanly when scurrying!)
+  const wings: [THREE.Object3D, THREE.Object3D] = [new THREE.Group(), new THREE.Group()];
+  const wingGeo = trackGeo(new THREE.SphereGeometry(0.095, 8, 6));
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1;
+    const wp = wings[i];
+    wp.position.set(side * bodyW * 0.46, bodyH * 0.06, 0.01);
+    const wingMesh = new THREE.Mesh(wingGeo, coatMat);
+    wingMesh.scale.set(0.32, 0.85, 1.48);
+    wingMesh.position.set(side * 0.012, -0.02, -0.02);
+    wp.add(wingMesh);
+    bodyGroup.add(wp);
+  }
+
+  // 3. Fanned tail feathers (taller arched sickle plume on roosters!)
+  const tail = new THREE.Group();
+  tail.position.set(0, bodyH * 0.24, -bodyL * 0.46);
+  bodyGroup.add(tail);
+  const featherGeo = trackGeo(new THREE.ConeGeometry(0.036, isRooster ? 0.22 : 0.15, 5));
+  for (let f = -1; f <= 1; f++) {
+    const blade = new THREE.Mesh(featherGeo, tailFeatherMat);
+    blade.scale.set(0.42, 1, 1.15);
+    blade.position.set(f * 0.022, 0.065, -0.045);
+    blade.rotation.x = -0.62 - Math.abs(f) * 0.08;
+    blade.rotation.z = -f * 0.24;
+    tail.add(blade);
+  }
+
+  // 4. Articulated curved neck + avian head + scalloped comb + wattles + beak + blinking eyes
+  const neckHead = new THREE.Group();
+  neckHead.position.set(0, bodyH * 0.22, bodyL * 0.38);
+  bodyGroup.add(neckHead);
+
+  const neckMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.04, 0.064, 0.13, 8)),
+    coatMat,
+  );
+  neckMesh.position.set(0, 0.06, 0.02);
+  neckMesh.rotation.x = 0.2;
+  neckHead.add(neckMesh);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.135, 0.042);
+  neckHead.add(headGroup);
+
+  const skull = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.052, 9, 8)), coatMat);
+  skull.scale.set(0.92, 0.98, 1.08);
+  headGroup.add(skull);
+
+  // Bright red scalloped comb (3 lobes) + twin chin wattles
+  const combGeo = trackGeo(new THREE.SphereGeometry(isRooster ? 0.02 : 0.014, 6, 5));
+  for (let c = 0; c < 3; c++) {
+    const lobe = new THREE.Mesh(combGeo, combMat);
+    lobe.scale.set(0.45, 1.25 - c * 0.12, 0.9);
+    lobe.position.set(0, 0.056 - c * 0.004, 0.018 - c * 0.02);
+    headGroup.add(lobe);
+  }
+  const wattleGeo = trackGeo(new THREE.SphereGeometry(isRooster ? 0.014 : 0.01, 5, 5));
+  for (const side of [-1, 1]) {
+    const wattle = new THREE.Mesh(wattleGeo, combMat);
+    wattle.scale.set(0.6, 1.35, 0.75);
+    wattle.position.set(side * 0.014, -0.036, 0.034);
+    headGroup.add(wattle);
+  }
+
+  // Tapered golden upper beak + articulated lower beak (jaw)
+  const upperBeakGeo = trackGeo(new THREE.ConeGeometry(0.018, 0.062, 6));
+  upperBeakGeo.rotateX(Math.PI / 2);
+  const upperBeak = new THREE.Mesh(upperBeakGeo, beakMat);
+  upperBeak.scale.set(0.85, 0.72, 1);
+  upperBeak.position.set(0, -0.002, 0.072);
+  headGroup.add(upperBeak);
+
+  const jaw = new THREE.Group();
+  jaw.position.set(0, -0.015, 0.044);
+  headGroup.add(jaw);
+  const lowerBeakGeo = trackGeo(new THREE.ConeGeometry(0.014, 0.048, 5));
+  lowerBeakGeo.rotateX(Math.PI / 2);
+  const lowerBeak = new THREE.Mesh(lowerBeakGeo, beakMat);
+  lowerBeak.scale.set(0.78, 0.55, 1);
+  lowerBeak.position.set(0, -0.002, 0.022);
+  jaw.add(lowerBeak);
+
+  // Expressive side-set avian eyes with catchlight & blinking upper eyelids
+  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.011, 7, 6));
+  const glintGeo = trackGeo(new THREE.SphereGeometry(0.0035, 5, 4));
+  const lidGeo = trackGeo(
+    new THREE.SphereGeometry(0.0124, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
+  );
+  const eyelids: [THREE.Object3D, THREE.Object3D] = [new THREE.Group(), new THREE.Group()];
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1;
+    const ex = side * 0.042;
+    const ey = 0.012;
+    const ez = 0.022;
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(ex, ey, ez);
+    headGroup.add(eye);
+
+    const glint = new THREE.Mesh(glintGeo, eyeGlintMat);
+    glint.position.set(ex + side * 0.007, ey + 0.004, ez + 0.006);
+    headGroup.add(glint);
+
+    const lidPivot = eyelids[i];
+    lidPivot.position.set(ex, ey, ez);
+    const lid = new THREE.Mesh(lidGeo, coatMat);
+    lid.scale.set(1.02, 0.14, 1.02);
+    lidPivot.add(lid);
+    headGroup.add(lidPivot);
+  }
+
+  // 5. Two articulated slender avian legs + 3-toed claws resting exact flush on y = 0
+  const upperH = legH * 0.44;
+  const lowerH = legH * 0.56;
+  const thighGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.014, upperH, 7));
+  const tarsusGeo = trackGeo(new THREE.CylinderGeometry(0.009, 0.008, lowerH, 6));
+  const toeGeo = trackGeo(new THREE.CylinderGeometry(0.005, 0.004, 0.055, 5));
+  toeGeo.rotateX(Math.PI / 2);
+
+  const legs: THREE.Group[] = [];
+  const lowerLegs: THREE.Group[] = [];
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1;
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.048, hipOffsetY, 0.005);
+
+    const thigh = new THREE.Mesh(thighGeo, coatMat);
+    thigh.position.y = -upperH * 0.5;
+    hip.add(thigh);
+
+    const knee = new THREE.Group();
+    knee.position.y = -upperH;
+    hip.add(knee);
+
+    const tarsus = new THREE.Mesh(tarsusGeo, legMat);
+    tarsus.position.y = -lowerH * 0.5;
+    knee.add(tarsus);
+
+    // 3 splayed forward toes + 1 rear spur toe resting flush at y = -lowerH + 0.004
+    const footY = -lowerH + 0.004;
+    for (const ang of [-0.42, 0, 0.42]) {
+      const toe = new THREE.Mesh(toeGeo, legMat);
+      toe.rotation.y = ang;
+      toe.position.set(Math.sin(ang) * 0.022, footY, Math.cos(ang) * 0.024);
+      knee.add(toe);
+    }
+    const backToe = new THREE.Mesh(toeGeo, legMat);
+    backToe.scale.set(0.85, 0.85, 0.52);
+    backToe.position.set(0, footY, -0.014);
+    knee.add(backToe);
+
+    bodyGroup.add(hip);
+    legs.push(hip);
+    lowerLegs.push(knee);
+  }
+  // Dummy slots for 4-tuple AnimalRig compatibility (zero geometry cost)
+  legs.push(new THREE.Group(), new THREE.Group());
+  lowerLegs.push(new THREE.Group(), new THREE.Group());
+
+  const dummyEars: [THREE.Object3D, THREE.Object3D] = [new THREE.Group(), new THREE.Group()];
+  const typedLegs = legs as [THREE.Group, THREE.Group, THREE.Group, THREE.Group];
+  const typedLowerLegs = lowerLegs as [THREE.Group, THREE.Group, THREE.Group, THREE.Group];
+
+  const rig: AnimalRig = {
+    root,
+    bodyGroup,
+    neckHead,
+    headGroup,
+    jaw,
+    tail,
+    tailLower: null,
+    bellPivot: null,
+    legs: typedLegs,
+    lowerLegs: typedLowerLegs,
+    ears: dummyEars,
+    wings,
+    eyelids,
+    species: 'chicken',
+    walkPhase: (seed * 1.9) % (Math.PI * 2),
+    idlePhase: (seed * 2.7) % (Math.PI * 2),
+    baseBodyY,
+
+    updatePose(mode, dt, speed, lookYawOffset = 0, excited = false) {
+      rig.idlePhase += dt;
+      const t = rig.idlePhase;
+      const k = 12;
+
+      // Living breath pulse
+      const breath = Math.sin(t * 3.8 + seed) * 0.018;
+      bodyGroup.scale.set(1 + breath, 1 + breath * 0.6, 1);
+
+      // Natural blinking eyelids
+      const blinkPhase = (t * 0.58 + seed * 0.9) % 3.6;
+      const blinkAmt = blinkPhase < 0.14 ? Math.sin((blinkPhase / 0.14) * Math.PI) : 0;
+      const lidScaleY = 0.12 + blinkAmt * 0.96;
+      eyelids[0].children[0].scale.y = lidScaleY;
+      eyelids[1].children[0].scale.y = lidScaleY;
+
+      const clampedLook = THREE.MathUtils.clamp(lookYawOffset, -0.85, 0.85);
+      const isPecking = mode === 'peck' || mode === 'graze';
+      const isScurrying = mode === 'scurry' || (mode === 'walk' && (excited || speed > 1.75));
+      const isMoving = (mode === 'walk' || mode === 'scurry') && speed > 0.06;
+
+      if (mode === 'rest') {
+        // Cozy tucked roosting hen settled cleanly on the ground at y = bodyH * 0.5
+        bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, bodyH * 0.5, 6, dt);
+        bodyGroup.rotation.x = THREE.MathUtils.damp(bodyGroup.rotation.x, 0.05, 6, dt);
+        bodyGroup.rotation.z = THREE.MathUtils.damp(bodyGroup.rotation.z, 0, 6, dt);
+        for (let i = 0; i < 2; i++) {
+          typedLegs[i].rotation.x = THREE.MathUtils.damp(typedLegs[i].rotation.x, -1.2, 6, dt);
+          typedLowerLegs[i].rotation.x = THREE.MathUtils.damp(typedLowerLegs[i].rotation.x, 2.25, 6, dt);
+        }
+        neckHead.rotation.x = THREE.MathUtils.damp(neckHead.rotation.x, 0.24, 6, dt);
+        neckHead.rotation.y = THREE.MathUtils.damp(neckHead.rotation.y, clampedLook * 0.55 + Math.sin(t * 0.9 + seed) * 0.25, 5, dt);
+        headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, -0.14, 6, dt);
+        headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0, 6, dt);
+        wings[0].rotation.z = THREE.MathUtils.damp(wings[0].rotation.z, 0.04, 8, dt);
+        wings[1].rotation.z = THREE.MathUtils.damp(wings[1].rotation.z, -0.04, 8, dt);
+        jaw.rotation.x = THREE.MathUtils.damp(jaw.rotation.x, 0.02, 10, dt);
+        tail.rotation.x = THREE.MathUtils.damp(tail.rotation.x, -0.1, 6, dt);
+        return;
+      }
+
+      if (isMoving) {
+        const cadence = isScurrying ? 14.5 + speed * 3.8 : 8.5 + speed * 3.2;
+        rig.walkPhase += dt * cadence;
+      }
+
+      const stride = isMoving ? (isScurrying ? 0.72 : 0.48) : 0;
+      for (let i = 0; i < 2; i++) {
+        const ph = rig.walkPhase + i * Math.PI;
+        const s = Math.sin(ph);
+        const c = Math.cos(ph);
+        // Occasional scratching kick with one foot while pecking!
+        const scratchKick =
+          isPecking && i === 0 && (t + seed) % 3.4 < 0.45
+            ? Math.sin(((t + seed) % 3.4) * 20) * 0.48
+            : 0;
+        const targetHip = isMoving ? s * stride : scratchKick;
+        const targetKnee = isMoving ? Math.max(0, c) * stride * 0.95 : Math.abs(scratchKick) * 0.45;
+        typedLegs[i].rotation.x = THREE.MathUtils.damp(typedLegs[i].rotation.x, targetHip, k, dt);
+        typedLowerLegs[i].rotation.x = THREE.MathUtils.damp(typedLowerLegs[i].rotation.x, targetKnee, k, dt);
+      }
+
+      const bob = isMoving ? Math.abs(Math.sin(rig.walkPhase)) * 0.018 : 0;
+      bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, baseBodyY + bob, k, dt);
+      bodyGroup.rotation.z = THREE.MathUtils.damp(
+        bodyGroup.rotation.z,
+        isMoving ? Math.cos(rig.walkPhase) * 0.085 : 0,
+        k,
+        dt,
+      );
+      bodyGroup.rotation.x = THREE.MathUtils.damp(
+        bodyGroup.rotation.x,
+        isPecking ? 0.56 : isScurrying ? 0.22 : 0,
+        9,
+        dt,
+      );
+
+      // Authentic chicken head-bobbing strut, rapid ground pecking, or alert head-cock
+      let targetNeckX = 0.02;
+      let targetNeckY = clampedLook * 0.72 + Math.sin(t * 1.4 + seed) * 0.28;
+      let targetHeadX = 0;
+      let targetHeadZ = 0;
+      let targetJawX = 0.02;
+
+      if (isPecking) {
+        const peckWave = Math.max(0, Math.sin(t * 10.5 + seed));
+        targetNeckX = 0.78 + peckWave * 0.42;
+        targetNeckY = Math.sin(t * 2.2 + seed) * 0.34;
+        targetHeadX = 0.26 + peckWave * 0.22;
+        targetJawX = 0.05 + peckWave * 0.26;
+      } else if (isScurrying) {
+        targetNeckX = 0.32 + Math.sin(rig.walkPhase * 2) * 0.14;
+        targetNeckY = clampedLook * 0.25;
+        targetHeadX = -0.18;
+        targetJawX = 0.16 + Math.abs(Math.sin(t * 14)) * 0.18;
+      } else if (mode === 'alert') {
+        targetNeckX = -0.24;
+        targetNeckY = clampedLook * 0.9;
+        targetHeadX = 0.08;
+        targetHeadZ = Math.sin(t * 3.5 + seed) > 0 ? 0.28 : -0.24; // Curious bird head-cock!
+        targetJawX = 0.08;
+      } else if (isMoving) {
+        // Signature chicken forward-back head bob synced 1:1 with footsteps
+        targetNeckX = 0.12 + Math.sin(rig.walkPhase * 2) * 0.22;
+        targetHeadX = -Math.sin(rig.walkPhase * 2) * 0.16;
+        targetJawX = 0.04;
+      } else {
+        targetNeckX = -0.05 + Math.sin(t * 1.8) * 0.04;
+        targetHeadZ = Math.sin(t * 0.95 + seed) * 0.14;
+        targetJawX = Math.sin(t * 6.5 + seed) > 0.85 ? 0.18 : 0.02;
+      }
+
+      neckHead.rotation.x = THREE.MathUtils.damp(neckHead.rotation.x, targetNeckX, 12, dt);
+      neckHead.rotation.y = THREE.MathUtils.damp(neckHead.rotation.y, targetNeckY, 10, dt);
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, targetHeadX, 12, dt);
+      headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, targetHeadZ, 10, dt);
+      jaw.rotation.x = THREE.MathUtils.damp(jaw.rotation.x, targetJawX, 16, dt);
+
+      // Wing flap when scurrying or occasional quick feather ruffle
+      const ruffleCycle = (t * 0.42 + seed * 1.1) % 6.5;
+      const ruffle = ruffleCycle < 0.35 ? Math.sin((ruffleCycle / 0.35) * Math.PI * 4) * 0.36 : 0;
+      const wingFlap = isScurrying
+        ? 0.42 + Math.sin(t * 26) * 0.56
+        : Math.abs(ruffle);
+      wings[0].rotation.z = THREE.MathUtils.damp(wings[0].rotation.z, -wingFlap, 18, dt);
+      wings[1].rotation.z = THREE.MathUtils.damp(wings[1].rotation.z, wingFlap, 18, dt);
+
+      tail.rotation.x = THREE.MathUtils.damp(
+        tail.rotation.x,
+        isMoving ? Math.sin(rig.walkPhase * 2) * 0.14 : Math.sin(t * 2.4) * 0.05,
+        10,
+        dt,
+      );
+    },
+  };
+
+  return rig;
+}
+
+/**
  * Builds high-craft composite procedural Indian village animals:
  * Desi Zebu Cow (Gaay), Murrah Water Buffalo (Bhains), Village Goat (Bakri),
- * and Indian Pariah Street Dog (Indie).
- * Features sculpted LatheGeometry torsos, tapered curved horns/tails, procedural
- * fur/hide textures, 2-joint articulated legs, chewing jaw, expressive ears,
- * and exact bottom-center ground contact at y = 0.
+ * Indian Pariah Street Dog (Indie), Village Cat (Billi), and Village Chicken (Murgi/Murga).
+ * Features sculpted LatheGeometry torsos, tapered ridged horns/tails, procedural
+ * fur/hide/feather textures, 2-joint articulated legs, chewing jaw, blinking eyelids,
+ * expressive ears/wings, and exact bottom-center ground contact at y = 0.
  */
 export function createVillageAnimal(
   pool: NpcAssetPool,
   species: AnimalSpecies,
   seed: number,
 ): AnimalRig {
+  if (species === 'chicken') {
+    return createVillageChicken(pool, seed);
+  }
+
   const root = new THREE.Group();
   root.userData.isAmbientNpc = true;
 
@@ -1783,27 +2372,49 @@ export function createVillageAnimal(
               hornColor: 0x6d5c4c,
               eyeColor: 0x2a2010,
             }
-          : {
-              // Authentic Indian Pariah / Indie Street Dog
-              bodyW: 0.29,
-              bodyH: 0.31,
-              bodyL: 0.78,
-              legH: 0.4,
-              upperLegR: 0.046,
-              lowerLegR: 0.025,
-              neckLen: 0.24,
-              headW: 0.175,
-              headH: 0.165,
-              headL: 0.29,
-              coatColor: [0xd19452, 0xba7539, 0xdbb988, 0x6f4e34][variant],
-              spotColor: 0xf4e8d4,
-              muzzleColor: 0x2c221d,
-              roughness: 0.86,
-              shadowScaleX: 0.72,
-              shadowScaleZ: 1.08,
-              hornColor: 0x2c221c,
-              eyeColor: 0x26160c,
-            };
+          : species === 'cat'
+            ? {
+                // Agile Indian Village Cat (Tabby, Ginger, Calico, Tuxedo)
+                bodyW: 0.17,
+                bodyH: 0.185,
+                bodyL: 0.45,
+                legH: 0.24,
+                upperLegR: 0.026,
+                lowerLegR: 0.015,
+                neckLen: 0.125,
+                headW: 0.135,
+                headH: 0.122,
+                headL: 0.145,
+                coatColor: [0xb4a592, 0xd98a42, 0xf2ece2, 0x2c2b30][variant],
+                spotColor: [0x4c4036, 0x9c4e1c, 0xd67b32, 0xf2ede4][variant],
+                muzzleColor: 0xd9928d, // Delicate pink feline nose
+                roughness: 0.82,
+                shadowScaleX: 0.46,
+                shadowScaleZ: 0.68,
+                hornColor: 0x2c221c,
+                eyeColor: [0x7eb84c, 0xd8a02e, 0x62a85a, 0xdcb43c][variant], // Luminous green/amber cat eyes
+              }
+            : {
+                // Authentic Indian Pariah / Indie Street Dog
+                bodyW: 0.29,
+                bodyH: 0.31,
+                bodyL: 0.78,
+                legH: 0.4,
+                upperLegR: 0.046,
+                lowerLegR: 0.025,
+                neckLen: 0.24,
+                headW: 0.175,
+                headH: 0.165,
+                headL: 0.29,
+                coatColor: [0xd19452, 0xba7539, 0xdbb988, 0x6f4e34][variant],
+                spotColor: 0xf4e8d4,
+                muzzleColor: 0x2c221d,
+                roughness: 0.86,
+                shadowScaleX: 0.72,
+                shadowScaleZ: 1.08,
+                hornColor: 0x2c221c,
+                eyeColor: 0x26160c,
+              };
 
   // Subtle natural individual size variation (±7%)
   const sizeJitter = 0.94 + ((seed * 37) % 15) * 0.01;
@@ -1839,18 +2450,21 @@ export function createVillageAnimal(
   );
   const hoofMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: species === 'dog' ? 0x3b2c23 : 0x25201c,
-      roughness: species === 'dog' ? 0.78 : 0.42,
+      color: species === 'dog' || species === 'cat' ? 0x3b2c23 : 0x25201c,
+      roughness: species === 'dog' || species === 'cat' ? 0.78 : 0.42,
       metalness: 0.04,
     }),
   );
-  const hornMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: spec.hornColor,
-      roughness: 0.36,
-      metalness: 0.08,
-    }),
-  );
+  const hornMat =
+    species === 'cow' || species === 'buffalo' || species === 'goat'
+      ? getPooledAnimalHornMaterial(pool, species, spec.hornColor)
+      : trackMat(
+          new THREE.MeshStandardMaterial({
+            color: spec.hornColor,
+            roughness: 0.36,
+            metalness: 0.08,
+          }),
+        );
   const eyeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: spec.eyeColor,
@@ -2016,6 +2630,15 @@ export function createVillageAnimal(
     collar.position.set(0, spec.bodyH * 0.2, spec.bodyL * 0.42);
     collar.rotation.x = 0.65;
     bodyGroup.add(collar);
+  } else if (species === 'cat') {
+    // Soft pale feline chest bib
+    const bib = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(spec.bodyW * 0.42, 7, 6)),
+      accentMat,
+    );
+    bib.scale.set(0.76, 0.85, 0.65);
+    bib.position.set(0, -spec.bodyH * 0.08, spec.bodyL * 0.4);
+    bodyGroup.add(bib);
   } else {
     // Indie Pariah dog soft cream chest ruff
     const chestRuff = new THREE.Mesh(
@@ -2043,7 +2666,7 @@ export function createVillageAnimal(
   const neckMesh = new THREE.Mesh(neckGeo, coatMat);
   neckMesh.scale.set(0.9, 1, 1.08);
   const neckTilt =
-    species === 'goat' ? 0.35 : species === 'dog' ? 0.44 : 0.64;
+    species === 'goat' ? 0.35 : species === 'cat' ? 0.32 : species === 'dog' ? 0.44 : 0.64;
   neckMesh.rotation.x = neckTilt;
   neckMesh.position.set(
     0,
@@ -2066,7 +2689,11 @@ export function createVillageAnimal(
     trackGeo(new THREE.SphereGeometry(spec.headW * 0.54, 11, 9)),
     coatMat,
   );
-  skull.scale.set(0.98, spec.headH / spec.headW * 0.96, (spec.headL * 0.62) / spec.headW);
+  skull.scale.set(
+    species === 'cat' ? 1.04 : 0.98,
+    (spec.headH / spec.headW) * 0.96,
+    (spec.headL * (species === 'cat' ? 0.72 : 0.62)) / spec.headW,
+  );
   headGroup.add(skull);
 
   // Forehead saffron tilak on select Desi cows
@@ -2081,34 +2708,60 @@ export function createVillageAnimal(
   }
 
   // Tapered upper muzzle bridge
-  const snoutLen = spec.headL * 0.56;
+  const snoutLen = spec.headL * (species === 'cat' ? 0.32 : 0.56);
   const snoutGeo = trackGeo(
     new THREE.CylinderGeometry(
-      spec.headW * (species === 'dog' ? 0.22 : 0.32),
-      spec.headW * (species === 'dog' ? 0.36 : 0.44),
+      spec.headW * (species === 'dog' ? 0.22 : species === 'cat' ? 0.2 : 0.32),
+      spec.headW * (species === 'dog' ? 0.36 : species === 'cat' ? 0.32 : 0.44),
       snoutLen,
       9,
     ),
   );
   snoutGeo.rotateX(Math.PI / 2);
-  const snout = new THREE.Mesh(snoutGeo, species === 'dog' ? coatMat : coatMat);
+  const snout = new THREE.Mesh(snoutGeo, coatMat);
   snout.scale.set(1.0, 0.78, 1.0);
-  snout.position.set(0, -spec.headH * 0.08, spec.headL * 0.36);
+  snout.position.set(
+    0,
+    -spec.headH * (species === 'cat' ? 0.1 : 0.08),
+    spec.headL * (species === 'cat' ? 0.34 : 0.36),
+  );
   snout.rotation.x = species === 'cow' || species === 'buffalo' ? 0.24 : 0.08;
   headGroup.add(snout);
 
-  // Soft glossy nose pad / wet muzzle tip + twin nostrils
+  // Soft glossy nose pad / wet muzzle tip + twin nostrils (or whiskers on cat!)
   const nosePad = new THREE.Mesh(
     trackGeo(
       new THREE.SphereGeometry(
-        species === 'dog' ? 0.036 : spec.headW * 0.34,
+        species === 'cat' ? 0.015 : species === 'dog' ? 0.036 : spec.headW * 0.34,
         9,
         7,
       ),
     ),
     muzzleMat,
   );
-  if (species === 'dog') {
+  if (species === 'cat') {
+    nosePad.scale.set(1.15, 0.75, 0.72);
+    nosePad.position.set(0, -spec.headH * 0.07, spec.headL * 0.54);
+    // Fine feline whisker pads & whiskers
+    const whiskerMat = trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xf4efe6 }),
+    );
+    const whiskerGeo = trackGeo(new THREE.CylinderGeometry(0.0014, 0.0008, 0.075, 4));
+    whiskerGeo.rotateZ(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      for (let w = -1; w <= 1; w++) {
+        const wh = new THREE.Mesh(whiskerGeo, whiskerMat);
+        wh.position.set(
+          side * 0.048,
+          -spec.headH * 0.14 + w * 0.008,
+          spec.headL * 0.46,
+        );
+        wh.rotation.y = -side * (0.14 + w * 0.08);
+        wh.rotation.z = side * w * 0.16;
+        headGroup.add(wh);
+      }
+    }
+  } else if (species === 'dog') {
     nosePad.scale.set(1.08, 0.82, 0.85);
     nosePad.position.set(0, -spec.headH * 0.06, spec.headL * 0.66);
   } else {
@@ -2117,7 +2770,7 @@ export function createVillageAnimal(
   }
   headGroup.add(nosePad);
 
-  if (species !== 'dog') {
+  if (species !== 'dog' && species !== 'cat') {
     const nostrilGeo = trackGeo(new THREE.SphereGeometry(spec.headW * 0.062, 6, 5));
     const nostrilMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0x161110, roughness: 0.4 }),
@@ -2175,17 +2828,35 @@ export function createVillageAnimal(
     jaw.add(beard);
   }
 
-  // Expressive glossy eyes with subtle brow contour & bright specular catchlight
+  // Expressive glossy eyes with subtle brow contour, blinking eyelids & bright specular catchlight
   const eyeRadius =
-    species === 'cow' || species === 'buffalo' ? 0.032 : 0.023;
+    species === 'cow' || species === 'buffalo'
+      ? 0.032
+      : species === 'cat'
+        ? 0.019
+        : 0.023;
   const eyeGeo = trackGeo(new THREE.SphereGeometry(eyeRadius, 8, 7));
   const glintGeo = trackGeo(new THREE.SphereGeometry(eyeRadius * 0.28, 5, 5));
   const browGeo = trackGeo(new THREE.SphereGeometry(eyeRadius * 1.18, 7, 5));
+  const eyelidGeo = trackGeo(
+    new THREE.SphereGeometry(eyeRadius * 1.12, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.56),
+  );
+  const pupilSlitGeo =
+    species === 'cat'
+      ? trackGeo(new THREE.BoxGeometry(eyeRadius * 0.26, eyeRadius * 1.25, eyeRadius * 0.24))
+      : null;
+  const pupilSlitMat =
+    species === 'cat'
+      ? trackMat(new THREE.MeshBasicMaterial({ color: 0x0c0b0a }))
+      : null;
 
-  for (const side of [-1, 1]) {
-    const ex = side * (spec.headW * 0.45);
-    const ey = spec.headH * 0.12;
-    const ez = spec.headL * 0.16;
+  const eyelids: [THREE.Object3D, THREE.Object3D] = [new THREE.Group(), new THREE.Group()];
+
+  for (let ei = 0; ei < 2; ei++) {
+    const side = ei === 0 ? -1 : 1;
+    const ex = side * (spec.headW * (species === 'cat' ? 0.34 : 0.45));
+    const ey = spec.headH * (species === 'cat' ? 0.14 : 0.12);
+    const ez = spec.headL * (species === 'cat' ? 0.34 : 0.16);
 
     const brow = new THREE.Mesh(browGeo, coatMat);
     brow.scale.set(0.65, 0.45, 1.35);
@@ -2196,13 +2867,26 @@ export function createVillageAnimal(
     eye.position.set(ex, ey, ez);
     headGroup.add(eye);
 
+    if (pupilSlitGeo && pupilSlitMat) {
+      const slit = new THREE.Mesh(pupilSlitGeo, pupilSlitMat);
+      slit.position.set(ex + side * eyeRadius * 0.28, ey, ez + eyeRadius * 0.88);
+      headGroup.add(slit);
+    }
+
     const glint = new THREE.Mesh(glintGeo, eyeGlintMat);
     glint.position.set(
-      ex + side * eyeRadius * 0.72,
+      ex + side * eyeRadius * (species === 'cat' ? 0.45 : 0.72),
       ey + eyeRadius * 0.35,
-      ez + eyeRadius * 0.52,
+      ez + eyeRadius * (species === 'cat' ? 0.82 : 0.52),
     );
     headGroup.add(glint);
+
+    const lidPivot = eyelids[ei];
+    lidPivot.position.set(ex, ey, ez);
+    const lidMesh = new THREE.Mesh(eyelidGeo, coatMat);
+    lidMesh.scale.set(1.02, 0.14, 1.02);
+    lidPivot.add(lidMesh);
+    headGroup.add(lidPivot);
   }
 
   // 4. Sculpted Species-Accurate Ears (pivoted cleanly at base for independent flicks!)
@@ -2213,36 +2897,40 @@ export function createVillageAnimal(
   const earBaseGeo = trackGeo(
     species === 'dog'
       ? new THREE.ConeGeometry(0.044, 0.135, 6)
-      : new THREE.SphereGeometry(0.078, 8, 6),
+      : species === 'cat'
+        ? new THREE.ConeGeometry(0.032, 0.088, 5)
+        : new THREE.SphereGeometry(0.078, 8, 6),
   );
   const innerEarGeo =
     species === 'dog'
       ? trackGeo(new THREE.ConeGeometry(0.026, 0.095, 5))
-      : null;
+      : species === 'cat'
+        ? trackGeo(new THREE.ConeGeometry(0.019, 0.062, 5))
+        : null;
 
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? -1 : 1;
     const earPivot = ears[i];
-    if (species === 'dog') {
-      // Alert triangular Indie street dog ears with soft pink inner lining
+    if (species === 'dog' || species === 'cat') {
+      // Alert triangular ears with soft pink inner lining
       earPivot.position.set(
-        side * spec.headW * 0.36,
-        spec.headH * 0.46,
+        side * spec.headW * (species === 'cat' ? 0.38 : 0.36),
+        spec.headH * (species === 'cat' ? 0.42 : 0.46),
         -spec.headL * 0.05,
       );
       const outer = new THREE.Mesh(earBaseGeo, coatMat);
       outer.scale.set(0.82, 1.0, 0.56);
-      outer.position.y = 0.062;
+      outer.position.y = species === 'cat' ? 0.04 : 0.062;
       earPivot.add(outer);
 
       if (innerEarGeo) {
         const inner = new THREE.Mesh(innerEarGeo, pinkSoftMat);
         inner.scale.set(0.76, 0.92, 0.32);
-        inner.position.set(0, 0.056, 0.015);
+        inner.position.set(0, species === 'cat' ? 0.036 : 0.056, 0.011);
         earPivot.add(inner);
       }
-      earPivot.rotation.z = -side * 0.22;
-      earPivot.rotation.x = 0.16;
+      earPivot.rotation.z = -side * (species === 'cat' ? 0.28 : 0.22);
+      earPivot.rotation.x = species === 'cat' ? 0.1 : 0.16;
     } else if (species === 'goat') {
       // Iconic long droopy velvety Indian village goat ears!
       earPivot.position.set(
@@ -2319,13 +3007,40 @@ export function createVillageAnimal(
     }
   }
 
-  // 6. Sculpted Tail (2-segment whip tail for cattle, curled sickle tail for Indie dog)
+  // 6. Sculpted Tail (2-segment whip tail for cattle, graceful S-tail for cat, curled sickle tail for dog)
   const tail = new THREE.Group();
   tail.position.set(0, spec.bodyH * 0.22, -spec.bodyL * 0.48);
   bodyGroup.add(tail);
   let tailLower: THREE.Group | null = null;
 
-  if (species === 'dog') {
+  if (species === 'cat') {
+    // Graceful upright 2-segment feline tail with expressive curling tip
+    const baseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0.09, -0.09),
+      new THREE.Vector3(0, 0.2, -0.11),
+    ]);
+    const tailBaseMesh = new THREE.Mesh(
+      trackGeo(createTaperedTubeGeometry(baseCurve, 7, 0.018, 0.015, 6)),
+      coatMat,
+    );
+    tail.add(tailBaseMesh);
+
+    tailLower = new THREE.Group();
+    tailLower.position.set(0, 0.2, -0.11);
+    tail.add(tailLower);
+
+    const tipCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0.09, 0.01),
+      new THREE.Vector3(0, 0.14, 0.055),
+    ]);
+    const tailTipMesh = new THREE.Mesh(
+      trackGeo(createTaperedTubeGeometry(tipCurve, 6, 0.015, 0.009, 5)),
+      coatMat,
+    );
+    tailLower.add(tailTipMesh);
+  } else if (species === 'dog') {
     // Classic curled upward sickle tail of an Indian Pariah Street Dog
     const tailCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0),
@@ -2379,7 +3094,7 @@ export function createVillageAnimal(
   // 7. 4 Two-Joint Articulated Legs (Hip/Shoulder + Knee/Hock + Cloven Hoof / Cushioned Paw)
   const upperH = spec.legH * 0.52;
   const lowerH = spec.legH * 0.48;
-  const hoofH = species === 'dog' ? 0.048 : 0.072;
+  const hoofH = species === 'cat' ? 0.028 : species === 'dog' ? 0.048 : 0.072;
 
   const upperLegGeo = trackGeo(
     new THREE.CylinderGeometry(spec.upperLegR, spec.lowerLegR * 1.15, upperH, 8),
@@ -2391,7 +3106,7 @@ export function createVillageAnimal(
     new THREE.CylinderGeometry(spec.lowerLegR * 1.06, spec.lowerLegR * 0.86, lowerH - hoofH * 0.45, 7),
   );
   const hoofGeo = trackGeo(
-    species === 'dog'
+    species === 'dog' || species === 'cat'
       ? new THREE.SphereGeometry(spec.lowerLegR * 1.48, 7, 6)
       : new THREE.CylinderGeometry(spec.lowerLegR * 0.96, spec.lowerLegR * 1.24, hoofH, 8),
   );
@@ -2432,11 +3147,11 @@ export function createVillageAnimal(
 
     const footMesh = new THREE.Mesh(
       hoofGeo,
-      species === 'dog' ? accentMat : hoofMat,
+      species === 'dog' || species === 'cat' ? accentMat : hoofMat,
     );
-    if (species === 'dog') {
+    if (species === 'dog' || species === 'cat') {
       footMesh.scale.set(0.95, 0.62, 1.38);
-      footMesh.position.set(0, -lowerH + hoofH * 0.45, 0.018);
+      footMesh.position.set(0, -lowerH + hoofH * 0.45, species === 'cat' ? 0.011 : 0.018);
     } else {
       footMesh.position.set(0, -lowerH + hoofH * 0.5, 0.008);
     }
@@ -2466,6 +3181,7 @@ export function createVillageAnimal(
     legs: typedLegs,
     lowerLegs: typedLowerLegs,
     ears,
+    eyelids,
     species,
     walkPhase: (seed * 1.9) % (Math.PI * 2),
     idlePhase: (seed * 2.7) % (Math.PI * 2),
@@ -2477,16 +3193,33 @@ export function createVillageAnimal(
       const k = 9;
 
       // Subtle living ribcage breathing pulse
-      const breathRate = species === 'dog' ? (excited ? 4.4 : 2.8) : 1.45;
+      const breathRate =
+        species === 'dog'
+          ? excited
+            ? 4.4
+            : 2.8
+          : species === 'cat'
+            ? 2.2
+            : 1.45;
       const breath = Math.sin(t * breathRate + seed) * 0.018;
       bodyGroup.scale.set(1 + breath, 1 + breath * 0.5, 1);
+
+      // Natural periodic blinking on upper eyelids (slow peaceful blinks during rest!)
+      const blinkPeriod = mode === 'rest' ? 5.2 : 3.9;
+      const blinkPhase = (t * 0.62 + seed * 1.1) % blinkPeriod;
+      const blinkDur = mode === 'rest' ? 0.34 : 0.16;
+      const blinkAmt =
+        blinkPhase < blinkDur ? Math.sin((blinkPhase / blinkDur) * Math.PI) : 0;
+      const lidScaleY = 0.14 + blinkAmt * 0.94;
+      eyelids[0].children[0].scale.y = lidScaleY;
+      eyelids[1].children[0].scale.y = lidScaleY;
 
       // Periodic natural independent ear flicks (shooing flies / listening to footsteps)
       const flickCycleL = (t * 0.55 + seed * 0.7) % 4.2;
       const flickCycleR = (t * 0.48 + seed * 1.3 + 2.1) % 4.6;
       const flickL = flickCycleL < 0.28 ? Math.sin((flickCycleL / 0.28) * Math.PI * 2) * 0.34 : 0;
       const flickR = flickCycleR < 0.28 ? Math.sin((flickCycleR / 0.28) * Math.PI * 2) * 0.34 : 0;
-      const alertEarTilt = mode === 'alert' || excited ? 0.18 : 0;
+      const alertEarTilt = mode === 'alert' || excited ? 0.2 : 0;
       ears[0].rotation.z = THREE.MathUtils.damp(
         ears[0].rotation.z,
         baseEarRotZ[0] + flickL - alertEarTilt * 0.5,
@@ -2515,49 +3248,60 @@ export function createVillageAnimal(
       // Clamped look-at head yaw toward nearby player or natural village curiosity
       const clampedLook = THREE.MathUtils.clamp(lookYawOffset, -0.78, 0.78);
 
-      // --- RESTING POSE (Natural folded knees for cattle/goats, sphinx nap for dogs) ---
+      // --- RESTING POSE (Natural folded knees for cattle/goats, sphinx/loaf nap for dogs & cats) ---
       if (mode === 'rest') {
-        const restY = spec.bodyH * (species === 'dog' ? 0.44 : 0.48);
+        // Exact ground-flush rest height: belly bottom touches y = 0 cleanly with zero sinking!
+        const restY = spec.bodyH * 0.5;
         bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, restY, 5, dt);
-        bodyGroup.rotation.z = THREE.MathUtils.damp(bodyGroup.rotation.z, 0.05, 5, dt);
+        bodyGroup.rotation.z = THREE.MathUtils.damp(bodyGroup.rotation.z, species === 'cat' ? 0.04 : 0.05, 5, dt);
         bodyGroup.rotation.x = THREE.MathUtils.damp(bodyGroup.rotation.x, 0, 5, dt);
 
-        if (species === 'dog') {
-          // Sphinx-like street dog nap: front paws stretched forward, hind legs tucked
-          typedLegs[0].rotation.x = THREE.MathUtils.damp(typedLegs[0].rotation.x, -1.42, 6, dt);
-          typedLegs[1].rotation.x = THREE.MathUtils.damp(typedLegs[1].rotation.x, -1.42, 6, dt);
-          typedLegs[0].rotation.z = THREE.MathUtils.damp(typedLegs[0].rotation.z, 0.12, 6, dt);
-          typedLegs[1].rotation.z = THREE.MathUtils.damp(typedLegs[1].rotation.z, -0.12, 6, dt);
-          typedLowerLegs[0].rotation.x = THREE.MathUtils.damp(typedLowerLegs[0].rotation.x, 0.14, 6, dt);
-          typedLowerLegs[1].rotation.x = THREE.MathUtils.damp(typedLowerLegs[1].rotation.x, 0.14, 6, dt);
+        if (species === 'dog' || species === 'cat') {
+          const isCat = species === 'cat';
+          typedLegs[0].rotation.x = THREE.MathUtils.damp(typedLegs[0].rotation.x, isCat ? -1.54 : -1.54, 6, dt);
+          typedLegs[1].rotation.x = THREE.MathUtils.damp(typedLegs[1].rotation.x, isCat ? -1.54 : -1.54, 6, dt);
+          typedLegs[0].rotation.z = THREE.MathUtils.damp(typedLegs[0].rotation.z, isCat ? -0.18 : 0.12, 6, dt);
+          typedLegs[1].rotation.z = THREE.MathUtils.damp(typedLegs[1].rotation.z, isCat ? 0.18 : -0.12, 6, dt);
+          typedLowerLegs[0].rotation.x = THREE.MathUtils.damp(typedLowerLegs[0].rotation.x, isCat ? 2.9 : 0.04, 6, dt);
+          typedLowerLegs[1].rotation.x = THREE.MathUtils.damp(typedLowerLegs[1].rotation.x, isCat ? 2.9 : 0.04, 6, dt);
 
-          typedLegs[2].rotation.x = THREE.MathUtils.damp(typedLegs[2].rotation.x, -1.36, 6, dt);
-          typedLegs[3].rotation.x = THREE.MathUtils.damp(typedLegs[3].rotation.x, -1.36, 6, dt);
-          typedLegs[2].rotation.z = THREE.MathUtils.damp(typedLegs[2].rotation.z, 0.28, 6, dt);
-          typedLegs[3].rotation.z = THREE.MathUtils.damp(typedLegs[3].rotation.z, -0.28, 6, dt);
-          typedLowerLegs[2].rotation.x = THREE.MathUtils.damp(typedLowerLegs[2].rotation.x, 2.55, 6, dt);
-          typedLowerLegs[3].rotation.x = THREE.MathUtils.damp(typedLowerLegs[3].rotation.x, 2.55, 6, dt);
+          typedLegs[2].rotation.x = THREE.MathUtils.damp(typedLegs[2].rotation.x, -1.52, 6, dt);
+          typedLegs[3].rotation.x = THREE.MathUtils.damp(typedLegs[3].rotation.x, -1.52, 6, dt);
+          typedLegs[2].rotation.z = THREE.MathUtils.damp(typedLegs[2].rotation.z, 0.24, 6, dt);
+          typedLegs[3].rotation.z = THREE.MathUtils.damp(typedLegs[3].rotation.z, -0.24, 6, dt);
+          typedLowerLegs[2].rotation.x = THREE.MathUtils.damp(typedLowerLegs[2].rotation.x, 2.86, 6, dt);
+          typedLowerLegs[3].rotation.x = THREE.MathUtils.damp(typedLowerLegs[3].rotation.x, 2.86, 6, dt);
 
-          neckHead.rotation.x = THREE.MathUtils.damp(neckHead.rotation.x, 0.44 + Math.sin(t * 2.2) * 0.03, 5, dt);
-          neckHead.rotation.y = THREE.MathUtils.damp(neckHead.rotation.y, clampedLook * 0.7 + Math.sin(t * 0.45 + seed) * 0.15, 4, dt);
-          headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, -0.22, 5, dt);
-          headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0.08, 4, dt);
-          jaw.rotation.x = THREE.MathUtils.damp(jaw.rotation.x, 0.08 + Math.max(0, Math.sin(t * 5.2)) * 0.08, 10, dt);
-          tail.rotation.z = Math.sin(t * (excited ? 9.5 : 2.8)) * (excited ? 0.42 : 0.14);
+          neckHead.rotation.x = THREE.MathUtils.damp(neckHead.rotation.x, isCat ? 0.22 : 0.44 + Math.sin(t * 2.2) * 0.03, 5, dt);
+          neckHead.rotation.y = THREE.MathUtils.damp(neckHead.rotation.y, clampedLook * 0.7 + Math.sin(t * 0.45 + seed) * 0.18, 4, dt);
+          headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, isCat ? -0.08 : -0.22, 5, dt);
+          headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0.06, 4, dt);
+          jaw.rotation.x = THREE.MathUtils.damp(jaw.rotation.x, isCat ? 0.02 : 0.08 + Math.max(0, Math.sin(t * 5.2)) * 0.08, 10, dt);
+          if (isCat) {
+            // Tail curled gracefully beside resting cat above ground
+            tail.rotation.x = THREE.MathUtils.damp(tail.rotation.x, -0.52, 5, dt);
+            tail.rotation.z = THREE.MathUtils.damp(tail.rotation.z, 0.88 + Math.sin(t * 1.4) * 0.08, 5, dt);
+            if (tailLower) {
+              tailLower.rotation.x = THREE.MathUtils.damp(tailLower.rotation.x, 0, 5, dt);
+              tailLower.rotation.z = THREE.MathUtils.damp(tailLower.rotation.z, 0.55 + Math.sin(t * 1.9) * 0.14, 5, dt);
+            }
+          } else {
+            tail.rotation.z = Math.sin(t * (excited ? 9.5 : 2.8)) * (excited ? 0.42 : 0.14);
+          }
         } else {
-          // Cattle / goat comfortable tucked-knee rest while chewing cud!
+          // Cattle / goat comfortable tucked-knee rest while chewing cud, with tail swept along the ground!
           for (let i = 0; i < 4; i++) {
             const side = i % 2 === 0 ? 1 : -1;
-            typedLegs[i].rotation.x = THREE.MathUtils.damp(typedLegs[i].rotation.x, -1.42, 6, dt);
+            typedLegs[i].rotation.x = THREE.MathUtils.damp(typedLegs[i].rotation.x, -1.54, 6, dt);
             typedLegs[i].rotation.z = THREE.MathUtils.damp(
               typedLegs[i].rotation.z,
-              side * (i >= 2 ? 0.22 : 0.1),
+              side * (i >= 2 ? 0.24 : 0.14),
               6,
               dt,
             );
             typedLowerLegs[i].rotation.x = THREE.MathUtils.damp(
               typedLowerLegs[i].rotation.x,
-              i < 2 ? 2.75 : 2.62,
+              i < 2 ? 2.96 : 2.88,
               6,
               dt,
             );
@@ -2574,9 +3318,18 @@ export function createVillageAnimal(
           // Rhythmic cud chewing
           jaw.rotation.x = THREE.MathUtils.damp(jaw.rotation.x, 0.06 + Math.abs(Math.sin(t * 3.8)) * 0.14, 12, dt);
           jaw.rotation.y = Math.sin(t * 3.8) * 0.06;
-          const tailSway = Math.sin(t * 2.1 + seed) * 0.22;
-          tail.rotation.z = tailSway;
-          if (tailLower) tailLower.rotation.z = Math.sin(t * 2.1 + seed - 0.7) * 0.26;
+          // Sweep cattle tail backward/sideways along the dirt so tuft never sinks below y = 0
+          const tailSway = Math.sin(t * 2.1 + seed) * 0.16;
+          if (species === 'cow' || species === 'buffalo') {
+            tail.rotation.x = THREE.MathUtils.damp(tail.rotation.x, 1.32, 6, dt);
+            tail.rotation.z = THREE.MathUtils.damp(tail.rotation.z, 0.42 + tailSway, 6, dt);
+            if (tailLower) {
+              tailLower.rotation.x = THREE.MathUtils.damp(tailLower.rotation.x, 0.24, 6, dt);
+              tailLower.rotation.z = THREE.MathUtils.damp(tailLower.rotation.z, 0.22 + tailSway * 1.1, 6, dt);
+            }
+          } else {
+            tail.rotation.z = tailSway;
+          }
         }
         if (bellPivot) {
           bellPivot.rotation.z = THREE.MathUtils.damp(bellPivot.rotation.z, 0, 5, dt);
@@ -2584,32 +3337,38 @@ export function createVillageAnimal(
         return;
       }
 
-      // --- STANDING / WALKING / GRAZING / SNIFFING / ALERT ---
-      const isWalking = mode === 'walk' && speed > 0.08;
+      // --- STANDING / WALKING / GRAZING / SNIFFING / GROOMING / ALERT ---
+      const isWalking = (mode === 'walk' || mode === 'scurry') && speed > 0.08;
       if (isWalking) {
         const cadence =
-          species === 'dog'
-            ? 6.4 + speed * 2.5
-            : species === 'goat'
-              ? 5.6 + speed * 2.2
-              : 3.3 + speed * 1.55;
+          species === 'cat'
+            ? 6.8 + speed * 2.8
+            : species === 'dog'
+              ? 6.4 + speed * 2.5
+              : species === 'goat'
+                ? 5.6 + speed * 2.2
+                : 3.3 + speed * 1.55;
         rig.walkPhase += dt * cadence;
       }
 
       const stride = isWalking
-        ? species === 'dog'
-          ? 0.62
-          : species === 'goat'
-            ? 0.54
-            : 0.36
+        ? species === 'cat'
+          ? 0.58
+          : species === 'dog'
+            ? 0.62
+            : species === 'goat'
+              ? 0.54
+              : 0.36
         : 0;
 
       // Realistic quadruped gait phases:
-      // 4-beat heavy cattle walk (FL=0, BR=PI/2, FR=PI, BL=3PI/2) vs lively diagonal trot for dog/goat
+      // 4-beat heavy cattle walk (FL=0, BR=PI/2, FR=PI, BL=3PI/2) vs lively diagonal trot for dog/goat/cat
       const phaseOffsets =
         species === 'cow' || species === 'buffalo'
           ? [0, Math.PI, Math.PI * 1.5, Math.PI * 0.5]
           : [0, Math.PI, Math.PI, 0];
+
+      const catCrouch = species === 'cat' && mode === 'alert' ? 0.032 : 0;
 
       for (let i = 0; i < 4; i++) {
         const isHind = i >= 2;
@@ -2617,16 +3376,26 @@ export function createVillageAnimal(
         const s = Math.sin(ph);
         const c = Math.cos(ph);
 
-        const targetHipX = isWalking ? s * stride : 0;
+        const targetHipX = isWalking
+          ? s * stride
+          : catCrouch > 0
+            ? isHind
+              ? 0.24
+              : -0.22
+            : 0;
         // Front knees bend backward (+X) on swing forward; hind hocks flex cleanly (-X)
         const swingLift = isWalking ? Math.max(0, c) : 0;
         const targetKneeX = isWalking
           ? isHind
             ? -swingLift * stride * 0.92
             : swingLift * stride * 1.12
-          : isHind
-            ? -0.06
-            : 0.04;
+          : catCrouch > 0
+            ? isHind
+              ? -0.44
+              : 0.38
+            : isHind
+              ? -0.06
+              : 0.04;
 
         typedLegs[i].rotation.x = THREE.MathUtils.damp(typedLegs[i].rotation.x, targetHipX, k, dt);
         typedLegs[i].rotation.z = THREE.MathUtils.damp(typedLegs[i].rotation.z, 0, k, dt);
@@ -2636,19 +3405,22 @@ export function createVillageAnimal(
       const sw = Math.sin(rig.walkPhase);
       const cw = Math.cos(rig.walkPhase);
       const bob = isWalking
-        ? Math.abs(sw) * (species === 'dog' ? 0.036 : species === 'goat' ? 0.032 : 0.022)
-        : Math.sin(t * 1.7) * 0.006;
+        ? Math.abs(sw) *
+          (species === 'cat' ? 0.018 : species === 'dog' ? 0.036 : species === 'goat' ? 0.032 : 0.022)
+        : Math.sin(t * 1.7) * 0.005;
 
-      bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, baseBodyY + bob, k, dt);
+      bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, baseBodyY + bob - catCrouch, k, dt);
+      // Subtle living weight-shift during idle & grazing
+      const idleShift = !isWalking ? Math.sin(t * 0.65 + seed) * 0.012 : 0;
       bodyGroup.rotation.z = THREE.MathUtils.damp(
         bodyGroup.rotation.z,
-        isWalking ? cw * (species === 'buffalo' ? 0.04 : 0.028) : 0,
+        isWalking ? cw * (species === 'buffalo' ? 0.04 : 0.028) : idleShift,
         k,
         dt,
       );
       bodyGroup.rotation.x = THREE.MathUtils.damp(
         bodyGroup.rotation.x,
-        mode === 'graze' || mode === 'sniff' ? 0.06 : 0,
+        mode === 'graze' || mode === 'sniff' ? 0.06 : mode === 'groom' ? 0.14 : 0,
         6,
         dt,
       );
@@ -2667,6 +3439,13 @@ export function createVillageAnimal(
         targetHeadX = 0.22 + Math.sin(t * 4.5) * 0.06;
         targetJawX = 0.08 + Math.abs(Math.sin(t * 4.8)) * 0.16;
         targetJawY = Math.sin(t * 4.8) * 0.07;
+      } else if (mode === 'groom') {
+        // Cat lowering head to groom shoulder/paw rhythmically
+        targetNeckX = 0.62 + Math.sin(t * 4.4) * 0.12;
+        targetNeckY = 0.42 + Math.sin(t * 2.2) * 0.12;
+        targetHeadX = 0.26 + Math.sin(t * 4.4) * 0.1;
+        targetHeadZ = -0.18;
+        targetJawX = 0.04 + Math.max(0, Math.sin(t * 4.4)) * 0.1;
       } else if (mode === 'sniff') {
         // Dog nose lowered sniffing the village lane left and right!
         targetNeckX = 0.74 + Math.sin(t * 6.5) * 0.05;
@@ -2675,23 +3454,25 @@ export function createVillageAnimal(
         targetJawX = 0.04;
       } else if (mode === 'alert') {
         // Curious attentive look toward player with adorable slight head tilt
-        targetNeckX = -0.14;
+        targetNeckX = species === 'cat' ? -0.1 : -0.14;
         targetNeckY = clampedLook * 0.85;
         targetHeadX = -0.06;
         targetHeadZ = species === 'dog' ? Math.sin(t * 1.4 + seed) * 0.18 : 0.05;
-        targetJawX = species === 'dog' ? 0.14 + Math.max(0, Math.sin(t * 7.5)) * 0.1 : 0.06;
+        targetJawX = species === 'dog' ? 0.14 + Math.max(0, Math.sin(t * 7.5)) * 0.1 : 0.04;
       } else if (isWalking) {
-        targetNeckX = 0.12 + Math.sin(rig.walkPhase * 2) * 0.055;
+        targetNeckX = (species === 'cat' ? 0.06 : 0.12) + Math.sin(rig.walkPhase * 2) * 0.05;
         targetNeckY = clampedLook * 0.45 + Math.sin(t * 0.8 + seed) * 0.12;
         targetHeadX = -0.04;
-        targetJawX = species === 'dog' ? 0.1 + Math.max(0, Math.sin(t * 6.8)) * 0.09 : 0.04;
+        targetJawX = species === 'dog' ? 0.1 + Math.max(0, Math.sin(t * 6.8)) * 0.09 : 0.03;
       } else {
         // Relaxed idle with subtle cud chewing / dog panting
         targetNeckX = 0.04 + Math.sin(t * 1.3) * 0.03;
         targetJawX =
           species === 'dog'
             ? 0.1 + Math.max(0, Math.sin(t * 5.8)) * 0.09
-            : 0.04 + Math.abs(Math.sin(t * 3.1)) * 0.11;
+            : species === 'cat'
+              ? 0.02
+              : 0.04 + Math.abs(Math.sin(t * 3.1)) * 0.11;
       }
 
       neckHead.rotation.x = THREE.MathUtils.damp(neckHead.rotation.x, targetNeckX, 6, dt);
@@ -2710,7 +3491,21 @@ export function createVillageAnimal(
       }
 
       // Multi-segment expressive tail motion
-      if (species === 'dog') {
+      if (species === 'cat') {
+        const tailLift = mode === 'alert' ? -0.35 : isWalking ? 0.05 : -0.18;
+        const swishFreq = mode === 'alert' ? 6.2 : isWalking ? 3.2 : 2.1;
+        const swishAmp = mode === 'alert' ? 0.42 : 0.24;
+        tail.rotation.x = THREE.MathUtils.damp(tail.rotation.x, tailLift, 7, dt);
+        tail.rotation.z = THREE.MathUtils.damp(tail.rotation.z, Math.sin(t * swishFreq + seed) * swishAmp, 9, dt);
+        if (tailLower) {
+          tailLower.rotation.z = THREE.MathUtils.damp(
+            tailLower.rotation.z,
+            Math.sin(t * swishFreq + seed - 0.9) * (swishAmp * 1.35),
+            9,
+            dt,
+          );
+        }
+      } else if (species === 'dog') {
         const wagFreq = excited ? 14.5 : isWalking ? 10.5 : mode === 'sniff' ? 9.0 : 6.8;
         const wagAmp = excited ? 0.56 : isWalking ? 0.44 : 0.34;
         tail.rotation.z = Math.sin(t * wagFreq) * wagAmp;
@@ -2723,9 +3518,10 @@ export function createVillageAnimal(
         const swatBoost = swatPhase < 0.85 ? 2.4 : 1.0;
         const sway = Math.sin(t * 2.6 * swatBoost + seed) * (swatBoost > 1 ? 0.58 : 0.28);
         tail.rotation.z = THREE.MathUtils.damp(tail.rotation.z, sway, 9, dt);
-        tail.rotation.x = Math.cos(t * 1.6) * 0.1;
+        tail.rotation.x = THREE.MathUtils.damp(tail.rotation.x, Math.cos(t * 1.6) * 0.1, 8, dt);
         if (tailLower) {
           const lagSway = Math.sin(t * 2.6 * swatBoost + seed - 0.85) * (swatBoost > 1 ? 0.68 : 0.32);
+          tailLower.rotation.x = THREE.MathUtils.damp(tailLower.rotation.x, 0, 8, dt);
           tailLower.rotation.z = THREE.MathUtils.damp(tailLower.rotation.z, lagSway, 9, dt);
         }
       }

@@ -1,11 +1,20 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  ACTOR_BODY_RADIUS,
+  hasClearPhysicalReach,
   MAX_STEP_UP_HEIGHT,
+  moveAndCollideHorizontal,
+  resolveActorPairCollisions,
   resolveLargeAnimalCapsuleCollision,
   resolveWorldCollisions,
+  resolveWorldCollisionsDetailed,
+  segmentIntersectsLargeAnimal,
+  type ActorCollisionBody,
   type LargeAnimalColliderSpec,
 } from '../collisionSolver';
+import { createCharacterFromCustomization } from '../characters';
+import { createCustomizationFromPreset, VILLAGE_CHARACTER_PRESETS } from '../characterPresets';
 import { buildLevelMap } from '../levelBuilder';
 import { ThirdPersonCameraController } from '../cameraController';
 import { TOTAL_LEVELS } from '../levels';
@@ -660,5 +669,561 @@ describe('Gully Chhupan Chhupai 1995 — 3D Collision & Map Integrity', () => {
       expect(maxDrop).toBeLessThan(1.1);
       ctrl.dispose();
     });
+
+    it('prevents slapping a ground-level NPC from an elevated terrace while allowing slaps on the same level', () => {
+      const level1 = buildLevelMap(1, textures);
+      const npcs = new VillageNpcSystem(
+        1,
+        textures,
+        level1.colliders,
+        level1.minimapLayout,
+        'high',
+      );
+      const slappableList = (
+        npcs as unknown as {
+          slappableHumans: Array<{
+            id: string;
+            label: string;
+            rig: { root: THREE.Group };
+          }>;
+        }
+      ).slappableHumans;
+
+      expect(slappableList.length).toBeGreaterThan(0);
+      const npc = slappableList[0];
+      const nx = npc.rig.root.position.x;
+      const ny = npc.rig.root.position.y;
+      const nz = npc.rig.root.position.z;
+
+      // Standing directly above the NPC on a 3.14m terrace -> must NOT be slappable
+      const fromTerrace = npcs.findNearestSlappableHuman(
+        nx + 0.4,
+        nz + 0.4,
+        2.9,
+        ny + 3.14,
+        1.25,
+      );
+      expect(fromTerrace).toBeNull();
+
+      // Standing on a 2.0m ledge above the NPC -> still out of vertical reach
+      const fromLedge = npcs.findNearestSlappableHuman(
+        nx + 0.4,
+        nz + 0.4,
+        2.9,
+        ny + 2.0,
+        1.25,
+      );
+      expect(fromLedge).toBeNull();
+
+      // Standing on the same ground level within range -> slappable
+      const sameFloor = npcs.findNearestSlappableHuman(
+        nx + 0.8,
+        nz + 0.4,
+        2.9,
+        ny,
+        1.25,
+      );
+      expect(sameFloor).not.toBeNull();
+      expect(sameFloor!.id).toBe(npc.id);
+
+      // If a wall sits between the player and the NPC, canReach blocks the slap
+      const wallBetween: VillageColliders = {
+        boxes: [
+          {
+            minX: nx + 0.25,
+            maxX: nx + 0.55,
+            minZ: nz - 2.0,
+            maxZ: nz + 2.0,
+            blocksSight: true,
+          },
+        ],
+        circles: [],
+        worldRadius: 40,
+      };
+      const blockedNpc = npcs.findNearestSlappableHuman(
+        nx + 1.0,
+        nz,
+        2.9,
+        ny,
+        1.25,
+        (tx, ty, tz) =>
+          hasClearPhysicalReach(
+            { x: nx + 1.0, y: ny, z: nz },
+            { x: tx, y: ty, z: tz },
+            wallBetween,
+          ),
+      );
+      expect(blockedNpc).toBeNull();
+      npcs.dispose();
+    });
+
+    it('blocks touch, slap, catch, and handshake whenever a wall, tree, fence, pillar, or cow stands between two people', () => {
+      const personA = { x: -1.1, y: 0, z: 0 };
+      const personB = { x: 1.1, y: 0, z: 0 };
+
+      // 1. Open space -> allowed
+      const openWorld: VillageColliders = { boxes: [], circles: [], worldRadius: 40 };
+      expect(hasClearPhysicalReach(personA, personB, openWorld)).toBe(true);
+
+      // 2. Solid wall between two people (even within 2.2m indoor proximity) -> blocked
+      const wallWorld: VillageColliders = {
+        boxes: [{ minX: -0.15, maxX: 0.15, minZ: -3, maxZ: 3, blocksSight: true }],
+        circles: [],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, personB, wallWorld)).toBe(false);
+
+      // 3. Tree trunk (CircleCollider, even with blocksSight: false!) -> blocked
+      const treeWorld: VillageColliders = {
+        boxes: [],
+        circles: [{ x: 0, z: 0.1, radius: 0.45, blocksSight: false }],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, personB, treeWorld)).toBe(false);
+
+      // 4. Low waist-high fence/desk/counter (blocksSight: false, topY = 0.95) -> blocked
+      const fenceWorld: VillageColliders = {
+        boxes: [
+          {
+            minX: -0.2,
+            maxX: 0.2,
+            minZ: -2,
+            maxZ: 2,
+            blocksSight: false,
+            topY: 0.95,
+          },
+        ],
+        circles: [],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, personB, fenceWorld)).toBe(false);
+
+      // 5. Cow standing directly between two people -> blocked on ground, clear on upper terrace
+      const cow: LargeAnimalColliderSpec = {
+        species: 'cow',
+        x: 0,
+        z: 0,
+        rotY: 0,
+      };
+      expect(
+        hasClearPhysicalReach(personA, personB, openWorld, (a, b) =>
+          segmentIntersectsLargeAnimal(a, b, cow),
+        ),
+      ).toBe(false);
+      expect(
+        hasClearPhysicalReach(
+          { x: -1.1, y: 3.1, z: 0 },
+          { x: 1.1, y: 3.1, z: 0 },
+          openWorld,
+          (a, b) => segmentIntersectsLargeAnimal(a, b, cow),
+        ),
+      ).toBe(true);
+
+      // 6. Low stair tread / floor slab beneath their feet -> still allowed
+      const stairWorld: VillageColliders = {
+        boxes: [
+          {
+            minX: -2,
+            maxX: 2,
+            minZ: -2,
+            maxZ: 2,
+            blocksSight: false,
+            topY: 0.28,
+            climbable: true,
+          },
+        ],
+        circles: [],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, { x: 1.1, y: 0.28, z: 0 }, stairWorld)).toBe(true);
+
+      // 7. Overhead balcony/ceiling slab above heads -> still allowed
+      const ceilingWorld: VillageColliders = {
+        boxes: [
+          {
+            minX: -3,
+            maxX: 3,
+            minZ: -3,
+            maxZ: 3,
+            blocksSight: true,
+            minY: 2.8,
+            topY: 3.1,
+          },
+        ],
+        circles: [],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, personB, ceilingWorld)).toBe(true);
+
+      // 8. Person seated directly on a climbable charpai can still be reached from right in front of it,
+      //    while two standing people separated by a charpai between them cannot reach across it
+      const charpaiWorld: VillageColliders = {
+        boxes: [
+          {
+            minX: -0.45,
+            maxX: 0.45,
+            minZ: -0.9,
+            maxZ: 0.9,
+            blocksSight: false,
+            topY: 0.52,
+            climbable: true,
+          },
+        ],
+        circles: [],
+        worldRadius: 40,
+      };
+      expect(hasClearPhysicalReach(personA, personB, charpaiWorld)).toBe(false);
+      expect(hasClearPhysicalReach(personA, { x: 0, y: 0, z: 0 }, charpaiWorld)).toBe(true);
+    });
+  });
+
+  describe('6. Realistic Character Physics, Ground Detection, All-15-Map Entrances & 10-Player Stress', () => {
+    it('prevents tunneling through thin walls during mobile frame spikes and resolves tight 90-degree corners cleanly', () => {
+      const thinWallWorld: VillageColliders = {
+        boxes: [
+          // Thin 0.22m interior partition wall at x = 0
+          { minX: -0.11, maxX: 0.11, minZ: -5, maxZ: 5, blocksSight: true, topY: 3.0 },
+        ],
+        circles: [],
+        worldRadius: 30,
+      };
+
+      // Simulate an extreme 80ms Android frame-spike sprint step (1.6m horizontal displacement straight through the thin wall)
+      const runnerPos = new THREE.Vector3(-0.7, 0, 0);
+      const res = moveAndCollideHorizontal(
+        runnerPos,
+        1.6,
+        0,
+        CHAR_RADIUS,
+        thinWallWorld,
+      );
+      expect(res.hitStatic).toBe(true);
+      expect(res.pushX).toBeLessThan(0); // Pushed back toward -X
+      expect(runnerPos.x).toBeLessThanOrEqual(-0.11 - CHAR_RADIUS + 0.02);
+
+      // Tight 90-degree corner + solid table next to corner: pushing diagonally must stay outside BOTH walls
+      const cornerWorld: VillageColliders = {
+        boxes: [
+          { minX: 1.0, maxX: 2.0, minZ: -4, maxZ: 4, blocksSight: true, topY: 3.0 },
+          { minX: -4, maxX: 4, minZ: 1.0, maxZ: 2.0, blocksSight: true, topY: 3.0 },
+        ],
+        circles: [],
+        worldRadius: 30,
+      };
+      const cornerPos = new THREE.Vector3(0.4, 0, 0.4);
+      for (let i = 0; i < 30; i++) {
+        moveAndCollideHorizontal(cornerPos, 0.15, 0.15, CHAR_RADIUS, cornerWorld);
+      }
+      expect(cornerPos.x).toBeLessThanOrEqual(1.0 - CHAR_RADIUS + 0.02);
+      expect(cornerPos.z).toBeLessThanOrEqual(1.0 - CHAR_RADIUS + 0.02);
+    });
+
+    it('detects ground accurately on flat terrain, climbable stairs, and non-climbable solid flat tops with zero sinking', () => {
+      const platformWorld: VillageColliders = {
+        boxes: [
+          {
+            minX: -1.5,
+            maxX: 1.5,
+            minZ: -1.5,
+            maxZ: 1.5,
+            blocksSight: false,
+            topY: 0.85,
+            climbable: false,
+          },
+        ],
+        circles: [],
+        worldRadius: 25,
+      };
+
+      // Falling from above onto a non-climbable solid porch/crate top (topY = 0.85) should support feet on top
+      const fallingPos = new THREE.Vector3(0, 0.9, 0);
+      const onTop = resolveWorldCollisionsDetailed(fallingPos, CHAR_RADIUS, platformWorld);
+      expect(onTop.supportY).toBeCloseTo(0.85, 2);
+
+      // Negative Y input (e.g. numerical dip) must always be clamped to >= 0
+      const sunkenPos = new THREE.Vector3(5, -0.45, 5);
+      const clamped = resolveWorldCollisionsDetailed(sunkenPos, CHAR_RADIUS, platformWorld);
+      expect(sunkenPos.y).toBe(0);
+      expect(clamped.supportY).toBe(0);
+    });
+
+    it('verifies every building entrance and climbable surface across all 15 maps without getting stuck or sinking', () => {
+      let totalEntrancesChecked = 0;
+      let totalClimbablesChecked = 0;
+      const entranceIssues: string[] = [];
+
+      for (let levelId = 1; levelId <= TOTAL_LEVELS; levelId++) {
+        const map = buildLevelMap(levelId, textures);
+
+        // 1. Verify every houseInterior doorway lets a character walk from door threshold inside smoothly
+        for (const house of map.houseInteriors) {
+          totalEntrancesChecked++;
+          // For multi-story interiors (e.g. Haveli Durbar Hall, minY=2.0, floor slab=2.6m),
+          // discover the actual walkable floor slab elevation at insideX/insideZ.
+          let floorY = house.minY ?? 0;
+          if (house.minY !== undefined && house.minY > 0) {
+            for (const box of map.colliders.boxes) {
+              if (
+                box.climbable &&
+                box.topY !== undefined &&
+                box.topY >= house.minY &&
+                box.topY <= (house.maxY ?? house.minY + 2) &&
+                house.insideX >= box.minX &&
+                house.insideX <= box.maxX &&
+                house.insideZ >= box.minZ &&
+                house.insideZ <= box.maxZ
+              ) {
+                floorY = Math.max(floorY, box.topY);
+              }
+            }
+          }
+          const dx = house.insideX - house.doorX;
+          const dz = house.insideZ - house.doorZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.25) continue;
+
+          // Walk from doorway into interior center
+          const walkIn = simulateWalk(
+            map.colliders,
+            new THREE.Vector3(house.doorX, floorY, house.doorZ),
+            dx / dist,
+            dz / dist,
+            4.5,
+            Math.max(0.6, (dist + 0.5) / 4.5),
+          );
+
+          // Must have progressed cleanly inside the house footprint and never sunk below ground
+          expect(walkIn.pos.y, `L${levelId} ${house.id} sunken`).toBeGreaterThanOrEqual(0);
+          const insideXOk =
+            walkIn.pos.x >= house.minX - 0.5 && walkIn.pos.x <= house.maxX + 0.5;
+          const insideZOk =
+            walkIn.pos.z >= house.minZ - 0.5 && walkIn.pos.z <= house.maxZ + 0.5;
+          const movedTowardInside =
+            Math.hypot(walkIn.pos.x - house.doorX, walkIn.pos.z - house.doorZ) >
+            Math.min(0.45, dist * 0.45);
+          if (!insideXOk || !insideZOk || !movedTowardInside) {
+            entranceIssues.push(
+              `L${levelId} ${house.id}: door(${house.doorX.toFixed(1)},${house.doorZ.toFixed(1)}) -> ended(${walkIn.pos.x.toFixed(1)},${walkIn.pos.z.toFixed(1)}) vs inside(${house.insideX.toFixed(1)},${house.insideZ.toFixed(1)})`,
+            );
+          }
+        }
+
+        // 2. Verify every climbable surface across all 15 maps returns valid supportY >= topY when standing on it
+        for (const box of map.colliders.boxes) {
+          if (!box.climbable || box.topY === undefined || box.topY <= 0) continue;
+          totalClimbablesChecked++;
+          const cx = (box.minX + box.maxX) * 0.5;
+          const cz = (box.minZ + box.maxZ) * 0.5;
+          const probe = new THREE.Vector3(cx, box.topY, cz);
+          const supportY = resolveWorldCollisions(probe, CHAR_RADIUS, map.colliders);
+          expect(
+            supportY,
+            `L${levelId} climbable at (${cx.toFixed(1)},${cz.toFixed(1)}) topY=${box.topY}`,
+          ).toBeGreaterThanOrEqual(box.topY - 0.02);
+        }
+      }
+
+      expect(totalEntrancesChecked).toBeGreaterThan(10);
+      expect(totalClimbablesChecked).toBeGreaterThan(15);
+      expect(entranceIssues, entranceIssues.join('\n')).toEqual([]);
+    });
+
+    it('separates 10 simultaneous overlapping players cleanly with bump reactions while respecting walls, animals, and upper floors', () => {
+      const village = buildLevelMap(1, textures);
+      const cow: LargeAnimalColliderSpec = {
+        species: 'cow',
+        x: 2.0,
+        z: 6.5,
+        rotY: 0,
+      };
+      const animalResolver = (p: THREE.Vector3, r: number) =>
+        resolveLargeAnimalCapsuleCollision(p, r, cow);
+
+      // Spawn 9 ground players tightly clustered in open courtyard near (0, 0, 6.5) plus 1 player directly above on a terrace (y = 3.14m)
+      const bodies: ActorCollisionBody[] = [];
+      for (let i = 0; i < 9; i++) {
+        bodies.push({
+          id: `p_${i}`,
+          pos: new THREE.Vector3((i % 3) * 0.15, 0, 6.5 + Math.floor(i / 3) * 0.15),
+          radius: ACTOR_BODY_RADIUS,
+          invMass: 1,
+        });
+      }
+      bodies.push({
+        id: 'terrace_player',
+        pos: new THREE.Vector3(0, 3.14, 6.5),
+        radius: ACTOR_BODY_RADIUS,
+        invMass: 1,
+      });
+
+      // Run 12 physics ticks to relax the 9-player huddle completely
+      let totalEvents = 0;
+      for (let step = 0; step < 12; step++) {
+        const events = resolveActorPairCollisions(
+          bodies,
+          village.colliders,
+          CHAR_RADIUS,
+          animalResolver,
+        );
+        totalEvents += events.length;
+      }
+
+      expect(totalEvents).toBeGreaterThan(0);
+
+      // Terrace player at y = 3.14m must NOT be pushed sideways by ground players below
+      expect(bodies[9].pos.x).toBeCloseTo(0, 3);
+      expect(bodies[9].pos.z).toBeCloseTo(6.5, 3);
+
+      // Every pair of same-floor players must have clean solid separation (no unnatural overlapping)
+      const minExpectedDist = ACTOR_BODY_RADIUS * 2 - 0.04;
+      for (let i = 0; i < 9; i++) {
+        for (let j = i + 1; j < 9; j++) {
+          const d = Math.hypot(
+            bodies[i].pos.x - bodies[j].pos.x,
+            bodies[i].pos.z - bodies[j].pos.z,
+          );
+          expect(d, `pair (${i},${j}) overlapped at ${d.toFixed(3)}m`).toBeGreaterThanOrEqual(
+            minExpectedDist,
+          );
+        }
+      }
+    });
+
+    it('keeps character feet flush on the ground (idle, crouch, sneak, landing) and drives realistic body physics reactions', () => {
+      const dummyShadow = new THREE.Texture();
+      const bbox = new THREE.Box3();
+      const measureLowestSoleY = (rig: ReturnType<typeof createCharacterFromCustomization>) => {
+        rig.root.updateMatrixWorld(true);
+        let minY = Infinity;
+        rig.root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          // Skip flat contact shadow plane & ground tag ring
+          if (obj.geometry instanceof THREE.PlaneGeometry || obj.geometry instanceof THREE.RingGeometry) {
+            return;
+          }
+          bbox.setFromObject(obj);
+          if (bbox.min.y < minY) minY = bbox.min.y;
+        });
+        return minY;
+      };
+
+      // Check all 4 outfit styles for grounded foot contact in idle & crouch
+      const outfits = ['shirt_shorts', 'kurta_pyjama', 'frock', 'school_uniform'] as const;
+      for (let i = 0; i < outfits.length; i++) {
+        const custom = createCustomizationFromPreset(VILLAGE_CHARACTER_PRESETS[i]);
+        custom.outfitStyle = outfits[i];
+        const rig = createCharacterFromCustomization(custom, false, dummyShadow);
+
+        // Settle idle pose
+        for (let f = 0; f < 30; f++) {
+          rig.updateAnimation({ dt: 1 / 60, moveSpeed: 0, state: 'idle' });
+        }
+        const idleFootY = measureLowestSoleY(rig);
+        expect(idleFootY, `${outfits[i]} idle foot Y`).toBeGreaterThan(-0.045);
+        expect(idleFootY, `${outfits[i]} idle foot Y`).toBeLessThan(0.05);
+
+        // Settle crouch pose (previously sank ~14cm into ground; must now stay grounded!)
+        for (let f = 0; f < 45; f++) {
+          rig.updateAnimation({ dt: 1 / 60, moveSpeed: 0, state: 'crouch' });
+        }
+        const crouchFootY = measureLowestSoleY(rig);
+        expect(crouchFootY, `${outfits[i]} crouch foot Y`).toBeGreaterThan(-0.045);
+        expect(crouchFootY, `${outfits[i]} crouch foot Y`).toBeLessThan(0.06);
+      }
+
+      // Verify landing squash, stopping momentum lean, and wall-bump torso/arm reaction
+      const rig = createCharacterFromCustomization(
+        createCustomizationFromPreset(VILLAGE_CHARACTER_PRESETS[0]),
+        false,
+        dummyShadow,
+      );
+      for (let f = 0; f < 25; f++) {
+        rig.updateAnimation({ dt: 1 / 60, moveSpeed: 0, state: 'idle' });
+      }
+      const baseHipY = rig.bodyRoot.position.y;
+      const baseTorsoX = rig.torso.rotation.x;
+
+      // Apply landing squash -> hip dips & knees flex smoothly
+      for (let f = 0; f < 10; f++) {
+        rig.updateAnimation({ dt: 1 / 60, moveSpeed: 0, state: 'idle', landingSquash: 0.9 });
+      }
+      expect(rig.bodyRoot.position.y).toBeLessThan(baseHipY - 0.04);
+      expect(rig.leftShin.rotation.x).toBeGreaterThan(0.3);
+
+      // Apply braking stop momentum -> torso leans slightly forward for balance
+      for (let f = 0; f < 20; f++) {
+        rig.updateAnimation({ dt: 1 / 60, moveSpeed: 0, state: 'idle', stopMomentum: 0.9 });
+      }
+      expect(rig.torso.rotation.x).toBeGreaterThan(baseTorsoX + 0.08);
+
+      // Apply frontal wall bump (bumpLocalZ = -0.9) -> arms brace forward & torso recoils back
+      for (let f = 0; f < 15; f++) {
+        rig.updateAnimation({
+          dt: 1 / 60,
+          moveSpeed: 0,
+          state: 'idle',
+          bumpLocalX: 0.5,
+          bumpLocalZ: -0.9,
+        });
+      }
+      expect(rig.torso.rotation.x).toBeLessThan(0);
+      expect(rig.leftArm.rotation.x).toBeLessThan(-0.2);
+      expect(rig.rightArm.rotation.x).toBeLessThan(-0.2);
+    });
+
+    it('runs 10 simultaneous players on densest maps (Level 1 & Level 6) well within Android mobile frame budget', () => {
+      for (const levelId of [1, 6]) {
+        const map = buildLevelMap(levelId, textures);
+        const npcSystem = new VillageNpcSystem(
+          levelId,
+          textures,
+          map.colliders,
+          map.minimapLayout,
+          'medium',
+        );
+        const animalResolver = (p: THREE.Vector3, r: number) =>
+          npcSystem.resolveLargeAnimalCollisions(p, r);
+
+        const bodies: ActorCollisionBody[] = Array.from({ length: 10 }, (_, idx) => ({
+          id: `perf_${idx}`,
+          pos: new THREE.Vector3(
+            Math.cos((idx / 10) * Math.PI * 2) * 8,
+            0,
+            Math.sin((idx / 10) * Math.PI * 2) * 8,
+          ),
+          radius: ACTOR_BODY_RADIUS,
+          invMass: 1,
+        }));
+
+        const dt = 1 / 60;
+        const ticks = 300; // 5 full seconds at 60 FPS
+        const startMs = performance.now();
+
+        for (let t = 0; t < ticks; t++) {
+          for (let i = 0; i < bodies.length; i++) {
+            const angle = t * 0.03 + i * 0.7;
+            moveAndCollideHorizontal(
+              bodies[i].pos,
+              Math.cos(angle) * 5.2 * dt,
+              Math.sin(angle) * 5.2 * dt,
+              CHAR_RADIUS,
+              map.colliders,
+              animalResolver,
+            );
+          }
+          resolveActorPairCollisions(bodies, map.colliders, CHAR_RADIUS, animalResolver);
+        }
+
+        const elapsedMs = performance.now() - startMs;
+        const avgMsPerTick = elapsedMs / ticks;
+        // Must average well under 2.0ms per 60FPS physics tick for 10 simultaneous players on Android
+        expect(
+          avgMsPerTick,
+          `Level ${levelId} 10-player physics averaged ${avgMsPerTick.toFixed(3)}ms/tick`,
+        ).toBeLessThan(2.0);
+        npcSystem.dispose();
+      }
+    });
   });
 });
+

@@ -137,6 +137,8 @@ export class VillageAudioEngine {
   private trainRumbleTimer = 11.5;
   private stationChimeTimer = 14.0;
   private riverFlowTimer = 2.6;
+  private lastAnimalSoundAt = 0;
+  private lastAnimalSpeciesAt = new Map<string, number>();
 
   constructor(onSettingsChanged?: (settings: AudioSettings) => void) {
     this.onSettingsChanged = onSettingsChanged;
@@ -1434,6 +1436,226 @@ export class VillageAudioEngine {
 
     osc.start(now);
     osc.stop(now + dur + 0.05);
+  }
+
+  /**
+   * Plays a distance-attenuated, non-overlapping procedural sound for a nearby 3D village animal.
+   * Respects mute, ambience volume, and strict per-species cooldowns so village life stays peaceful.
+   */
+  public playAnimalSound(
+    species: 'cow' | 'buffalo' | 'goat' | 'dog' | 'cat' | 'chicken',
+    distance: number,
+    excited = false,
+  ): boolean {
+    if (this.disposed || this.settings.muted || this.settings.sfxVolume <= 0.001) {
+      return false;
+    }
+    if (!this.ctx || !this.ambienceGain || this.ctx.state !== 'running') {
+      return false;
+    }
+    if (!Number.isFinite(distance) || distance > 24) {
+      return false;
+    }
+
+    const nowMs = Date.now();
+    const minGlobalGap = excited ? 650 : 1500;
+    if (nowMs - this.lastAnimalSoundAt < minGlobalGap) {
+      return false;
+    }
+    const minSpeciesGap = excited ? 2200 : 4500;
+    const prevSpeciesAt = this.lastAnimalSpeciesAt.get(species) ?? 0;
+    if (nowMs - prevSpeciesAt < minSpeciesGap) {
+      return false;
+    }
+
+    this.lastAnimalSoundAt = nowMs;
+    this.lastAnimalSpeciesAt.set(species, nowMs);
+
+    // Smooth inverse-distance attenuation: clear up close (< 4m), gentle atmospheric fade out to 24m
+    const norm = Math.max(0, 1 - distance / 24);
+    const atten = norm * norm * 0.72 + norm * 0.28;
+
+    switch (species) {
+      case 'cow':
+        this.playCowMoo(0.085 * atten);
+        return true;
+      case 'buffalo':
+        this.playBuffaloGrunt(0.095 * atten);
+        return true;
+      case 'goat':
+        this.playGoatBleat((excited ? 0.095 : 0.072) * atten);
+        return true;
+      case 'dog':
+        this.playDistantDogBark((excited ? 0.09 : 0.068) * atten);
+        return true;
+      case 'cat':
+        this.playCatMeow(0.068 * atten);
+        return true;
+      case 'chicken':
+        this.playChickenCluck((excited ? 0.09 : 0.065) * atten, excited);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private playBuffaloGrunt(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.25;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(84, now);
+    osc.frequency.linearRampToValueAtTime(102, now + 0.35);
+    osc.frequency.exponentialRampToValueAtTime(72, now + dur);
+
+    const throat = this.ctx.createBiquadFilter();
+    throat.type = 'bandpass';
+    throat.frequency.setValueAtTime(220, now);
+    throat.frequency.linearRampToValueAtTime(295, now + 0.4);
+    throat.frequency.linearRampToValueAtTime(190, now + dur);
+    throat.Q.value = 3.0;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 520;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.18);
+    env.gain.setValueAtTime(volume * 0.8, now + dur * 0.68);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(throat);
+    throat.connect(lp);
+    lp.connect(env);
+    env.connect(this.ambienceGain);
+
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
+  }
+
+  private playGoatBleat(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.68;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    const baseFreq = 295 + (Math.floor(now * 10) % 5) * 12;
+    osc.frequency.setValueAtTime(baseFreq * 0.92, now);
+    osc.frequency.linearRampToValueAtTime(baseFreq * 1.12, now + 0.16);
+    osc.frequency.linearRampToValueAtTime(baseFreq * 0.96, now + dur);
+
+    // Classic goat vocal tremolo LFO ("maa-aa-aa")
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 16.5;
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 26;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(980, now);
+    formant.frequency.linearRampToValueAtTime(760, now + dur);
+    formant.Q.value = 3.4;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.05);
+    env.gain.setValueAtTime(volume * 0.82, now + dur * 0.72);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(formant);
+    formant.connect(env);
+    env.connect(this.ambienceGain);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.04);
+    lfo.stop(now + dur + 0.04);
+  }
+
+  private playCatMeow(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.56;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(510, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.18);
+    osc.frequency.exponentialRampToValueAtTime(430, now + dur);
+
+    const harmonic = this.ctx.createOscillator();
+    harmonic.type = 'sine';
+    harmonic.frequency.setValueAtTime(1020, now);
+    harmonic.frequency.exponentialRampToValueAtTime(1520, now + 0.18);
+    harmonic.frequency.exponentialRampToValueAtTime(860, now + dur);
+
+    const hGain = this.ctx.createGain();
+    hGain.gain.value = 0.28;
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(1180, now);
+    formant.frequency.linearRampToValueAtTime(1580, now + 0.2);
+    formant.frequency.linearRampToValueAtTime(920, now + dur);
+    formant.Q.value = 2.6;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.09);
+    env.gain.setValueAtTime(volume * 0.78, now + dur * 0.62);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(formant);
+    harmonic.connect(hGain);
+    hGain.connect(formant);
+    formant.connect(env);
+    env.connect(this.ambienceGain);
+
+    osc.start(now);
+    harmonic.start(now);
+    osc.stop(now + dur + 0.04);
+    harmonic.stop(now + dur + 0.04);
+  }
+
+  private playChickenCluck(volume: number, startled = false): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const syllables = startled ? 4 : 3;
+
+    for (let i = 0; i < syllables; i++) {
+      const t = now + i * (startled ? 0.115 : 0.17);
+      const dur = startled ? 0.09 : 0.11;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const pitch = (startled ? 520 : 410) + (i % 2) * 85;
+      osc.frequency.setValueAtTime(pitch * 0.85, t);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, t + dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 0.74, t + dur);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(startled ? 1480 : 1120, t);
+      bp.Q.value = 3.2;
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(volume, t + 0.014);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc.connect(bp);
+      bp.connect(env);
+      env.connect(this.ambienceGain);
+
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
   }
 
   private playDistantVillagersTalking(volume: number): void {

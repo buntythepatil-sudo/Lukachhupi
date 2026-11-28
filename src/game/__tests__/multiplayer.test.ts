@@ -565,10 +565,21 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     await delay(50);
     expect(serverHider2.caught).toBe(false);
 
-    // Tagging across floors (dy = 4.2m > 2.35m) must fail
+    // Tagging across floors (dy = 4.2m > 1.65m) must fail
     seeker.client.send({ type: 'try_tag', targetPlayerId: hider2.playerId });
     await delay(50);
     expect(serverHider2.caught).toBe(false);
+
+    // Hider on terrace (y = 3.14m) trying to slap a hider directly below on ground (y = 0m) must fail
+    serverHider2.x = serverHider1.x + 0.4;
+    serverHider2.z = serverHider1.z;
+    serverHider2.y = 3.14;
+    hider2.client.send({ type: 'try_slap_hider', targetPlayerId: hider1.playerId });
+    await delay(60);
+    const terraceSlaps = hider1.client.messages.filter(
+      (m) => m.type === 'match_event' && m.eventKind === 'hider_slap',
+    );
+    expect(terraceSlaps).toHaveLength(0);
 
     // Hider2 leaves mid-match -> 1 hider remains, match continues
     hider2.client.send({ type: 'leave_room' });
@@ -666,6 +677,133 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     expect(started.room?.players.map((p) => p.id)).not.toContain(p3.playerId);
     expect(started.room?.players.filter((p) => p.role === 'seeker')).toHaveLength(1);
     expect(started.room?.players.filter((p) => p.role === 'hider')).toHaveLength(1);
+  });
+
+  it('validates 10-player simultaneous movement, ground/height bounds, and same-floor overlap separation on server', async () => {
+    const host = await createHostedRoom('PhysHost');
+    const allPlayers = [host];
+    for (let i = 2; i <= 10; i++) {
+      allPlayers.push(await joinExistingRoom(host.room.code, `PhysPlayer${i}`));
+    }
+    expect(allPlayers).toHaveLength(10);
+
+    host.client.send({ type: 'start_match' });
+    await Promise.all(
+      allPlayers.map((p) =>
+        p.client.nextMessage(
+          (m) => m.type === 'room_state' && m.room?.phase === 'playing',
+        ),
+      ),
+    );
+    await host.client.nextMessage(
+      (m) => m.type === 'match_event' && m.eventKind === 'seek_start',
+      1500,
+    );
+
+    const serverRoom = hub.rooms.get(host.room.code)!;
+
+    // 1. Place two players close together on ground and attempt to walk onto exact same coordinates
+    const pA = allPlayers[0];
+    const pB = allPlayers[1];
+    const sA = serverRoom.players.get(pA.playerId)!;
+    const sB = serverRoom.players.get(pB.playerId)!;
+    sA.x = 4.0;
+    sA.y = 0;
+    sA.z = 4.0;
+    sB.x = 4.9;
+    sB.y = 0;
+    sB.z = 4.0;
+
+    pB.client.send({
+      type: 'player_state',
+      state: {
+        x: 4.0,
+        y: -3.5, // Invalid negative ground depth must be clamped to 0
+        z: 4.0,
+        rotY: 0,
+        moveSpeed: 4.5,
+        isHiding: false,
+        animState: 'run',
+      },
+    });
+
+    // 2. Simultaneously send movement from all 10 players, including a vertical fly attempt on player 3
+    const pC = allPlayers[2];
+    const sC = serverRoom.players.get(pC.playerId)!;
+    sC.x = 0;
+    sC.y = 0;
+    sC.z = 0;
+    pC.client.send({
+      type: 'player_state',
+      state: {
+        x: 0.4,
+        y: 9.0, // Instant fly spike must be vertical-rate clamped
+        z: 0.4,
+        rotY: 0.2,
+        moveSpeed: 4,
+        isHiding: false,
+        animState: 'jump',
+      },
+    });
+
+    // 3. Player on upper terrace (y = 3.2m) directly above sA (4, 0, 4) must NOT be pushed sideways
+    const pTerrace = allPlayers[3];
+    const sTerrace = serverRoom.players.get(pTerrace.playerId)!;
+    sTerrace.x = 4.2;
+    sTerrace.y = 3.2;
+    sTerrace.z = 4.0;
+    pTerrace.client.send({
+      type: 'player_state',
+      state: {
+        x: 4.0,
+        y: 3.2,
+        z: 4.0,
+        rotY: 0,
+        moveSpeed: 2,
+        isHiding: false,
+        animState: 'walk',
+      },
+    });
+
+    // Remaining players move normally across the village
+    for (let i = 4; i < allPlayers.length; i++) {
+      const sp = serverRoom.players.get(allPlayers[i].playerId)!;
+      allPlayers[i].client.send({
+        type: 'player_state',
+        state: {
+          x: sp.x + 0.35,
+          y: 0,
+          z: sp.z - 0.25,
+          rotY: 0.5,
+          moveSpeed: 4.0,
+          isHiding: false,
+          animState: 'run',
+        },
+      });
+    }
+
+    await delay(100);
+
+    // Verify ground clamp (never sinks below y = 0) and same-floor separation >= 0.66m
+    expect(sB.y).toBe(0);
+    expect(Math.hypot(sB.x - sA.x, sB.z - sA.z)).toBeGreaterThanOrEqual(0.66);
+
+    // Verify vertical fly spike was rate-clamped below 9.0m
+    expect(sC.y).toBeLessThan(6.5);
+
+    // Verify terrace player stayed cleanly at (4.0, 3.2, 4.0) directly above ground player sA
+    expect(sTerrace.x).toBeCloseTo(4.0, 2);
+    expect(sTerrace.y).toBeCloseTo(3.2, 2);
+    expect(sTerrace.z).toBeCloseTo(4.0, 2);
+
+    // Verify every single one of the 10 players has finite valid coordinates within arena bounds
+    for (const p of allPlayers) {
+      const sp = serverRoom.players.get(p.playerId)!;
+      expect(Number.isFinite(sp.x)).toBe(true);
+      expect(Number.isFinite(sp.y)).toBe(true);
+      expect(Number.isFinite(sp.z)).toBe(true);
+      expect(sp.y).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 
@@ -794,5 +932,54 @@ describe('RemotePlayerInterpolator smooth movement & anti-teleport', () => {
     expect(snapped!.teleported).toBe(true);
     expect(snapped!.x).toBeCloseTo(25, 2);
     expect(snapped!.z).toBeCloseTo(-20, 2);
+  });
+
+  it('prevents micro-jitter when stationary and never outputs negative ground elevation', () => {
+    const interp = new RemotePlayerInterpolator({
+      x: 3.5,
+      y: 0,
+      z: -2.2,
+      rotY: 0.5,
+      moveSpeed: 0,
+      isHiding: false,
+      animState: 'idle',
+    });
+
+    interp.pushSnapshot(
+      {
+        x: 3.5,
+        y: 0.1,
+        z: -2.2,
+        rotY: 0.5,
+        moveSpeed: 0,
+        isHiding: false,
+        animState: 'idle',
+      },
+      1000,
+      1000,
+    );
+    interp.pushSnapshot(
+      {
+        x: 3.501,
+        y: 0,
+        z: -2.201,
+        rotY: 0.5,
+        moveSpeed: 0,
+        isHiding: false,
+        animState: 'idle',
+      },
+      1060,
+      1060,
+    );
+
+    // Extrapolation downward must never sink below y = 0
+    const settled1 = interp.sample(1300, 1 / 60);
+    expect(settled1).not.toBeNull();
+    expect(settled1!.y).toBeGreaterThanOrEqual(0);
+
+    // Stationary position settles completely without micro-jitter
+    const settled2 = interp.sample(1350, 1 / 60);
+    expect(settled2).not.toBeNull();
+    expect(Math.hypot(settled2!.x - settled1!.x, settled2!.z - settled1!.z)).toBeLessThan(0.002);
   });
 });

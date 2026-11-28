@@ -5,6 +5,11 @@ import {
   VillageAudioEngine,
 } from './audioEngine';
 import {
+  detectFootstepEnvironment,
+  FootstepEnvironment,
+  NearbyAudioActor,
+} from './footstepSurface';
+import {
   createDefaultCameraSettings,
   ThirdPersonCameraController,
 } from './cameraController';
@@ -19,7 +24,22 @@ import {
   disposeCharacterRig,
 } from './characters';
 import { setFaceTextureAnisotropy } from './characterFaces';
-import { MAX_STEP_UP_HEIGHT, resolveWorldCollisions } from './collisionSolver';
+import {
+  ACTOR_BODY_RADIUS,
+  ActorBumpEvent,
+  ActorCollisionBody,
+  hasClearPhysicalReach,
+  isPositionBlockedInWorld,
+  MAX_STEP_UP_HEIGHT,
+  moveAndCollideHorizontal,
+  Point3Like,
+  resolveActorPairCollisions,
+  resolveWorldCollisions,
+  resolveWorldCollisionsDetailed,
+  segmentIntersectsBox2D,
+  segmentIntersectsCircle2D,
+  WorldCollisionResult,
+} from './collisionSolver';
 import { buildLevelMap } from './levelBuilder';
 import { SkeletonVampireController } from './skeletonVampireNpc';
 import {
@@ -80,12 +100,17 @@ const SEEKER_PATROL_SPEED = 2.95;
 const SEEKER_CHASE_SPEED = 4.35;
 
 const TAG_RANGE = 3.25;
+const TAG_MAX_DY = 1.45;
 const SLAP_RANGE = 2.75;
+const SLAP_MAX_DY = 1.25;
 const HIDER_SLAP_COOLDOWN = 1.6;
 const HANDSHAKE_RANGE = 3.2;
+const HANDSHAKE_MAX_DY = 1.15;
 const HANDSHAKE_DURATION = 1.75;
 const HANDSHAKE_COOLDOWN = 2.0;
+const BELL_RING_DURATION = 1.05;
 const SIT_RANGE = 2.45;
+const SEAT_MAX_DY = 1.15;
 const SIT_DOWN_DURATION = 0.45;
 const STAND_UP_DURATION = 0.42;
 const AI_CATCH_RANGE = 1.3;
@@ -127,6 +152,17 @@ const _probePos = new THREE.Vector3();
 const _freeCamPos = new THREE.Vector3();
 const _rayStart = new THREE.Vector2();
 const _rayEnd = new THREE.Vector2();
+const _collisionResult: WorldCollisionResult = {
+  supportY: 0,
+  hitStatic: false,
+  hitAnimal: false,
+  pushX: 0,
+  pushZ: 0,
+  pushMag: 0,
+};
+const _actorCollisionBodies: ActorCollisionBody[] = [];
+const _actorCollisionMap: ParticipantActor[] = [];
+const _actorBumpEvents: ActorBumpEvent[] = [];
 
 interface ParticipantActor {
   id: string;
@@ -160,6 +196,7 @@ interface ParticipantActor {
   activeEmote?: EmoteType | null;
   emoteTimer?: number;
   tagLungeTimer?: number;
+  bellRingTimer?: number;
   slapFlinchTimer?: number;
   slapKnockVx?: number;
   slapKnockVz?: number;
@@ -171,6 +208,16 @@ interface ParticipantActor {
   preSitPos?: { x: number; z: number } | null;
   expressionOverride?: FacialExpression | null;
   expressionOverrideTimer?: number;
+  expressionNextOverride?: FacialExpression | null;
+  expressionNextOverrideTimer?: number;
+  surpriseCooldown?: number;
+  seenNearbyActors?: Map<string, number>;
+  prevMoveSpeed?: number;
+  stopMomentum?: number;
+  landingSquash?: number;
+  bumpLocalX?: number;
+  bumpLocalZ?: number;
+  actorBumpCooldown?: number;
 }
 
 function emoteToAnimState(emote: EmoteType): CharacterAnimState {
@@ -199,72 +246,6 @@ function detectSoftwareWebGL(): boolean {
   const gpu = String(gl.getParameter(param) ?? '');
   gl.getExtension('WEBGL_lose_context')?.loseContext();
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-}
-
-function segmentIntersectsBox(
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  minX: number,
-  maxX: number,
-  minZ: number,
-  maxZ: number,
-): boolean {
-  const dx = bx - ax;
-  const dz = bz - az;
-  let tmin = 0;
-  let tmax = 1;
-
-  if (Math.abs(dx) < 1e-6) {
-    if (ax < minX || ax > maxX) return false;
-  } else {
-    let t1 = (minX - ax) / dx;
-    let t2 = (maxX - ax) / dx;
-    if (t1 > t2) [t1, t2] = [t2, t1];
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-6) {
-    if (az < minZ || az > maxZ) return false;
-  } else {
-    let t1 = (minZ - az) / dz;
-    let t2 = (maxZ - az) / dz;
-    if (t1 > t2) [t1, t2] = [t2, t1];
-    tmin = Math.max(tmin, t1);
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
-  }
-
-  return true;
-}
-
-function segmentIntersectsCircle(
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  cx: number,
-  cz: number,
-  radius: number,
-): boolean {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const lenSq = dx * dx + dz * dz;
-  if (lenSq < 1e-6) {
-    return (ax - cx) * (ax - cx) + (az - cz) * (az - cz) < radius * radius;
-  }
-  const t = THREE.MathUtils.clamp(
-    ((cx - ax) * dx + (cz - az) * dz) / lenSq,
-    0,
-    1,
-  );
-  const px = ax + t * dx;
-  const pz = az + t * dz;
-  const distSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-  return distSq < radius * radius;
 }
 
 export class ChhupanChhupaiEngine {
@@ -305,6 +286,20 @@ export class ChhupanChhupaiEngine {
   private dustMotes: THREE.Points | null = null;
   private cameraController: ThirdPersonCameraController | null = null;
   private audio: VillageAudioEngine;
+  private nearbyAudioActors: NearbyAudioActor[] = [];
+  private readonly resolveAudioSurface = (
+    x: number,
+    y: number,
+    z: number,
+  ): FootstepEnvironment =>
+    detectFootstepEnvironment(
+      this.currentLevelId,
+      x,
+      y,
+      z,
+      this.activeMinimapLayout,
+      this.houseInteriors,
+    );
   private minimapListener: ((frame: MinimapFrame) => void) | null = null;
 
   private graphicsQuality: GraphicsQuality = loadInitialGraphicsQuality();
@@ -365,6 +360,7 @@ export class ChhupanChhupaiEngine {
   private freeCamVerticalInput = 0;
   private lastPlayerAnimState: CharacterAnimState = 'idle';
   private lastPlayerExpression: FacialExpression | undefined = undefined;
+  private onlineExprEmitCooldown = 0;
 
   private eventBanner: string | null = null;
   private eventBannerTimer = 0;
@@ -1196,6 +1192,8 @@ export class ChhupanChhupaiEngine {
     this.actors = [];
     this.playerActor = null;
     this.seekerActor = null;
+    this.nearbyAudioActors.length = 0;
+    this.audio.resetFootstepTrackers();
   }
 
   private clearPreviewRig(): void {
@@ -2473,7 +2471,9 @@ export class ChhupanChhupaiEngine {
 
       const pos = actor.rig.root.position;
       const prevX = pos.x;
+      const prevY = pos.y;
       const prevZ = pos.z;
+      const wasGrounded = actor.grounded;
 
       if (actor.remoteInterpolator) {
         const sampled = actor.remoteInterpolator.sample(
@@ -2527,8 +2527,9 @@ export class ChhupanChhupaiEngine {
         }
       }
 
-      // Keep remote multiplayer characters out of solid walls and cows/buffaloes during interpolation
-      this.resolveCollisions(pos, CHAR_RADIUS);
+      // Keep remote multiplayer characters out of solid walls, stairs, and cows/buffaloes during interpolation
+      const col = this.resolveCollisionsDetailed(pos, CHAR_RADIUS, _collisionResult);
+      const remoteSupportY = col.supportY;
 
       // Cancel emote visually if remote player starts moving briskly
       if (actor.lastMoveSpeed > 0.35 && actor.activeEmote) {
@@ -2539,6 +2540,9 @@ export class ChhupanChhupaiEngine {
       if (actor.tagLungeTimer && actor.tagLungeTimer > 0) {
         actor.tagLungeTimer = Math.max(0, actor.tagLungeTimer - dt);
       }
+      if (actor.bellRingTimer && actor.bellRingTimer > 0) {
+        actor.bellRingTimer = Math.max(0, actor.bellRingTimer - dt);
+      }
       if (actor.slapFlinchTimer && actor.slapFlinchTimer > 0) {
         actor.slapFlinchTimer = Math.max(0, actor.slapFlinchTimer - dt);
       }
@@ -2548,37 +2552,62 @@ export class ChhupanChhupaiEngine {
           actor.handshakePartnerId = null;
         }
       }
-      if (actor.expressionOverrideTimer && actor.expressionOverrideTimer > 0) {
-        actor.expressionOverrideTimer = Math.max(
-          0,
-          actor.expressionOverrideTimer - dt,
-        );
-        if (actor.expressionOverrideTimer === 0) {
-          actor.expressionOverride = null;
-        }
-      }
+      this.tickActorExpressionTimers(actor, dt);
+      this.updateSurpriseDetection(actor, dt);
       actor.remoteAnimElapsed = (actor.remoteAnimElapsed ?? 0) + dt;
 
       const animState: CharacterAnimState =
         actor.tagLungeTimer && actor.tagLungeTimer > 0
           ? 'tag_lunge'
-          : actor.handshakeTimer && actor.handshakeTimer > 0
-            ? 'handshake'
-            : actor.role === 'seeker' &&
-                this.countdownTimer > 0 &&
-                actor.lastMoveSpeed <= 0.15
-              ? (actor.remoteAnimState ?? 'counting_eyes_closed')
-              : actor.activeEmote && actor.emoteTimer && actor.emoteTimer > 0
-                ? emoteToAnimState(actor.activeEmote)
-                : (actor.remoteAnimState ??
-                  this.resolveMovementAnimState(
-                    pos,
-                    actor.lastMoveSpeed,
-                    actor.isHiding,
-                  ));
+          : actor.bellRingTimer && actor.bellRingTimer > 0
+            ? 'ring_bell'
+            : actor.handshakeTimer && actor.handshakeTimer > 0
+              ? 'handshake'
+              : actor.role === 'seeker' &&
+                  this.countdownTimer > 0 &&
+                  actor.lastMoveSpeed <= 0.15
+                ? (actor.remoteAnimState ?? 'counting_eyes_closed')
+                : actor.activeEmote && actor.emoteTimer && actor.emoteTimer > 0
+                  ? emoteToAnimState(actor.activeEmote)
+                  : (actor.remoteAnimState ??
+                    this.resolveMovementAnimState(
+                      pos,
+                      actor.lastMoveSpeed,
+                      actor.isHiding,
+                    ));
+
+      // Prevent remote feet from sinking below stairs/ground or floating when not jumping
+      if (pos.y < remoteSupportY) {
+        pos.y = remoteSupportY;
+      } else if (
+        animState !== 'jump' &&
+        pos.y > remoteSupportY &&
+        pos.y - remoteSupportY <= 0.24
+      ) {
+        pos.y = THREE.MathUtils.damp(pos.y, remoteSupportY, 24, dt);
+        if (pos.y - remoteSupportY < 0.012) pos.y = remoteSupportY;
+      }
+
+      const remoteVy = dt > 0.0005 ? THREE.MathUtils.clamp((pos.y - prevY) / dt, -14, 14) : 0;
+      actor.vy = remoteVy;
+
+      // Keep grounded state accurate on remote players for synchronized jump/land physics & audio
+      actor.grounded = animState !== 'jump' && pos.y <= remoteSupportY + 0.16;
+      if (!wasGrounded && actor.grounded) {
+        actor.landingSquash = Math.max(actor.landingSquash ?? 0, 0.58);
+      }
+      if ((col.hitStatic || col.hitAnimal) && col.pushMag > 0.03) {
+        this.applyWorldBumpImpulse(actor, col.pushX, col.pushZ, col.pushMag, 0.75);
+      }
+      this.tickActorPhysicsDynamics(actor, actor.lastMoveSpeed, dt);
 
       let interactionProgress = 0;
-      if (animState === 'handshake') {
+      if (animState === 'ring_bell') {
+        interactionProgress =
+          actor.bellRingTimer && actor.bellRingTimer > 0
+            ? 1 - actor.bellRingTimer / BELL_RING_DURATION
+            : Math.min(1, (actor.remoteAnimElapsed ?? 0) / BELL_RING_DURATION);
+      } else if (animState === 'handshake') {
         interactionProgress =
           actor.handshakeTimer && actor.handshakeTimer > 0
             ? 1 - actor.handshakeTimer / HANDSHAKE_DURATION
@@ -2597,8 +2626,12 @@ export class ChhupanChhupaiEngine {
 
       const gaze = this.computeConversationLook(actor);
       const expr =
-        actor.remoteExpression ??
-        this.resolveActorFacialExpression(actor, animState);
+        actor.expressionOverride &&
+        actor.expressionOverrideTimer &&
+        actor.expressionOverrideTimer > 0
+          ? actor.expressionOverride
+          : (actor.remoteExpression ??
+            this.resolveActorFacialExpression(actor, animState));
 
       actor.rig.updateAnimation({
         dt,
@@ -2613,7 +2646,12 @@ export class ChhupanChhupaiEngine {
         isConversing: gaze.isConversing,
         isSpeaking: gaze.isSpeaking,
         interactionProgress,
-        airHeight: animState === 'jump' ? Math.max(0, pos.y) : 0,
+        airHeight: animState === 'jump' ? Math.max(0, pos.y - remoteSupportY) : 0,
+        landingSquash: actor.landingSquash ?? 0,
+        stopMomentum: actor.stopMomentum ?? 0,
+        bumpLocalX: actor.bumpLocalX ?? 0,
+        bumpLocalZ: actor.bumpLocalZ ?? 0,
+        verticalVelocity: remoteVy,
       });
     }
   }
@@ -2795,6 +2833,8 @@ export class ChhupanChhupaiEngine {
     }
     this.playerActor.vy = JUMP_VELOCITY;
     this.playerActor.grounded = false;
+    const jp = this.playerActor.rig.root.position;
+    this.audio.playJump(this.resolveAudioSurface(jp.x, jp.y, jp.z), 1.0, false);
     if (this.onlineMode) {
       this.lastPlayerAnimState = 'jump';
       this.emitOnlineLocalState();
@@ -2849,6 +2889,7 @@ export class ChhupanChhupaiEngine {
     for (const hider of this.getActiveHiders()) {
       if (hider.id === this.playerActor.id) continue;
       const hPos = hider.rig.root.position;
+      if (Math.abs(playerPos.y - hPos.y) > SLAP_MAX_DY) continue;
       const d = playerPos.distanceTo(hPos);
       if (d <= bestDist && this.canSeeForTag(playerPos, hPos)) {
         bestDist = d;
@@ -2917,10 +2958,16 @@ export class ChhupanChhupaiEngine {
     this.clearSeatedStateImmediate(target);
     slapper.handshakeTimer = 0;
     target.handshakeTimer = 0;
+    slapper.expressionOverride = 'laughing';
+    slapper.expressionOverrideTimer = 1.05;
+    slapper.expressionNextOverride = null;
+    slapper.expressionNextOverrideTimer = 0;
     target.isHiding = false;
     target.slapFlinchTimer = 0.72;
     target.expressionOverride = 'surprise';
-    target.expressionOverrideTimer = 1.1;
+    target.expressionOverrideTimer = 0.78;
+    target.expressionNextOverride = 'laughing';
+    target.expressionNextOverrideTimer = 0.75;
     target.slapKnockVx = nx * 4.4;
     target.slapKnockVz = nz * 4.4;
 
@@ -2963,10 +3010,11 @@ export class ChhupanChhupaiEngine {
         continue;
       }
       const cPos = candidate.rig.root.position;
+      if (Math.abs(cPos.y - pPos.y) > HANDSHAKE_MAX_DY) continue;
       const dx = cPos.x - pPos.x;
       const dz = cPos.z - pPos.z;
       const dSq = dx * dx + dz * dz;
-      if (dSq <= bestDistSq) {
+      if (dSq <= bestDistSq && this.canSeeForTag(pPos, cPos)) {
         bestDistSq = dSq;
         best = candidate;
       }
@@ -3107,11 +3155,15 @@ export class ChhupanChhupaiEngine {
 
     for (let i = 0; i < seats.length; i++) {
       const seat = seats[i];
+      if (Math.abs(pPos.y) > SEAT_MAX_DY) continue;
       const dx = seat.x - pPos.x;
       const dz = seat.z - pPos.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > bestDistSq) continue;
       if (this.isSeatOccupied(seat, this.playerActor.id)) continue;
+      if (!this.hasClearPhysicalReach(pPos, { x: seat.x, y: pPos.y, z: seat.z })) {
+        continue;
+      }
       bestDistSq = dSq;
       best = seat;
     }
@@ -3271,11 +3323,51 @@ export class ChhupanChhupaiEngine {
         pos.z,
         3.8,
       );
-      if (npcHead) {
+      if (npcHead && Math.abs(npcHead.y - myEyeY) <= 1.85) {
         targetX = npcHead.x;
         targetY = npcHead.y;
         targetZ = npcHead.z;
         strongConv = true;
+      }
+    }
+
+    // 4. Natural glances toward nearby village landmarks, bells, or hiding cover props
+    if (targetX === null && actor.lastMoveSpeed <= 3.6) {
+      let bestObjDist = 5.2;
+      for (let i = 0; i < this.templeBells.length; i++) {
+        const bell = this.templeBells[i];
+        const d = Math.hypot(bell.worldX - pos.x, bell.worldZ - pos.z);
+        if (d > 0.6 && d < bestObjDist && Math.abs(bell.worldY - myEyeY) <= 2.4) {
+          bestObjDist = d;
+          targetX = bell.worldX;
+          targetY = bell.worldY;
+          targetZ = bell.worldZ;
+        }
+      }
+      if (targetX === null && this.activeMinimapLayout.landmarks) {
+        const lms = this.activeMinimapLayout.landmarks;
+        for (let i = 0; i < lms.length; i++) {
+          const lm = lms[i];
+          const d = Math.hypot(lm.x - pos.x, lm.z - pos.z);
+          if (d > 0.9 && d < bestObjDist) {
+            bestObjDist = d;
+            targetX = lm.x;
+            targetY = pos.y + 1.05;
+            targetZ = lm.z;
+          }
+        }
+      }
+      if (targetX === null && this.hidingSpots.length > 0) {
+        for (let i = 0; i < this.hidingSpots.length; i++) {
+          const hs = this.hidingSpots[i];
+          const d = Math.hypot(hs.x - pos.x, hs.z - pos.z);
+          if (d > 0.8 && d < Math.min(bestObjDist, 4.0)) {
+            bestObjDist = d;
+            targetX = hs.x;
+            targetY = pos.y + 1.0;
+            targetZ = hs.z;
+          }
+        }
       }
     }
 
@@ -3346,6 +3438,15 @@ export class ChhupanChhupaiEngine {
       const dz = bell.worldZ - pPos.z;
       const dSq = dx * dx + dz * dz;
       if (dSq <= bestDistSq) {
+        if (
+          !this.hasClearPhysicalReach(pPos, {
+            x: bell.worldX,
+            y: Math.max(pPos.y, 0.48),
+            z: bell.worldZ,
+          })
+        ) {
+          continue;
+        }
         bestDistSq = dSq;
         best = bell;
       }
@@ -3387,7 +3488,14 @@ export class ChhupanChhupaiEngine {
     if (this.playerActor.isHiding) {
       this.playerActor.isHiding = false;
     }
-    this.playerActor.tagLungeTimer = 0.36;
+    this.playerActor.activeEmote = null;
+    this.playerActor.emoteTimer = 0;
+    this.playerActor.handshakeTimer = 0;
+    this.playerActor.handshakePartnerId = null;
+    this.playerActor.bellRingTimer = BELL_RING_DURATION;
+    this.playerActor.expressionOverride = 'happy';
+    this.playerActor.expressionOverrideTimer = BELL_RING_DURATION + 0.25;
+    this.lastPlayerAnimState = 'ring_bell';
 
     const pPos = this.playerActor.rig.root.position;
     this.playerActor.rig.root.rotation.y = Math.atan2(
@@ -3422,6 +3530,9 @@ export class ChhupanChhupaiEngine {
       pPos.x,
       pPos.z,
       2.9,
+      pPos.y,
+      SLAP_MAX_DY,
+      (tx, ty, tz) => this.hasClearPhysicalReach(pPos, { x: tx, y: ty, z: tz }),
     );
     if (!target) return;
 
@@ -3464,15 +3575,19 @@ export class ChhupanChhupaiEngine {
     return this.actors.filter((a) => a.role === 'hider' && !a.caught);
   }
 
-  private canSeeForTag(seekerPos: THREE.Vector3, hiderPos: THREE.Vector3): boolean {
-    if (this.hasLineOfSight(seekerPos, hiderPos)) return true;
-    const seekerHouse = this.findHouseContaining(seekerPos.x, seekerPos.z, seekerPos.y);
-    const hiderHouse = this.findHouseContaining(hiderPos.x, hiderPos.z, hiderPos.y);
-    return (
-      seekerHouse !== null &&
-      seekerHouse === hiderHouse &&
-      seekerPos.distanceTo(hiderPos) <= 2.2
+  private hasClearPhysicalReach(from: Point3Like, to: Point3Like): boolean {
+    return hasClearPhysicalReach(
+      from,
+      to,
+      this.colliders,
+      this.activeNpcSystem
+        ? (a, b) => this.activeNpcSystem!.isSegmentBlockedByLargeAnimal(a, b)
+        : undefined,
     );
+  }
+
+  private canSeeForTag(seekerPos: THREE.Vector3, hiderPos: THREE.Vector3): boolean {
+    return this.hasClearPhysicalReach(seekerPos, hiderPos);
   }
 
   private findNearestTagTarget(): ParticipantActor | null {
@@ -3483,6 +3598,7 @@ export class ChhupanChhupaiEngine {
 
     for (const hider of this.getActiveHiders()) {
       const hPos = hider.rig.root.position;
+      if (Math.abs(seekerPos.y - hPos.y) > TAG_MAX_DY) continue;
       const d = seekerPos.distanceTo(hPos);
       if (d <= bestDist && this.canSeeForTag(seekerPos, hPos)) {
         bestDist = d;
@@ -3794,6 +3910,177 @@ export class ChhupanChhupaiEngine {
     );
   }
 
+  private resolveCollisionsDetailed(
+    pos: THREE.Vector3,
+    radius: number,
+    out: WorldCollisionResult = _collisionResult,
+  ): WorldCollisionResult {
+    return resolveWorldCollisionsDetailed(
+      pos,
+      radius,
+      this.colliders,
+      this.activeNpcSystem
+        ? (p, r) => this.activeNpcSystem!.resolveLargeAnimalCollisions(p, r)
+        : undefined,
+      out,
+    );
+  }
+
+  private moveWithCollisions(
+    pos: THREE.Vector3,
+    deltaX: number,
+    deltaZ: number,
+    radius: number,
+    out: WorldCollisionResult = _collisionResult,
+  ): WorldCollisionResult {
+    return moveAndCollideHorizontal(
+      pos,
+      deltaX,
+      deltaZ,
+      radius,
+      this.colliders,
+      this.activeNpcSystem
+        ? (p, r) => this.activeNpcSystem!.resolveLargeAnimalCollisions(p, r)
+        : undefined,
+      out,
+    );
+  }
+
+  private tickActorPhysicsDynamics(
+    actor: ParticipantActor,
+    currentSpeed: number,
+    dt: number,
+  ): void {
+    const prevSpeed = actor.prevMoveSpeed ?? currentSpeed;
+    // Trigger natural braking momentum lean when stopping briskly from a run
+    if (actor.grounded && prevSpeed > 2.8 && currentSpeed < prevSpeed - 1.35) {
+      const decelStrength = THREE.MathUtils.clamp(
+        (prevSpeed - currentSpeed) / 5.4,
+        0.2,
+        1,
+      );
+      actor.stopMomentum = Math.max(actor.stopMomentum ?? 0, decelStrength);
+    }
+    actor.prevMoveSpeed = currentSpeed;
+
+    actor.landingSquash = THREE.MathUtils.damp(
+      actor.landingSquash ?? 0,
+      0,
+      9.5,
+      dt,
+    );
+    if ((actor.landingSquash ?? 0) < 0.004) actor.landingSquash = 0;
+
+    actor.stopMomentum = THREE.MathUtils.damp(
+      actor.stopMomentum ?? 0,
+      0,
+      8.5,
+      dt,
+    );
+    if ((actor.stopMomentum ?? 0) < 0.004) actor.stopMomentum = 0;
+
+    actor.bumpLocalX = THREE.MathUtils.damp(actor.bumpLocalX ?? 0, 0, 10, dt);
+    actor.bumpLocalZ = THREE.MathUtils.damp(actor.bumpLocalZ ?? 0, 0, 10, dt);
+    if (Math.abs(actor.bumpLocalX ?? 0) < 0.004) actor.bumpLocalX = 0;
+    if (Math.abs(actor.bumpLocalZ ?? 0) < 0.004) actor.bumpLocalZ = 0;
+
+    if (actor.actorBumpCooldown && actor.actorBumpCooldown > 0) {
+      actor.actorBumpCooldown = Math.max(0, actor.actorBumpCooldown - dt);
+    }
+  }
+
+  private applyWorldBumpImpulse(
+    actor: ParticipantActor,
+    pushX: number,
+    pushZ: number,
+    pushMag: number,
+    strengthScale = 1,
+  ): void {
+    if (pushMag < 0.008) return;
+    const invMag = 1 / pushMag;
+    const nx = pushX * invMag;
+    const nz = pushZ * invMag;
+
+    // Project push normal into actor's local facing frame (+Z forward, +X right)
+    const yaw = actor.rig.root.rotation.y;
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    const localForward = nx * sinY + nz * cosY;
+    const localRight = nx * cosY - nz * sinY;
+
+    const intensity = THREE.MathUtils.clamp(
+      pushMag * 5.2 * strengthScale,
+      0.16,
+      0.95,
+    );
+    actor.bumpLocalX = THREE.MathUtils.clamp(
+      (actor.bumpLocalX ?? 0) + localRight * intensity,
+      -1,
+      1,
+    );
+    actor.bumpLocalZ = THREE.MathUtils.clamp(
+      (actor.bumpLocalZ ?? 0) + localForward * intensity,
+      -1,
+      1,
+    );
+  }
+
+  private resolveAllActorBodyCollisions(): void {
+    _actorCollisionBodies.length = 0;
+    _actorCollisionMap.length = 0;
+
+    for (let i = 0; i < this.actors.length; i++) {
+      const actor = this.actors[i];
+      if (actor.caught || !actor.rig.root.visible) continue;
+      if (actor.sitPhase && actor.sitPhase !== 'none') continue;
+
+      _actorCollisionBodies.push({
+        id: actor.id,
+        pos: actor.rig.root.position,
+        radius: ACTOR_BODY_RADIUS,
+        // Remote actors yield slightly less locally so server-synced positions don't jitter
+        invMass: actor.isRemote ? 0.35 : 1.0,
+      });
+      _actorCollisionMap.push(actor);
+    }
+
+    if (_actorCollisionBodies.length < 2) return;
+
+    const events = resolveActorPairCollisions(
+      _actorCollisionBodies,
+      this.colliders,
+      CHAR_RADIUS,
+      this.activeNpcSystem
+        ? (p, r) => this.activeNpcSystem!.resolveLargeAnimalCollisions(p, r)
+        : undefined,
+      _actorBumpEvents,
+    );
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const a = _actorCollisionMap[ev.aIndex];
+      const b = _actorCollisionMap[ev.bIndex];
+      const pushScale = THREE.MathUtils.clamp(ev.overlap * 3.8, 0.28, 0.9);
+      this.applyWorldBumpImpulse(a, ev.nx * ev.overlap, ev.nz * ev.overlap, ev.overlap, 1.35 * pushScale);
+      this.applyWorldBumpImpulse(b, -ev.nx * ev.overlap, -ev.nz * ev.overlap, ev.overlap, 1.35 * pushScale);
+
+      // Brief surprised facial reaction on brisk player-to-player shoulder bump (never overrides active slap/emote)
+      const combinedSpeed = a.lastMoveSpeed + b.lastMoveSpeed;
+      if (combinedSpeed > 2.2) {
+        if (!a.actorBumpCooldown && !a.expressionOverride) {
+          a.expressionOverride = 'surprise';
+          a.expressionOverrideTimer = 0.45;
+          a.actorBumpCooldown = 1.25;
+        }
+        if (!b.actorBumpCooldown && !b.expressionOverride) {
+          b.expressionOverride = 'surprise';
+          b.expressionOverrideTimer = 0.45;
+          b.actorBumpCooldown = 1.25;
+        }
+      }
+    }
+  }
+
   private hasLineOfSight(from: THREE.Vector3, to: THREE.Vector3): boolean {
     _rayStart.set(from.x, from.z);
     _rayEnd.set(to.x, to.z);
@@ -3805,7 +4092,7 @@ export class ChhupanChhupaiEngine {
       if (box.minY !== undefined && rayMaxY < box.minY) continue;
       if (box.topY !== undefined && rayMinY > box.topY) continue;
       if (
-        segmentIntersectsBox(
+        segmentIntersectsBox2D(
           _rayStart.x,
           _rayStart.y,
           _rayEnd.x,
@@ -3823,7 +4110,7 @@ export class ChhupanChhupaiEngine {
     for (const c of this.colliders.circles) {
       if (!c.blocksSight) continue;
       if (
-        segmentIntersectsCircle(
+        segmentIntersectsCircle2D(
           _rayStart.x,
           _rayStart.y,
           _rayEnd.x,
@@ -3846,45 +4133,20 @@ export class ChhupanChhupaiEngine {
     pad: number,
     currentY = 0,
   ): boolean {
-    for (const box of this.colliders.boxes) {
-      if (box.minY !== undefined && currentY + 1.5 < box.minY) continue;
-      if (box.climbable && box.topY !== undefined && currentY >= box.topY - 0.28) {
-        continue;
-      }
-      if (!box.climbable && box.topY !== undefined && currentY >= box.topY - 0.08) {
-        continue;
-      }
-      if (
-        x > box.minX - pad &&
-        x < box.maxX + pad &&
-        z > box.minZ - pad &&
-        z < box.maxZ + pad
-      ) {
-        return true;
-      }
-    }
-    for (const c of this.colliders.circles) {
-      if (c.climbable && c.topY !== undefined && currentY >= c.topY - 0.28) {
-        continue;
-      }
-      const dx = x - c.x;
-      const dz = z - c.z;
-      const r = c.radius + pad;
-      if (dx * dx + dz * dz < r * r) {
-        return true;
-      }
-    }
-    return false;
+    return isPositionBlockedInWorld(x, z, pad, this.colliders, currentY);
   }
 
   private moveAiToward(
-    rig: CharacterRig,
+    actor: ParticipantActor,
     targetX: number,
     targetZ: number,
     speed: number,
     dt: number,
   ): number {
+    const rig = actor.rig;
     const pos = rig.root.position;
+    const prevX = pos.x;
+    const prevZ = pos.z;
     _toTarget.set(targetX - pos.x, 0, targetZ - pos.z);
     const len = _toTarget.length();
     if (len < 0.08) return 0;
@@ -3910,14 +4172,30 @@ export class ChhupanChhupaiEngine {
 
     const dirX = Math.sin(chosenAngle);
     const dirZ = Math.cos(chosenAngle);
-    pos.x += dirX * speed * dt;
-    pos.z += dirZ * speed * dt;
-    const supportY = this.resolveCollisions(pos, CHAR_RADIUS);
-    if (Math.abs(supportY - pos.y) <= 0.34) {
-      pos.y = THREE.MathUtils.damp(pos.y, supportY, 22, dt);
-      if (Math.abs(supportY - pos.y) < 0.012) pos.y = supportY;
+    const col = this.moveWithCollisions(
+      pos,
+      dirX * speed * dt,
+      dirZ * speed * dt,
+      CHAR_RADIUS,
+      _collisionResult,
+    );
+    const supportY = col.supportY;
+    if ((col.hitStatic || col.hitAnimal) && col.pushMag > 0.02) {
+      this.applyWorldBumpImpulse(actor, col.pushX, col.pushZ, col.pushMag, 0.8);
+    }
+
+    if (pos.y < supportY) {
+      if (supportY - pos.y <= MAX_STEP_UP_HEIGHT + 0.06) {
+        pos.y = THREE.MathUtils.damp(pos.y, supportY, 26, dt);
+        if (supportY - pos.y < 0.012) pos.y = supportY;
+      } else {
+        pos.y = supportY;
+      }
+    } else if (pos.y > supportY && pos.y - supportY <= MAX_STEP_UP_HEIGHT + 0.06) {
+      pos.y = THREE.MathUtils.damp(pos.y, supportY, 24, dt);
+      if (pos.y - supportY < 0.012) pos.y = supportY;
     } else if (pos.y > supportY) {
-      pos.y = Math.max(supportY, pos.y - 4.5 * dt);
+      pos.y = Math.max(supportY, pos.y - 5.5 * dt);
     }
 
     const currentYaw = rig.root.rotation.y;
@@ -3926,7 +4204,9 @@ export class ChhupanChhupaiEngine {
     while (diff < -Math.PI) diff += Math.PI * 2;
     rig.root.rotation.y = currentYaw + diff * (1 - Math.exp(-9 * dt));
 
-    return speed;
+    const movedSpeed =
+      dt > 0.0001 ? Math.hypot(pos.x - prevX, pos.z - prevZ) / dt : 0;
+    return Math.min(speed, movedSpeed);
   }
 
   private updatePlayer(dt: number): void {
@@ -3947,6 +4227,10 @@ export class ChhupanChhupaiEngine {
       actor.tagLungeTimer = Math.max(0, actor.tagLungeTimer - dt);
     }
 
+    if (actor.bellRingTimer && actor.bellRingTimer > 0) {
+      actor.bellRingTimer = Math.max(0, actor.bellRingTimer - dt);
+    }
+
     if (actor.slapFlinchTimer && actor.slapFlinchTimer > 0) {
       actor.slapFlinchTimer = Math.max(0, actor.slapFlinchTimer - dt);
     }
@@ -3958,15 +4242,8 @@ export class ChhupanChhupaiEngine {
       }
     }
 
-    if (actor.expressionOverrideTimer && actor.expressionOverrideTimer > 0) {
-      actor.expressionOverrideTimer = Math.max(
-        0,
-        actor.expressionOverrideTimer - dt,
-      );
-      if (actor.expressionOverrideTimer === 0) {
-        actor.expressionOverride = null;
-      }
-    }
+    this.tickActorExpressionTimers(actor, dt);
+    this.updateSurpriseDetection(actor, dt);
 
     if (actor.slapKnockVx || actor.slapKnockVz) {
       const decay = Math.exp(-8.5 * dt);
@@ -4153,8 +4430,14 @@ export class ChhupanChhupaiEngine {
       }
     }
 
+    const pos = actor.rig.root.position;
+    const prevX = pos.x;
+    const prevZ = pos.z;
+    const wasGrounded = actor.grounded;
     let actualSpeed = 0;
 
+    let moveDeltaX = 0;
+    let moveDeltaZ = 0;
     if (inputMag > 0.05) {
       // Cancel local emote & handshake cleanly as soon as the player starts walking/running
       if (actor.activeEmote) {
@@ -4186,8 +4469,8 @@ export class ChhupanChhupaiEngine {
             : HIDER_RUN_SPEED;
       actualSpeed = maxSpeed * inputMag;
 
-      actor.rig.root.position.x += _moveDir.x * actualSpeed * dt;
-      actor.rig.root.position.z += _moveDir.z * actualSpeed * dt;
+      moveDeltaX = _moveDir.x * actualSpeed * dt;
+      moveDeltaZ = _moveDir.z * actualSpeed * dt;
 
       const targetYaw = Math.atan2(_moveDir.x, _moveDir.z);
       const currentYaw = actor.rig.root.rotation.y;
@@ -4197,10 +4480,26 @@ export class ChhupanChhupaiEngine {
       actor.rig.root.rotation.y = currentYaw + diff * (1 - Math.exp(-15 * dt));
     }
 
-    actor.lastMoveSpeed = actualSpeed;
+    const col = this.moveWithCollisions(
+      pos,
+      moveDeltaX,
+      moveDeltaZ,
+      CHAR_RADIUS,
+      _collisionResult,
+    );
+    let supportY = col.supportY;
+    // Trigger subtle wall/object/animal body recoil when running or walking into a solid collider
+    if ((col.hitStatic || col.hitAnimal) && col.pushMag > 0.015) {
+      const impactScale = actualSpeed > 2.5 ? 1.05 : 0.72;
+      this.applyWorldBumpImpulse(actor, col.pushX, col.pushZ, col.pushMag, impactScale);
+    }
 
-    const pos = actor.rig.root.position;
-    let supportY = this.resolveCollisions(pos, CHAR_RADIUS);
+    // Measure real horizontal displacement after collision resolution so pushing into a wall does not play phantom footsteps
+    const movedHorizSpeed =
+      dt > 0.0001 ? Math.hypot(pos.x - prevX, pos.z - prevZ) / dt : 0;
+    const effectiveSpeed =
+      actualSpeed > 0.01 ? Math.min(actualSpeed, movedHorizSpeed) : 0;
+    actor.lastMoveSpeed = effectiveSpeed;
 
     if (actor.grounded && supportY > pos.y && supportY <= pos.y + MAX_STEP_UP_HEIGHT) {
       pos.y = THREE.MathUtils.damp(pos.y, supportY, 32, dt);
@@ -4209,6 +4508,9 @@ export class ChhupanChhupaiEngine {
       // Smooth grounded step-down when walking down temple steps or staircases
       pos.y = THREE.MathUtils.damp(pos.y, supportY, 28, dt);
       if (pos.y - supportY < 0.015) pos.y = supportY;
+    } else if (actor.grounded && pos.y < supportY) {
+      // Never allow grounded feet to sink beneath an elevated slab or floor
+      pos.y = supportY;
     }
 
     if (actor.grounded && pos.y > supportY + MAX_STEP_UP_HEIGHT) {
@@ -4221,36 +4523,64 @@ export class ChhupanChhupaiEngine {
       pos.y += actor.vy * dt;
       supportY = this.resolveCollisions(pos, CHAR_RADIUS);
       if (pos.y <= supportY) {
+        const impactSpeed = Math.abs(actor.vy);
         pos.y = supportY;
         actor.vy = 0;
         actor.grounded = true;
+        if (!wasGrounded && impactSpeed > 1.1) {
+          actor.landingSquash = Math.max(
+            actor.landingSquash ?? 0,
+            THREE.MathUtils.clamp(impactSpeed / 10.2, 0.24, 1.0),
+          );
+          if (impactSpeed > 1.25) {
+            this.audio.playLand(
+              this.resolveAudioSurface(pos.x, pos.y, pos.z),
+              impactSpeed,
+              1.0,
+              false,
+            );
+          }
+        }
       }
     }
+
+    // Hard safety floor clamp so characters never sink beneath ground level
+    if (pos.y < 0) {
+      pos.y = 0;
+      actor.vy = 0;
+      actor.grounded = true;
+    }
+
+    this.tickActorPhysicsDynamics(actor, effectiveSpeed, dt);
 
     const airHeight = Math.max(0, pos.y - supportY);
 
     const animState: CharacterAnimState =
       actor.tagLungeTimer && actor.tagLungeTimer > 0
         ? 'tag_lunge'
-        : actor.handshakeTimer && actor.handshakeTimer > 0 && actualSpeed <= 0.15
-          ? 'handshake'
-          : !actor.grounded
-            ? 'jump'
-            : actor.activeEmote &&
-                actor.emoteTimer &&
-                actor.emoteTimer > 0 &&
-                actualSpeed <= 0.15
-              ? emoteToAnimState(actor.activeEmote)
-              : this.resolveMovementAnimState(
-                  pos,
-                  actualSpeed,
-                  actor.isHiding,
-                );
+        : actor.bellRingTimer && actor.bellRingTimer > 0
+          ? 'ring_bell'
+          : actor.handshakeTimer && actor.handshakeTimer > 0 && effectiveSpeed <= 0.15
+            ? 'handshake'
+            : !actor.grounded
+              ? 'jump'
+              : actor.activeEmote &&
+                  actor.emoteTimer &&
+                  actor.emoteTimer > 0 &&
+                  effectiveSpeed <= 0.15
+                ? emoteToAnimState(actor.activeEmote)
+                : this.resolveMovementAnimState(
+                    pos,
+                    effectiveSpeed,
+                    actor.isHiding,
+                  );
 
     const interactionProgress =
-      animState === 'handshake' && actor.handshakeTimer
-        ? 1 - actor.handshakeTimer / HANDSHAKE_DURATION
-        : 0;
+      animState === 'ring_bell' && actor.bellRingTimer
+        ? 1 - actor.bellRingTimer / BELL_RING_DURATION
+        : animState === 'handshake' && actor.handshakeTimer
+          ? 1 - actor.handshakeTimer / HANDSHAKE_DURATION
+          : 0;
     const gaze = this.computeConversationLook(actor);
     const expr = this.resolveActorFacialExpression(actor, animState);
 
@@ -4258,7 +4588,7 @@ export class ChhupanChhupaiEngine {
     this.lastPlayerExpression = expr;
     actor.rig.updateAnimation({
       dt,
-      moveSpeed: actualSpeed,
+      moveSpeed: effectiveSpeed,
       state: animState,
       expression: expr,
       eyeLookX: gaze.eyeLookX,
@@ -4269,6 +4599,11 @@ export class ChhupanChhupaiEngine {
       isSpeaking: gaze.isSpeaking,
       interactionProgress,
       airHeight,
+      landingSquash: actor.landingSquash ?? 0,
+      stopMomentum: actor.stopMomentum ?? 0,
+      bumpLocalX: actor.bumpLocalX ?? 0,
+      bumpLocalZ: actor.bumpLocalZ ?? 0,
+      verticalVelocity: actor.vy,
     });
   }
 
@@ -4290,19 +4625,17 @@ export class ChhupanChhupaiEngine {
           hider.handshakePartnerId = null;
         }
       }
-      if (hider.expressionOverrideTimer && hider.expressionOverrideTimer > 0) {
-        hider.expressionOverrideTimer = Math.max(
-          0,
-          hider.expressionOverrideTimer - dt,
-        );
-        if (hider.expressionOverrideTimer === 0) {
-          hider.expressionOverride = null;
-        }
-      }
+      this.tickActorExpressionTimers(hider, dt);
+      this.updateSurpriseDetection(hider, dt);
       if (hider.slapKnockVx || hider.slapKnockVz) {
         const decay = Math.exp(-8.5 * dt);
-        pos.x += (hider.slapKnockVx ?? 0) * dt;
-        pos.z += (hider.slapKnockVz ?? 0) * dt;
+        this.moveWithCollisions(
+          pos,
+          (hider.slapKnockVx ?? 0) * dt,
+          (hider.slapKnockVz ?? 0) * dt,
+          CHAR_RADIUS,
+          _collisionResult,
+        );
         hider.slapKnockVx = (hider.slapKnockVx ?? 0) * decay;
         hider.slapKnockVz = (hider.slapKnockVz ?? 0) * decay;
         if (
@@ -4312,16 +4645,27 @@ export class ChhupanChhupaiEngine {
           hider.slapKnockVx = 0;
           hider.slapKnockVz = 0;
         }
-        this.resolveCollisions(pos, CHAR_RADIUS);
       }
-      const hiderSupportY = this.resolveCollisions(pos, CHAR_RADIUS);
-      if (!hider.grounded || pos.y > hiderSupportY + 0.02) {
+      const wasGrounded = hider.grounded;
+      let hiderSupportY = this.resolveCollisions(pos, CHAR_RADIUS);
+      if (pos.y < hiderSupportY) {
+        pos.y = hiderSupportY;
+        hider.vy = 0;
+        hider.grounded = true;
+      } else if (!hider.grounded || pos.y > hiderSupportY + 0.02) {
         hider.vy -= GRAVITY * dt;
         pos.y += hider.vy * dt;
         if (pos.y <= hiderSupportY) {
+          const impactSpeed = Math.abs(hider.vy);
           pos.y = hiderSupportY;
           hider.vy = 0;
           hider.grounded = true;
+          if (!wasGrounded && impactSpeed > 1.2) {
+            hider.landingSquash = Math.max(
+              hider.landingSquash ?? 0,
+              THREE.MathUtils.clamp(impactSpeed / 10.5, 0.25, 0.9),
+            );
+          }
         }
       }
 
@@ -4365,18 +4709,20 @@ export class ChhupanChhupaiEngine {
         } else {
           hider.isHiding = false;
           movedSpeed = this.moveAiToward(
-            hider.rig,
+            hider,
             next.x,
             next.z,
             AI_HIDER_SPEED * this.activeLevelConfig.aiHiderSpeedMultiplier,
             dt,
           );
+          hiderSupportY = this.resolveCollisions(pos, CHAR_RADIUS);
         }
       } else {
         hider.isHiding = !(hider.slapFlinchTimer && hider.slapFlinchTimer > 0);
       }
 
       hider.lastMoveSpeed = movedSpeed;
+      this.tickActorPhysicsDynamics(hider, movedSpeed, dt);
 
       const animState: CharacterAnimState = !hider.grounded
         ? 'jump'
@@ -4400,7 +4746,12 @@ export class ChhupanChhupaiEngine {
         isConversing: gaze.isConversing,
         isSpeaking: gaze.isSpeaking,
         interactionProgress,
-        airHeight: Math.max(0, pos.y),
+        airHeight: Math.max(0, pos.y - hiderSupportY),
+        landingSquash: hider.landingSquash ?? 0,
+        stopMomentum: hider.stopMomentum ?? 0,
+        bumpLocalX: hider.bumpLocalX ?? 0,
+        bumpLocalZ: hider.bumpLocalZ ?? 0,
+        verticalVelocity: hider.vy,
       });
     }
   }
@@ -4532,9 +4883,10 @@ export class ChhupanChhupaiEngine {
 
     const actualSpeed =
       moveSpeed > 0
-        ? this.moveAiToward(seeker.rig, targetX, targetZ, moveSpeed, dt)
+        ? this.moveAiToward(seeker, targetX, targetZ, moveSpeed, dt)
         : 0;
     seeker.lastMoveSpeed = actualSpeed;
+    this.tickActorPhysicsDynamics(seeker, actualSpeed, dt);
 
     // Stuck recovery so AI Seeker never stalls against walls or door jambs
     if (moveSpeed > 0) {
@@ -4576,17 +4928,32 @@ export class ChhupanChhupaiEngine {
             ? 'walk'
             : 'idle';
 
+    const seekerSupportY = this.resolveCollisions(seekerPos, CHAR_RADIUS);
+    if (seekerPos.y < seekerSupportY) {
+      seekerPos.y = seekerSupportY;
+    }
+
     seeker.rig.updateAnimation({
       dt,
       moveSpeed: actualSpeed,
       state: seekerAnimState,
       lookAroundPhase: lookingAround ? this.seekerLookPhase : 0,
       expression: this.resolveActorFacialExpression(seeker, seekerAnimState),
+      airHeight: Math.max(0, seekerPos.y - seekerSupportY),
+      landingSquash: seeker.landingSquash ?? 0,
+      stopMomentum: seeker.stopMomentum ?? 0,
+      bumpLocalX: seeker.bumpLocalX ?? 0,
+      bumpLocalZ: seeker.bumpLocalZ ?? 0,
     });
 
     if (visibleTarget && !visibleTarget.caught) {
-      const updatedDist = seekerPos.distanceTo(visibleTarget.rig.root.position);
-      if (updatedDist <= AI_CATCH_RANGE) {
+      const targetPos = visibleTarget.rig.root.position;
+      const updatedDist = seekerPos.distanceTo(targetPos);
+      if (
+        updatedDist <= AI_CATCH_RANGE &&
+        Math.abs(seekerPos.y - targetPos.y) <= TAG_MAX_DY &&
+        this.hasClearPhysicalReach(seekerPos, targetPos)
+      ) {
         this.catchHider(visibleTarget);
       }
     }
@@ -4608,6 +4975,7 @@ export class ChhupanChhupaiEngine {
       const inRange =
         isHumanSeeker &&
         !hider.caught &&
+        Math.abs(seekerPos.y - hPos.y) <= TAG_MAX_DY &&
         seekerPos.distanceTo(hPos) <= TAG_RANGE &&
         this.canSeeForTag(seekerPos, hPos);
 
@@ -5056,7 +5424,13 @@ export class ChhupanChhupaiEngine {
         this.playerActor && !this.playerActor.caught
           ? this.playerActor.rig.root.position
           : null;
-      this.activeNpcSystem.update(dt, this.camera.position, activePlayerPos);
+      this.activeNpcSystem.update(
+        dt,
+        this.camera.position,
+        activePlayerPos,
+        (species, dist, excited) =>
+          this.audio.playAnimalSound(species, dist, excited),
+      );
     }
 
     if (this.currentLevelId === 6 && this.skeletonVampire) {
@@ -5102,6 +5476,7 @@ export class ChhupanChhupaiEngine {
             this.phase === 'playing' &&
             this.countdownTimer <= 0 &&
             this.pendingWinner === null &&
+            Math.abs(seekerPos.y - hPos.y) <= TAG_MAX_DY &&
             d <= TAG_RANGE &&
             this.canSeeForTag(seekerPos, hPos)
           ) {
@@ -5153,6 +5528,9 @@ export class ChhupanChhupaiEngine {
           pPos.x,
           pPos.z,
           2.9,
+          pPos.y,
+          SLAP_MAX_DY,
+          (tx, ty, tz) => this.hasClearPhysicalReach(pPos, { x: tx, y: ty, z: tz }),
         );
         if (npcTarget) {
           canSlapNpc = true;
@@ -5394,6 +5772,96 @@ export class ChhupanChhupaiEngine {
     this.emitHud();
   }
 
+  private tickActorExpressionTimers(actor: ParticipantActor, dt: number): void {
+    if (actor.surpriseCooldown && actor.surpriseCooldown > 0) {
+      actor.surpriseCooldown = Math.max(0, actor.surpriseCooldown - dt);
+    }
+    if (actor.expressionOverrideTimer && actor.expressionOverrideTimer > 0) {
+      actor.expressionOverrideTimer = Math.max(
+        0,
+        actor.expressionOverrideTimer - dt,
+      );
+      if (actor.expressionOverrideTimer === 0) {
+        if (
+          actor.expressionNextOverride &&
+          actor.expressionNextOverrideTimer &&
+          actor.expressionNextOverrideTimer > 0
+        ) {
+          actor.expressionOverride = actor.expressionNextOverride;
+          actor.expressionOverrideTimer = actor.expressionNextOverrideTimer;
+          actor.expressionNextOverride = null;
+          actor.expressionNextOverrideTimer = 0;
+        } else {
+          actor.expressionOverride = null;
+        }
+      }
+    }
+  }
+
+  /**
+   * Detects when another uncaught player suddenly appears close nearby with line of sight,
+   * triggering a brief lifelike 'surprise' expression without spamming or affecting gameplay.
+   */
+  private updateSurpriseDetection(actor: ParticipantActor, dt: number): void {
+    if (
+      this.phase !== 'playing' ||
+      this.countdownTimer > 0 ||
+      actor.caught ||
+      this.actors.length < 2
+    ) {
+      return;
+    }
+    if (!actor.seenNearbyActors) {
+      actor.seenNearbyActors = new Map<string, number>();
+    }
+    const seen = actor.seenNearbyActors;
+    const nowSec = this.elapsed;
+    const pos = actor.rig.root.position;
+    const canReact =
+      (actor.surpriseCooldown ?? 0) <= 0 &&
+      !(actor.expressionOverrideTimer && actor.expressionOverrideTimer > 0) &&
+      !(actor.handshakeTimer && actor.handshakeTimer > 0) &&
+      !(actor.activeEmote && actor.emoteTimer && actor.emoteTimer > 0);
+
+    let triggeredSurprise = false;
+    for (let i = 0; i < this.actors.length; i++) {
+      const other = this.actors[i];
+      if (other === actor || other.caught) continue;
+      const oPos = other.rig.root.position;
+      const dy = Math.abs(oPos.y - pos.y);
+      if (dy > 2.2) continue;
+      const dist = Math.hypot(oPos.x - pos.x, oPos.z - pos.z);
+      if (dist > 4.6) continue;
+      if (!this.hasLineOfSight(pos, oPos)) continue;
+
+      const prevSeenAt = seen.get(other.id);
+      const suddenlyAppeared =
+        prevSeenAt === undefined || nowSec - prevSeenAt > 3.6;
+      seen.set(other.id, nowSec);
+
+      if (canReact && suddenlyAppeared && !triggeredSurprise) {
+        // Confirm the newly appeared player is within the character's forward/side awareness cone
+        const worldAngle = Math.atan2(oPos.x - pos.x, oPos.z - pos.z);
+        let relYaw = worldAngle - actor.rig.root.rotation.y;
+        while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+        while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+        if (Math.abs(relYaw) <= Math.PI * 0.78 || dist < 2.2) {
+          actor.expressionOverride = 'surprise';
+          actor.expressionOverrideTimer = 0.85;
+          actor.surpriseCooldown = 4.6;
+          triggeredSurprise = true;
+        }
+      }
+    }
+
+    // Periodically prune stale entries so map stays tiny
+    if (dt > 0 && seen.size > 12) {
+      for (const [id, ts] of seen) {
+        if (nowSec - ts > 6) seen.delete(id);
+      }
+    }
+  }
+
   private resolveActorFacialExpression(
     actor: ParticipantActor,
     animState: CharacterAnimState,
@@ -5423,21 +5891,32 @@ export class ChhupanChhupaiEngine {
       const won =
         (this.winner === 'hiders' && actor.role === 'hider') ||
         (this.winner === 'seekers' && actor.role === 'seeker');
-      return won ? 'happy' : 'sad';
+      return won ? 'excited' : 'sad';
     }
 
     if (this.phase === 'playing' && this.countdownTimer <= 0) {
-      if (actor.role === 'hider' && this.seekerActor) {
-        const seekerPos = this.seekerActor.rig.root.position;
-        const dist = actor.rig.root.position.distanceTo(seekerPos);
-        if (
-          dist < 3.6 &&
-          this.hasLineOfSight(seekerPos, actor.rig.root.position)
-        ) {
-          return 'surprise';
+      if (actor.role === 'hider') {
+        if (this.seekerActor) {
+          const seekerPos = this.seekerActor.rig.root.position;
+          const dist = actor.rig.root.position.distanceTo(seekerPos);
+          if (
+            dist < 3.8 &&
+            Math.abs(seekerPos.y - actor.rig.root.position.y) <= 2.2 &&
+            this.hasLineOfSight(seekerPos, actor.rig.root.position)
+          ) {
+            return 'surprise';
+          }
+          if (dist < 7.2) {
+            return 'fear';
+          }
         }
-        if (dist < 6.8) {
-          return 'fear';
+        if (
+          actor.isHiding ||
+          animState === 'hide_cover' ||
+          animState === 'crouch' ||
+          animState === 'sneak'
+        ) {
+          return 'nervous';
         }
       } else if (actor.role === 'seeker') {
         if (!actor.isPlayer && this.seekerMode === 'chasing') {
@@ -5447,7 +5926,11 @@ export class ChhupanChhupaiEngine {
         for (const candidate of this.actors) {
           if (candidate.role !== 'hider' || candidate.caught) continue;
           const dist = seekerPos.distanceTo(candidate.rig.root.position);
-          if (dist < 5.5 && this.hasLineOfSight(seekerPos, candidate.rig.root.position)) {
+          if (
+            dist < 5.8 &&
+            Math.abs(seekerPos.y - candidate.rig.root.position.y) <= 2.2 &&
+            this.hasLineOfSight(seekerPos, candidate.rig.root.position)
+          ) {
             return 'excited';
           }
         }
@@ -5549,22 +6032,43 @@ export class ChhupanChhupaiEngine {
           }
           this.updatePlayer(dt);
           this.updateRemotePlayers(dt);
+          this.resolveAllActorBodyCollisions();
           this.updateNameplatesAndChatBubbles(dt);
           this.updateCaughtAnimations(dt);
           this.updateTagRings(dt);
 
           this.onlineSendAccum += dt;
           this.onlineHeartbeatAccum += dt;
+          if (this.onlineExprEmitCooldown > 0) {
+            this.onlineExprEmitCooldown = Math.max(
+              0,
+              this.onlineExprEmitCooldown - dt,
+            );
+          }
+          const urgentExpression =
+            this.lastPlayerExpression === 'surprise' ||
+            this.lastPlayerExpression === 'laughing' ||
+            this.lastPlayerExpression === 'excited' ||
+            this.lastPlayerExpression === 'sad' ||
+            this.lastPlayerExpression === 'fear';
+          const exprUrgentChanged =
+            this.lastSentOnlineState !== null &&
+            this.lastSentOnlineState.expression !== this.lastPlayerExpression &&
+            urgentExpression &&
+            this.onlineExprEmitCooldown <= 0;
           const discretePending =
             this.playerActor !== null &&
             this.lastSentOnlineState !== null &&
             (this.lastSentOnlineState.isHiding !== this.playerActor.isHiding ||
               this.lastSentOnlineState.animState !== this.lastPlayerAnimState ||
-              this.lastSentOnlineState.expression !== this.lastPlayerExpression);
+              exprUrgentChanged);
           if (
             discretePending ||
             this.onlineSendAccum >= this.onlineSendIntervalSec
           ) {
+            if (exprUrgentChanged) {
+              this.onlineExprEmitCooldown = 0.24;
+            }
             this.onlineSendAccum = 0;
             this.emitOnlineLocalState(discretePending);
           }
@@ -5624,6 +6128,7 @@ export class ChhupanChhupaiEngine {
             this.updatePlayer(dt);
             this.updateAiHiders(dt);
             this.updateAiSeeker(dt);
+            this.resolveAllActorBodyCollisions();
             this.updateNameplatesAndChatBubbles(dt);
             this.updateCaughtAnimations(dt);
             this.updateTagRings(dt);
@@ -5635,26 +6140,37 @@ export class ChhupanChhupaiEngine {
         this.updateCaughtAnimations(dt);
         for (const actor of this.actors) {
           if (!actor.caught) {
+            const actorWon =
+              this.winner !== null &&
+              ((this.winner === 'hiders' && actor.role === 'hider') ||
+                (this.winner === 'seekers' && actor.role === 'seeker'));
             const endAnimState: CharacterAnimState = actor.activeEmote
               ? emoteToAnimState(actor.activeEmote)
-              : actor.isHiding
-                ? 'crouch'
-                : 'idle';
+              : actorWon
+                ? 'emote_clap'
+                : actor.isHiding
+                  ? 'crouch'
+                  : 'idle';
+            const endExpr = this.resolveActorFacialExpression(actor, endAnimState);
             actor.rig.updateAnimation({
               dt,
               moveSpeed: 0,
               state: endAnimState,
-              expression: this.resolveActorFacialExpression(actor, endAnimState),
+              expression: endExpr,
+              headLookPitch: !actorWon && this.winner !== null ? 0.18 : -0.04,
             });
           }
         }
       }
 
-      // Per-frame 1990s village ambience, nostalgic music & dynamic footsteps
+      // Per-frame 1990s village ambience, nostalgic music & environment-aware footsteps
       const focusActor = this.getCameraFocusActor();
       const listenerX = focusActor
         ? focusActor.rig.root.position.x
         : this.camera.position.x;
+      const listenerY = focusActor
+        ? focusActor.rig.root.position.y
+        : this.camera.position.y;
       const listenerZ = focusActor
         ? focusActor.rig.root.position.z
         : this.camera.position.z;
@@ -5666,9 +6182,47 @@ export class ChhupanChhupaiEngine {
         this.playerActor && !this.playerActor.caught
           ? this.lastPlayerAnimState
           : 'idle';
-      const listenerY = this.playerActor
-        ? this.playerActor.rig.root.position.y
-        : this.camera.position.y;
+      const localPos = this.playerActor
+        ? this.playerActor.rig.root.position
+        : focusActor
+          ? focusActor.rig.root.position
+          : this.camera.position;
+      const localSurfaceEnv = this.resolveAudioSurface(
+        localPos.x,
+        localPos.y,
+        localPos.z,
+      );
+
+      this.nearbyAudioActors.length = 0;
+      if (this.phase === 'playing') {
+        for (let i = 0; i < this.actors.length; i++) {
+          const actor = this.actors[i];
+          if (actor.isPlayer || actor.caught) continue;
+          const ap = actor.rig.root.position;
+          const actorAnim: CharacterAnimState = actor.isRemote
+            ? (actor.remoteAnimState ??
+              this.resolveMovementAnimState(
+                ap,
+                actor.lastMoveSpeed,
+                actor.isHiding,
+              ))
+            : this.resolveMovementAnimState(
+                ap,
+                actor.lastMoveSpeed,
+                actor.isHiding,
+              );
+          this.nearbyAudioActors.push({
+            id: actor.id,
+            x: ap.x,
+            y: ap.y,
+            z: ap.z,
+            moveSpeed: actor.lastMoveSpeed,
+            animState: actorAnim,
+            grounded: actor.grounded,
+          });
+        }
+      }
+
       this.audio.update(
         dt,
         this.phase,
@@ -5677,6 +6231,9 @@ export class ChhupanChhupaiEngine {
         activeAnimState,
         activeMoveSpeed,
         listenerY,
+        localSurfaceEnv,
+        this.nearbyAudioActors,
+        this.resolveAudioSurface,
       );
 
       this.updateCamera(dt);

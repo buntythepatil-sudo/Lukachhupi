@@ -30,6 +30,16 @@ export interface CharacterAnimationInput {
   interactionProgress?: number;
   seatY?: number;
   airHeight?: number;
+  /** 0..1 landing impact shock-absorption compression. */
+  landingSquash?: number;
+  /** 0..1 forward-bracing momentum lean when stopping abruptly from a run. */
+  stopMomentum?: number;
+  /** -1..1 local-space lateral recoil from wall/object/player bump (+X = pushed right). */
+  bumpLocalX?: number;
+  /** -1..1 local-space front/back recoil from wall/object/player bump (-Z = hit obstacle ahead). */
+  bumpLocalZ?: number;
+  /** Vertical velocity (m/s) during airborne jump for takeoff stretch vs descent prep. */
+  verticalVelocity?: number;
 }
 
 export interface CharacterRig {
@@ -1232,9 +1242,13 @@ export function createCustomizedCharacter(
   }
   head.add(dizzyStars);
 
-  // Track angular yaw velocity internally so turning lean & head-lead work automatically across singleplayer & multiplayer!
+  // Track angular yaw velocity & physical body reaction damping internally
   let prevRootYaw = root.rotation.y;
   let smoothTurnRate = 0;
+  let smoothLandingSquash = 0;
+  let smoothStopMomentum = 0;
+  let smoothBumpX = 0;
+  let smoothBumpZ = 0;
 
   // Reusable smooth animation controller
   const rig: CharacterRig = {
@@ -1274,6 +1288,11 @@ export function createCustomizedCharacter(
       interactionProgress = 0,
       seatY = 0.46,
       airHeight = 0,
+      landingSquash = 0,
+      stopMomentum = 0,
+      bumpLocalX = 0,
+      bumpLocalZ = 0,
+      verticalVelocity = 0,
     }: CharacterAnimationInput) {
       rig.idlePhase += dt;
       // Measure smooth turning rate (rad/sec) from root yaw changes
@@ -1284,6 +1303,32 @@ export function createCustomizedCharacter(
       const rawTurnRate = dt > 0.0005 ? THREE.MathUtils.clamp(yawDelta / dt, -6, 6) : 0;
       smoothTurnRate = THREE.MathUtils.damp(smoothTurnRate, rawTurnRate, 10, dt);
 
+      // Smoothly damp physical balance & collision impulses for lifelike weight
+      smoothLandingSquash = THREE.MathUtils.damp(
+        smoothLandingSquash,
+        THREE.MathUtils.clamp(landingSquash, 0, 1),
+        18,
+        dt,
+      );
+      smoothStopMomentum = THREE.MathUtils.damp(
+        smoothStopMomentum,
+        THREE.MathUtils.clamp(stopMomentum, 0, 1),
+        14,
+        dt,
+      );
+      smoothBumpX = THREE.MathUtils.damp(
+        smoothBumpX,
+        THREE.MathUtils.clamp(bumpLocalX, -1, 1),
+        18,
+        dt,
+      );
+      smoothBumpZ = THREE.MathUtils.damp(
+        smoothBumpZ,
+        THREE.MathUtils.clamp(bumpLocalZ, -1, 1),
+        18,
+        dt,
+      );
+
       const safeAir = Math.max(0, airHeight);
       shadowPlane.position.y = 0.03 - safeAir;
       const shadowScale = Math.max(0.55, 1 - safeAir * 0.25);
@@ -1292,6 +1337,7 @@ export function createCustomizedCharacter(
       faceRig.updateExpression({
         dt,
         state,
+        moveSpeed,
         expression,
         lookAroundPhase,
         caughtElapsed,
@@ -1348,9 +1394,9 @@ export function createCustomizedCharacter(
           rightLegParts.knee.rotation.x = 0.25;
           head.rotation.set(0.1, Math.sin(u * 14) * 0.3, Math.cos(u * 10) * 0.22);
         } else {
-          // Stage 3: Dramatic "Oh no!" slump sitting/crouching with hands on head
+          // Stage 3: Dramatic "Oh no!" slump crouching with feet planted cleanly on ground
           const s = Math.min(1, (t - 1.35) / 0.4);
-          bodyRoot.position.y = THREE.MathUtils.lerp(0.68, 0.38, s);
+          bodyRoot.position.y = THREE.MathUtils.lerp(0.68, 0.5, s);
           bodyRoot.rotation.y = THREE.MathUtils.damp(bodyRoot.rotation.y, 0, 8, dt);
           bodyRoot.rotation.z = THREE.MathUtils.damp(bodyRoot.rotation.z, 0, 8, dt);
           torso.rotation.set(0.32 * s, 0, 0);
@@ -1367,10 +1413,18 @@ export function createCustomizedCharacter(
         return;
       }
 
-      // Reset caught extras
+      // Reset caught extras & elevated shoulder stretch
       dizzyStars.visible = false;
       bodyRoot.rotation.y = THREE.MathUtils.damp(bodyRoot.rotation.y, 0, 12, dt);
       bodyRoot.rotation.z = THREE.MathUtils.damp(bodyRoot.rotation.z, 0, 12, dt);
+      if (state !== 'ring_bell') {
+        rightArmParts.shoulder.position.y = THREE.MathUtils.damp(
+          rightArmParts.shoulder.position.y,
+          0.525,
+          16,
+          dt,
+        );
+      }
 
       const isCrouched =
         state === 'crouch' || state === 'sneak' || state === 'hide_cover';
@@ -1453,29 +1507,136 @@ export function createCustomizedCharacter(
         return;
       }
 
-      // Crisp athletic Jump pose with raised arms and tucked knees
+      // Temple / School Bell Ringing Pose: snappy, unmistakable overhead right-hand reach high above the head
+      if (state === 'ring_bell') {
+        const p = THREE.MathUtils.clamp(interactionProgress, 0, 1);
+        // Snappy lift up (0..0.16), clear sustained overhead reach (0.16..0.74), smooth return (0.74..1.0)
+        const raiseEnv =
+          p < 0.16
+            ? THREE.MathUtils.smoothstep(p, 0, 0.16)
+            : p > 0.74
+              ? 1 - THREE.MathUtils.smoothstep(p, 0.74, 1)
+              : 1;
+        // Crisp upward bell-tap pulse while hand stays high overhead
+        const strikePulse =
+          p >= 0.16 && p <= 0.68
+            ? Math.sin(((p - 0.16) / 0.52) * Math.PI * 2)
+            : 0;
+        const k = 32;
+
+        // Tiptoe upward stretch + slight right-side lift toward the hanging bell
+        const hipY = 0.68 + 0.1 * raiseEnv + Math.max(0, strikePulse) * 0.035;
+        const torsoX = -0.09 * raiseEnv;
+        const torsoY = -0.14 * raiseEnv;
+        const torsoZ = 0.05 * raiseEnv;
+
+        const lHipX = 0.08 * raiseEnv;
+        const rHipX = -0.1 * raiseEnv;
+        const lKneeX = 0.04;
+        const rKneeX = 0.05;
+
+        // Left arm rests composed near waist/chest for natural temple posture
+        const lArmX = -0.32 * raiseEnv;
+        const lArmZ = 0.16;
+        const lElbowX = -0.58 * raiseEnv - 0.14;
+
+        // Right arm extends STRAIGHT UP high above the head!
+        // Because Euler order is 'XYZ' and rightArmParts sits at +shoulderHalfW,
+        // positive rArmZ (+0.24) angles the raised arm cleanly outward past the head silhouette
+        // so the raised hand is unmistakably visible from behind, front, and side cameras.
+        const shoulderLiftY = THREE.MathUtils.lerp(
+          0.525,
+          0.625 + Math.max(0, strikePulse) * 0.02,
+          raiseEnv,
+        );
+        const rArmX = THREE.MathUtils.lerp(
+          0.02,
+          -3.04 + strikePulse * 0.12,
+          raiseEnv,
+        );
+        const rArmZ = THREE.MathUtils.lerp(-0.08, 0.24, raiseEnv);
+        const rElbowX = THREE.MathUtils.lerp(
+          -0.16,
+          -0.04 - Math.max(0, -strikePulse) * 0.08,
+          raiseEnv,
+        );
+
+        // Head tilts upward looking toward the hanging bell
+        const headX = -0.36 * raiseEnv;
+        const headY = 0.05 * raiseEnv;
+        const headZ = -0.04 * raiseEnv;
+
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, hipY, k, dt);
+        torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, torsoX, k, dt);
+        torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, torsoY, k, dt);
+        torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, torsoZ, k, dt);
+        leftLegParts.hip.rotation.x = THREE.MathUtils.damp(leftLegParts.hip.rotation.x, lHipX, k, dt);
+        rightLegParts.hip.rotation.x = THREE.MathUtils.damp(rightLegParts.hip.rotation.x, rHipX, k, dt);
+        leftLegParts.knee.rotation.x = THREE.MathUtils.damp(leftLegParts.knee.rotation.x, lKneeX, k, dt);
+        rightLegParts.knee.rotation.x = THREE.MathUtils.damp(rightLegParts.knee.rotation.x, rKneeX, k, dt);
+        leftArmParts.shoulder.rotation.x = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.x, lArmX, k, dt);
+        rightArmParts.shoulder.position.y = THREE.MathUtils.damp(
+          rightArmParts.shoulder.position.y,
+          shoulderLiftY,
+          k,
+          dt,
+        );
+        rightArmParts.shoulder.rotation.x = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.x, rArmX, k, dt);
+        leftArmParts.shoulder.rotation.z = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.z, lArmZ, k, dt);
+        rightArmParts.shoulder.rotation.z = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.z, rArmZ, k, dt);
+        leftArmParts.elbow.rotation.x = THREE.MathUtils.damp(leftArmParts.elbow.rotation.x, lElbowX, k, dt);
+        rightArmParts.elbow.rotation.x = THREE.MathUtils.damp(rightArmParts.elbow.rotation.x, rElbowX, k, dt);
+        head.rotation.x = THREE.MathUtils.damp(head.rotation.x, headX, k, dt);
+        head.rotation.y = THREE.MathUtils.damp(head.rotation.y, headY, k, dt);
+        head.rotation.z = THREE.MathUtils.damp(head.rotation.z, headZ, k, dt);
+        return;
+      }
+
+      // Crisp athletic Jump pose with velocity-aware takeoff stretch, apex tuck, and landing prep
       if (state === 'jump') {
         const k = 18;
-        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.72, k, dt);
-        torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, 0.14, k, dt);
+        const vzNorm = THREE.MathUtils.clamp(verticalVelocity / 6.5, -1, 1);
+        const ascending = Math.max(0, vzNorm);
+        const descending = Math.max(0, -vzNorm);
+        const apexTuck = 1 - Math.abs(vzNorm) * 0.55;
+        const turnBankJump = THREE.MathUtils.clamp(smoothTurnRate * 0.035, -0.14, 0.14);
+
+        const jumpHipY = 0.7 + ascending * 0.035 - descending * 0.035;
+        const jumpTorsoX = 0.12 + descending * 0.09 - ascending * 0.06 - smoothBumpZ * 0.12;
+        const jumpTorsoZ = -turnBankJump - smoothBumpX * 0.14;
+
+        // Knees tuck gracefully at apex and extend down slightly before landing
+        const lHipJump = -0.52 * apexTuck - descending * 0.16;
+        const rHipJump = -0.34 * apexTuck - descending * 0.12;
+        const lKneeJump = 0.92 * apexTuck + ascending * 0.12 - descending * 0.32;
+        const rKneeJump = 0.68 * apexTuck + ascending * 0.1 - descending * 0.24;
+
+        // Arms drive upward on takeoff and flare out for landing balance on descent
+        const lArmJumpX = -1.05 - ascending * 0.28 + descending * 0.24;
+        const rArmJumpX = -0.88 - ascending * 0.24 + descending * 0.24;
+        const lArmJumpZ = 0.42 + descending * 0.2;
+        const rArmJumpZ = -0.42 - descending * 0.2;
+
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, jumpHipY, k, dt);
+        torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, jumpTorsoX, k, dt);
         torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, 0, k, dt);
-        torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, 0, k, dt);
+        torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, jumpTorsoZ, k, dt);
 
-        leftLegParts.hip.rotation.x = THREE.MathUtils.damp(leftLegParts.hip.rotation.x, -0.52, k, dt);
-        rightLegParts.hip.rotation.x = THREE.MathUtils.damp(rightLegParts.hip.rotation.x, -0.34, k, dt);
-        leftLegParts.knee.rotation.x = THREE.MathUtils.damp(leftLegParts.knee.rotation.x, 0.92, k, dt);
-        rightLegParts.knee.rotation.x = THREE.MathUtils.damp(rightLegParts.knee.rotation.x, 0.68, k, dt);
+        leftLegParts.hip.rotation.x = THREE.MathUtils.damp(leftLegParts.hip.rotation.x, lHipJump, k, dt);
+        rightLegParts.hip.rotation.x = THREE.MathUtils.damp(rightLegParts.hip.rotation.x, rHipJump, k, dt);
+        leftLegParts.knee.rotation.x = THREE.MathUtils.damp(leftLegParts.knee.rotation.x, lKneeJump, k, dt);
+        rightLegParts.knee.rotation.x = THREE.MathUtils.damp(rightLegParts.knee.rotation.x, rKneeJump, k, dt);
 
-        leftArmParts.shoulder.rotation.x = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.x, -1.05, k, dt);
-        rightArmParts.shoulder.rotation.x = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.x, -0.88, k, dt);
-        leftArmParts.shoulder.rotation.z = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.z, 0.42, k, dt);
-        rightArmParts.shoulder.rotation.z = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.z, -0.42, k, dt);
-        leftArmParts.elbow.rotation.x = THREE.MathUtils.damp(leftArmParts.elbow.rotation.x, -0.78, k, dt);
-        rightArmParts.elbow.rotation.x = THREE.MathUtils.damp(rightArmParts.elbow.rotation.x, -0.78, k, dt);
+        leftArmParts.shoulder.rotation.x = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.x, lArmJumpX, k, dt);
+        rightArmParts.shoulder.rotation.x = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.x, rArmJumpX, k, dt);
+        leftArmParts.shoulder.rotation.z = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.z, lArmJumpZ, k, dt);
+        rightArmParts.shoulder.rotation.z = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.z, rArmJumpZ, k, dt);
+        leftArmParts.elbow.rotation.x = THREE.MathUtils.damp(leftArmParts.elbow.rotation.x, -0.78 + descending * 0.22, k, dt);
+        rightArmParts.elbow.rotation.x = THREE.MathUtils.damp(rightArmParts.elbow.rotation.x, -0.78 + descending * 0.22, k, dt);
 
-        head.rotation.x = THREE.MathUtils.damp(head.rotation.x, -0.1, k, dt);
+        head.rotation.x = THREE.MathUtils.damp(head.rotation.x, -0.1 + descending * 0.16, k, dt);
         head.rotation.y = THREE.MathUtils.damp(head.rotation.y, 0, k, dt);
-        head.rotation.z = THREE.MathUtils.damp(head.rotation.z, 0, k, dt);
+        head.rotation.z = THREE.MathUtils.damp(head.rotation.z, -turnBankJump * 0.4, k, dt);
         return;
       }
 
@@ -1889,21 +2050,22 @@ export function createCustomizedCharacter(
 
       if (!isMoving) {
         // Natural Breathing Idle, Relaxed Weight-Shift & In-Place Turn Step
-        const breathe = Math.sin(rig.idlePhase * 2.25) * 0.014;
+        // Hip height calibrated to exact leg kinematics so shoes/chappals sit flush on y = 0 in idle & crouch!
+        const breathe = Math.sin(rig.idlePhase * 2.25) * 0.01;
         const sway = Math.sin(rig.idlePhase * 1.05) * 0.032;
         const weightShift = Math.sin(rig.idlePhase * 0.85) * 0.022;
         const idleTurnStep = Math.min(1, Math.abs(smoothTurnRate) * 0.22);
         const pivotStep = Math.sin(rig.idlePhase * 7.5) * 0.16 * idleTurnStep;
 
-        targetHipY = 0.68 - c * 0.31 - cov * 0.06 + breathe;
-        targetTorsoX = c * 0.44 + cov * 0.18 + Math.sin(rig.idlePhase * 2.25) * 0.015;
+        targetHipY = 0.683 - c * 0.066 - cov * 0.032 + breathe;
+        targetTorsoX = c * 0.5 + cov * 0.18 + Math.sin(rig.idlePhase * 2.25) * 0.014;
         targetTorsoY = sway + turnHeadLead * 0.35;
         targetTorsoZ = weightShift * (1 - c) - turnBank * 0.35;
 
-        lHipX = -c * 0.88 - cov * 0.14 + pivotStep;
-        rHipX = -c * 0.88 - cov * 0.14 - pivotStep;
-        lKneeX = c * 1.42 + cov * 0.22 + Math.max(0, pivotStep) * 0.75 + 0.04;
-        rKneeX = c * 1.42 + cov * 0.22 + Math.max(0, -pivotStep) * 0.75 + 0.04;
+        lHipX = -c * 0.64 - cov * 0.12 + pivotStep;
+        rHipX = -c * 0.64 - cov * 0.12 - pivotStep;
+        lKneeX = c * 0.98 + cov * 0.18 + Math.max(0, pivotStep) * 0.75 + 0.04;
+        rKneeX = c * 0.98 + cov * 0.18 + Math.max(0, -pivotStep) * 0.75 + 0.04;
 
         // Relaxed natural arms with gentle breathing swing (or hugged close when hiding behind cover)
         const peekCycle = Math.sin(rig.idlePhase * 1.7);
@@ -1936,19 +2098,19 @@ export function createCustomizedCharacter(
           }
         }
       } else if (state === 'sneak') {
-        // Cautious crouched tiptoe sneaking with smooth turn lean
-        const step = sinW * 0.42;
-        const bob = Math.abs(cosW) * 0.032;
+        // Cautious crouched tiptoe sneaking with grounded foot height & smooth turn lean
+        const step = sinW * 0.34;
+        const bob = Math.abs(cosW) * 0.02;
 
-        targetHipY = 0.68 - 0.3 + bob;
-        targetTorsoX = 0.52;
+        targetHipY = 0.618 + bob;
+        targetTorsoX = 0.5;
         targetTorsoY = -sinW * 0.14;
         targetTorsoZ = sinW * 0.05 - turnBank * 0.5;
 
-        lHipX = -0.78 + step;
-        rHipX = -0.78 - step;
-        lKneeX = 1.25 + Math.max(0, -cosW) * 0.45;
-        rKneeX = 1.25 + Math.max(0, cosW) * 0.45;
+        lHipX = -0.58 + step;
+        rHipX = -0.58 - step;
+        lKneeX = 0.92 + Math.max(0, -cosW) * 0.34;
+        rKneeX = 0.92 + Math.max(0, cosW) * 0.34;
 
         // Arms held out slightly for quiet balance while sneaking
         lArmX = -0.45 - step * 0.55;
@@ -1957,14 +2119,14 @@ export function createCustomizedCharacter(
         rArmZ = -0.32;
         lElbowX = -0.82;
         rElbowX = -0.82;
-        headX = -0.42;
+        headX = -0.4;
         if (!lookAroundPhase) headY = turnHeadLead * 0.8;
       } else if (isRunning) {
         // Energetic athletic running biomechanics: forward drive, high knee lift, banking into turns!
         const stride = sinW * 0.9;
-        const bounce = Math.abs(cosW) * 0.09;
+        const bounce = Math.abs(cosW) * 0.075;
 
-        targetHipY = 0.68 + bounce - 0.042;
+        targetHipY = 0.683 + bounce - 0.034;
         targetTorsoX = 0.25;
         targetTorsoY = -sinW * 0.21;
         targetTorsoZ = sinW * 0.04 - turnBank * 1.15;
@@ -1986,9 +2148,9 @@ export function createCustomizedCharacter(
         // Natural fluid human walking gait with heel-strike rhythm & turn banking
         const amp = Math.min(0.58, moveSpeed * 0.155);
         const stride = sinW * amp;
-        const bounce = Math.abs(cosW) * 0.042;
+        const bounce = Math.abs(cosW) * 0.036;
 
-        targetHipY = 0.68 + bounce - 0.01;
+        targetHipY = 0.683 + bounce - 0.008;
         targetTorsoX = 0.075;
         targetTorsoY = -sinW * 0.115;
         targetTorsoZ = sinW * 0.028 - turnBank * 0.72;
@@ -2011,6 +2173,61 @@ export function createCustomizedCharacter(
         } else if (!lookAroundPhase) {
           headY = turnHeadLead * 0.9;
         }
+      }
+
+      // Additive physical body dynamics: landing shock absorption, braking momentum balance, and wall/player bump recoil
+      const land = smoothLandingSquash;
+      if (land > 0.004) {
+        // Knees flex smoothly while hips dip in exact proportion so feet stay planted on ground
+        const maxDip = Math.max(0, 0.105 * (1 - c * 0.7));
+        targetHipY -= land * maxDip;
+        targetTorsoX += land * 0.2;
+        lHipX -= land * 0.36 * (1 - c * 0.65);
+        rHipX -= land * 0.36 * (1 - c * 0.65);
+        lKneeX += land * 0.68 * (1 - c * 0.65);
+        rKneeX += land * 0.68 * (1 - c * 0.65);
+        // Arms flare slightly outward for natural landing balance
+        lArmZ += land * 0.24;
+        rArmZ -= land * 0.24;
+        lArmX += land * 0.18;
+        rArmX += land * 0.18;
+        headX += land * 0.09;
+      }
+
+      const brake = smoothStopMomentum;
+      if (brake > 0.004) {
+        // Subtle deceleration lean + counterbalance step & arm check when halting from a run
+        targetHipY -= brake * 0.025 * (1 - c * 0.7);
+        targetTorsoX += brake * 0.16;
+        lHipX -= brake * 0.14;
+        rHipX += brake * 0.12;
+        lKneeX += brake * 0.22;
+        rKneeX += brake * 0.14;
+        lArmX += brake * 0.26;
+        rArmX -= brake * 0.18;
+        lArmZ += brake * 0.12;
+        rArmZ -= brake * 0.12;
+        headX -= brake * 0.07;
+      }
+
+      const bumpMag = Math.hypot(smoothBumpX, smoothBumpZ);
+      if (bumpMag > 0.004) {
+        // Subtle body recoil opposite the collision push normal (wall/furniture/animal/player bump)
+        const clampedMag = Math.min(1, bumpMag);
+        targetTorsoX += smoothBumpZ * 0.17;
+        targetTorsoZ -= smoothBumpX * 0.22;
+        targetTorsoY += smoothBumpX * 0.24;
+        targetHipY -= clampedMag * 0.022 * (1 - c * 0.6);
+        // Bracing arms lift gently when bumping head-on or laterally
+        const frontBrace = Math.max(0, -smoothBumpZ);
+        lArmX -= frontBrace * 0.42 + Math.max(0, smoothBumpX) * 0.18;
+        rArmX -= frontBrace * 0.42 + Math.max(0, -smoothBumpX) * 0.18;
+        lArmZ += clampedMag * 0.16;
+        rArmZ -= clampedMag * 0.16;
+        lElbowX -= frontBrace * 0.45;
+        rElbowX -= frontBrace * 0.45;
+        headX -= smoothBumpZ * 0.09;
+        headZ += smoothBumpX * 0.11;
       }
 
       // Smooth exponential joint damping for realistic weight and fluid state transitions
@@ -2065,7 +2282,9 @@ export function createCharacterFromCustomization(
 export function disposeCharacterRig(rig: CharacterRig): void {
   rig.root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.geometry.dispose();
+      if (!obj.geometry.userData?.shared) {
+        obj.geometry.dispose();
+      }
       if (Array.isArray(obj.material)) {
         obj.material.forEach((m) => m.dispose());
       } else {
