@@ -75,8 +75,6 @@ export function AccountAuthForm({
     }
   };
 
-  const activeError = localError || errorMessage || null;
-
   return (
     <div className={compact ? 'mt-2 space-y-2 text-left' : 'mt-2 space-y-2.5 text-left'}>
       {/* Mode Tabs: Create Account | Sign In */}
@@ -94,7 +92,7 @@ export function AccountAuthForm({
             setMode('create');
             setLocalError(null);
           }}
-          className={`inline-flex items-center justify-center gap-1 min-h-[32px] rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1 min-h-[34px] rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
             mode === 'create'
               ? 'bg-amber-500 text-[#1d140e]'
               : 'text-amber-100/75 hover:bg-[#231710]'
@@ -112,7 +110,7 @@ export function AccountAuthForm({
             setMode('signin');
             setLocalError(null);
           }}
-          className={`inline-flex items-center justify-center gap-1 min-h-[32px] rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+          className={`inline-flex items-center justify-center gap-1 min-h-[34px] rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
             mode === 'signin'
               ? 'bg-amber-500 text-[#1d140e]'
               : 'text-amber-100/75 hover:bg-[#231710]'
@@ -132,9 +130,10 @@ export function AccountAuthForm({
           <input
             type="text"
             value={username}
-            onChange={(e) =>
-              setUsername(e.target.value.replace(/\s+/g, '').slice(0, 20))
-            }
+            onChange={(e) => {
+              setUsername(e.target.value.replace(/\s+/g, '').slice(0, 20));
+              if (localError) setLocalError(null);
+            }}
             placeholder="e.g. raju_1995"
             autoComplete="username"
             minLength={3}
@@ -158,7 +157,10 @@ export function AccountAuthForm({
             <input
               type={showPassword ? 'text' : 'password'}
               value={password}
-              onChange={(e) => setPassword(e.target.value.slice(0, 72))}
+              onChange={(e) => {
+                setPassword(e.target.value.slice(0, 72));
+                if (localError) setLocalError(null);
+              }}
               placeholder={mode === 'create' ? 'At least 6 characters' : 'Enter your password'}
               autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
               minLength={6}
@@ -190,7 +192,10 @@ export function AccountAuthForm({
             <input
               type={showPassword ? 'text' : 'password'}
               value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value.slice(0, 72))}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value.slice(0, 72));
+                if (localError) setLocalError(null);
+              }}
               placeholder="Re-enter password"
               autoComplete="new-password"
               minLength={6}
@@ -202,19 +207,9 @@ export function AccountAuthForm({
           </div>
         )}
 
-        {activeError && (
-          <div className="rounded-lg border border-rose-400/40 bg-rose-950/70 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug space-y-1.5">
-            <div>{activeError}</div>
-            {onSignInGoogleRedirect && (
-              <button
-                type="button"
-                onClick={onSignInGoogleRedirect}
-                disabled={authBusy}
-                className="w-full inline-flex items-center justify-center min-h-[30px] rounded-md border border-amber-300/40 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1 text-[10.5px] font-bold text-amber-100 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                Sign in with Google (Full Page)
-              </button>
-            )}
+        {localError && (
+          <div className="rounded-lg border border-rose-400/40 bg-rose-950/70 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug">
+            {localError}
           </div>
         )}
 
@@ -255,6 +250,22 @@ export function AccountAuthForm({
             <Cloud className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
             <span>Continue with Google</span>
           </button>
+
+          {errorMessage && (
+            <div className="rounded-lg border border-rose-400/35 bg-rose-950/65 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug space-y-1.5">
+              <div>{errorMessage}</div>
+              {onSignInGoogleRedirect && (
+                <button
+                  type="button"
+                  onClick={onSignInGoogleRedirect}
+                  disabled={authBusy}
+                  className="w-full inline-flex items-center justify-center min-h-[30px] rounded-md border border-amber-300/40 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1 text-[10.5px] font-bold text-amber-100 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  Sign in with Google (Full Page)
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

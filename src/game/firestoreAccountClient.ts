@@ -1,4 +1,12 @@
 import {
+  doc,
+  getDoc,
+  serverTimestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+import {
   PlayerStatsProfile,
   sanitizePlayerProfile,
 } from './playerProfile';
@@ -17,8 +25,29 @@ interface AccountApiResponse {
   error?: string;
 }
 
-// Session Bearer token stays strictly in JS memory (never localStorage or sessionStorage)
+interface DirectFirestoreAccountSession {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  avatarId: string;
+  profileKey: string;
+  authProofId: string;
+}
+
+const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
+const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,32}$/;
+const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
+const HEX64_PATTERN = /^[a-f0-9]{64}$/;
+const TOTAL_LEVELS = 15;
+const MAX_STAT_VALUE = 1_000_000;
+const PBKDF2_ITERATIONS = 210_000;
+
+// Active session credentials stay strictly in JS memory (never localStorage or sessionStorage)
 let inMemoryAccountToken: string | null = null;
+let inMemoryDirectSession: DirectFirestoreAccountSession | null = null;
+
+// Client-side rate-limit tracking for direct static-host fallback
+const directLoginTimestamps: number[] = [];
 
 export function getFirestoreAccountToken(): string | null {
   return inMemoryAccountToken;
@@ -26,6 +55,372 @@ export function getFirestoreAccountToken(): string | null {
 
 export function clearFirestoreAccountToken(): void {
   inMemoryAccountToken = null;
+  inMemoryDirectSession = null;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function randomHex(byteLength: number): string {
+  const buf = new Uint8Array(byteLength);
+  crypto.getRandomValues(buf);
+  return bytesToHex(buf);
+}
+
+async function deriveAuthProofIdWeb(
+  usernameLower: string,
+  password: string,
+): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error(
+      'Secure browser cryptography requires HTTPS. Open the game over HTTPS to create or sign in to an account.',
+    );
+  }
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(`gully1995:auth:v2:${usernameLower}`),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+function normalizeHandle(raw: string): {
+  username: string;
+  usernameLower: string;
+} {
+  const cleaned = raw.replace(/\s+/g, '').trim().slice(0, 20);
+  const lower = cleaned.toLowerCase();
+  if (!HANDLE_PATTERN.test(lower)) {
+    throw new Error(
+      'Username must be 3–20 characters using letters, numbers, _, ., or - (no spaces).',
+    );
+  }
+  return { username: cleaned, usernameLower: lower };
+}
+
+function validatePassword(raw: string): string {
+  if (typeof raw !== 'string' || raw.length < 6 || raw.length > 72) {
+    throw new Error('Password must be between 6 and 72 characters.');
+  }
+  return raw;
+}
+
+function clampInt(raw: unknown, min: number, max: number): number {
+  const n = typeof raw === 'number' ? Math.floor(raw) : min;
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeAvatarId(raw: unknown): string {
+  if (typeof raw === 'string' && AVATAR_ID_PATTERN.test(raw.trim())) {
+    return raw.trim();
+  }
+  return 'raju';
+}
+
+function buildValidatedFirestoreProfilePayload(
+  uid: string,
+  usernameLower: string,
+  profile: Partial<PlayerStatsProfile>,
+  fallbackUsername: string,
+) {
+  const rawName =
+    typeof profile.username === 'string'
+      ? profile.username.replace(/\s+/g, ' ').trim().slice(0, 20)
+      : '';
+  const username = rawName.length >= 1 ? rawName : fallbackUsername;
+  const avatarId = sanitizeAvatarId(profile.avatarId);
+
+  const matchesPlayed = clampInt(profile.matchesPlayed, 0, MAX_STAT_VALUE);
+  const matchesWon = clampInt(profile.matchesWon, 0, matchesPlayed);
+  const matchesLost = clampInt(
+    profile.matchesLost,
+    0,
+    Math.max(0, matchesPlayed - matchesWon),
+  );
+  const timesAsSeeker = clampInt(profile.timesAsSeeker, 0, matchesPlayed);
+  const successfulHidingRounds = clampInt(
+    profile.successfulHidingRounds,
+    0,
+    matchesPlayed,
+  );
+  const currentWinStreak = clampInt(profile.currentWinStreak, 0, matchesWon);
+  const bestWinStreak = Math.max(
+    currentWinStreak,
+    clampInt(profile.bestWinStreak, 0, matchesWon),
+  );
+
+  const levelStars: Record<string, number> = {};
+  if (profile.levelStars && typeof profile.levelStars === 'object') {
+    for (let lvl = 1; lvl <= TOTAL_LEVELS; lvl++) {
+      const key = String(lvl);
+      const val = profile.levelStars[key];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        const clamped = Math.floor(val);
+        if (clamped >= 1 && clamped <= 3) {
+          levelStars[key] = clamped;
+        }
+      }
+    }
+  }
+
+  const completedSet = new Set<number>();
+  if (Array.isArray(profile.completedLevels)) {
+    for (const item of profile.completedLevels) {
+      const n = typeof item === 'number' ? Math.floor(item) : NaN;
+      if (Number.isFinite(n) && n >= 1 && n <= TOTAL_LEVELS) {
+        completedSet.add(n);
+      }
+    }
+  }
+  for (const key of Object.keys(levelStars)) {
+    const lvl = Number.parseInt(key, 10);
+    if (lvl >= 1 && lvl <= TOTAL_LEVELS) {
+      completedSet.add(lvl);
+    }
+  }
+  const completedLevels = Array.from(completedSet).sort((a, b) => a - b);
+  const highestCompleted =
+    completedLevels.length > 0 ? completedLevels[completedLevels.length - 1] : 0;
+  const unlockedLevel = clampInt(
+    Math.max(
+      clampInt(profile.unlockedLevel, 1, TOTAL_LEVELS),
+      highestCompleted > 0 ? Math.min(TOTAL_LEVELS, highestCompleted + 1) : 1,
+    ),
+    1,
+    TOTAL_LEVELS,
+  );
+
+  return {
+    uid,
+    usernameLower,
+    username,
+    avatarId,
+    matchesPlayed,
+    matchesWon,
+    matchesLost,
+    timesAsSeeker,
+    successfulHidingRounds,
+    currentWinStreak,
+    bestWinStreak,
+    unlockedLevel,
+    completedLevels,
+    levelStars,
+  };
+}
+
+function isStaticHostMissingApi(res: Response): boolean {
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    return true;
+  }
+  const contentType = res.headers.get('content-type') || '';
+  return !contentType.toLowerCase().includes('application/json');
+}
+
+function checkDirectLoginRateLimit(): void {
+  const now = Date.now();
+  while (directLoginTimestamps.length > 0 && now - directLoginTimestamps[0] > 60_000) {
+    directLoginTimestamps.shift();
+  }
+  if (directLoginTimestamps.length >= 10) {
+    throw new Error('Too many sign-in attempts. Please wait a minute and try again.');
+  }
+  directLoginTimestamps.push(now);
+}
+
+async function registerDirectFirestoreAccount(params: {
+  username: string;
+  password: string;
+  avatarId: string;
+  initialProfile: PlayerStatsProfile;
+}): Promise<{
+  account: FirestoreAccountSessionUser;
+  profile: PlayerStatsProfile;
+}> {
+  const { username, usernameLower } = normalizeHandle(params.username);
+  const password = validatePassword(params.password);
+  const avatarId = sanitizeAvatarId(params.avatarId);
+
+  const handleRef = doc(db, 'accountHandles', usernameLower);
+  const existingHandle = await getDoc(handleRef);
+  if (existingHandle.exists()) {
+    throw new Error(
+      `Username "@${usernameLower}" is already taken. Try another username or sign in.`,
+    );
+  }
+
+  const uid = `fs_${randomHex(12)}`;
+  const profileKey = randomHex(32);
+  const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
+
+  const validatedProfile = buildValidatedFirestoreProfilePayload(
+    uid,
+    usernameLower,
+    {
+      ...params.initialProfile,
+      username,
+      avatarId,
+    },
+    username,
+  );
+
+  const profileRef = doc(db, 'accountProfiles', profileKey);
+  const authRef = doc(db, 'accountAuth', authProofId);
+
+  const batch = writeBatch(db);
+  batch.set(handleRef, {
+    usernameLower,
+    username,
+    uid,
+    avatarId,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(profileRef, {
+    ...validatedProfile,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(authRef, {
+    uid,
+    usernameLower,
+    profileKey,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'already-exists' || code === 'permission-denied') {
+      const recheck = await getDoc(handleRef).catch(() => null);
+      if (recheck?.exists()) {
+        throw new Error(
+          `Username "@${usernameLower}" is already taken. Try another username or sign in.`,
+        );
+      }
+    }
+    throw new Error('Could not create your Firestore account right now. Please try again.');
+  }
+
+  inMemoryAccountToken = null;
+  inMemoryDirectSession = {
+    uid,
+    username: validatedProfile.username,
+    usernameLower,
+    avatarId: validatedProfile.avatarId,
+    profileKey,
+    authProofId,
+  };
+
+  return {
+    account: {
+      uid,
+      username: validatedProfile.username,
+      usernameLower,
+      avatarId: validatedProfile.avatarId,
+    },
+    profile: sanitizePlayerProfile({
+      ...validatedProfile,
+      identityCustomized: true,
+    }),
+  };
+}
+
+async function loginDirectFirestoreAccount(params: {
+  username: string;
+  password: string;
+}): Promise<{
+  account: FirestoreAccountSessionUser;
+  profile: PlayerStatsProfile;
+}> {
+  checkDirectLoginRateLimit();
+  const { usernameLower } = normalizeHandle(params.username);
+  const password = validatePassword(params.password);
+  const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
+
+  const [authSnap, handleSnap] = await Promise.all([
+    getDoc(doc(db, 'accountAuth', authProofId)),
+    getDoc(doc(db, 'accountHandles', usernameLower)),
+  ]);
+
+  if (!authSnap.exists() || !handleSnap.exists()) {
+    throw new Error('Invalid username or password.');
+  }
+
+  const authData = authSnap.data();
+  const handleData = handleSnap.data();
+  const authUid = typeof authData.uid === 'string' ? authData.uid : '';
+  const authHandle =
+    typeof authData.usernameLower === 'string' ? authData.usernameLower : '';
+  const profileKey =
+    typeof authData.profileKey === 'string' ? authData.profileKey : '';
+  const handleUid = typeof handleData.uid === 'string' ? handleData.uid : '';
+
+  if (
+    !UID_PATTERN.test(authUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    authHandle !== usernameLower ||
+    authUid !== handleUid
+  ) {
+    throw new Error('Invalid username or password.');
+  }
+
+  const profileSnap = await getDoc(doc(db, 'accountProfiles', profileKey));
+  if (!profileSnap.exists()) {
+    throw new Error('Account profile could not be found.');
+  }
+
+  const rawProfile = profileSnap.data() as Partial<PlayerStatsProfile>;
+  const resolved = buildValidatedFirestoreProfilePayload(
+    authUid,
+    usernameLower,
+    rawProfile,
+    usernameLower,
+  );
+
+  inMemoryAccountToken = null;
+  inMemoryDirectSession = {
+    uid: authUid,
+    username: resolved.username,
+    usernameLower,
+    avatarId: resolved.avatarId,
+    profileKey,
+    authProofId,
+  };
+
+  return {
+    account: {
+      uid: authUid,
+      username: resolved.username,
+      usernameLower,
+      avatarId: resolved.avatarId,
+    },
+    profile: sanitizePlayerProfile({
+      ...resolved,
+      identityCustomized: true,
+    }),
+  };
 }
 
 export async function registerWithFirestoreAccount(params: {
@@ -37,41 +432,58 @@ export async function registerWithFirestoreAccount(params: {
   account: FirestoreAccountSessionUser;
   profile: PlayerStatsProfile;
 }> {
-  const res = await fetch('/api/accounts/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: params.username,
-      password: params.password,
-      avatarId: params.avatarId,
-      initialProfile: {
-        matchesPlayed: params.initialProfile.matchesPlayed,
-        matchesWon: params.initialProfile.matchesWon,
-        matchesLost: params.initialProfile.matchesLost,
-        timesAsSeeker: params.initialProfile.timesAsSeeker,
-        successfulHidingRounds: params.initialProfile.successfulHidingRounds,
-        currentWinStreak: params.initialProfile.currentWinStreak,
-        bestWinStreak: params.initialProfile.bestWinStreak,
-        unlockedLevel: params.initialProfile.unlockedLevel,
-        completedLevels: params.initialProfile.completedLevels,
-        levelStars: params.initialProfile.levelStars,
-      },
-    }),
-  });
+  // Validate client-side first before any network call
+  normalizeHandle(params.username);
+  validatePassword(params.password);
 
-  const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
-  if (!res.ok || !data.account || !data.profile || !data.token) {
-    throw new Error(data.error || 'Could not create your account right now.');
+  try {
+    const res = await fetch('/api/accounts/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: params.username,
+        password: params.password,
+        avatarId: params.avatarId,
+        initialProfile: {
+          matchesPlayed: params.initialProfile.matchesPlayed,
+          matchesWon: params.initialProfile.matchesWon,
+          matchesLost: params.initialProfile.matchesLost,
+          timesAsSeeker: params.initialProfile.timesAsSeeker,
+          successfulHidingRounds: params.initialProfile.successfulHidingRounds,
+          currentWinStreak: params.initialProfile.currentWinStreak,
+          bestWinStreak: params.initialProfile.bestWinStreak,
+          unlockedLevel: params.initialProfile.unlockedLevel,
+          completedLevels: params.initialProfile.completedLevels,
+          levelStars: params.initialProfile.levelStars,
+        },
+      }),
+    });
+
+    if (isStaticHostMissingApi(res)) {
+      return registerDirectFirestoreAccount(params);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
+    if (!res.ok || !data.account || !data.profile || !data.token) {
+      throw new Error(data.error || 'Could not create your account right now.');
+    }
+
+    inMemoryDirectSession = null;
+    inMemoryAccountToken = data.token;
+    return {
+      account: data.account,
+      profile: sanitizePlayerProfile({
+        ...data.profile,
+        identityCustomized: true,
+      }),
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      // Backend API unreachable (e.g. static hosting) — fall back directly to Firestore SDK
+      return registerDirectFirestoreAccount(params);
+    }
+    throw err;
   }
-
-  inMemoryAccountToken = data.token;
-  return {
-    account: data.account,
-    profile: sanitizePlayerProfile({
-      ...data.profile,
-      identityCustomized: true,
-    }),
-  };
 }
 
 export async function loginWithFirestoreAccount(params: {
@@ -81,31 +493,65 @@ export async function loginWithFirestoreAccount(params: {
   account: FirestoreAccountSessionUser;
   profile: PlayerStatsProfile;
 }> {
-  const res = await fetch('/api/accounts/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: params.username,
-      password: params.password,
-    }),
-  });
+  normalizeHandle(params.username);
+  validatePassword(params.password);
 
-  const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
-  if (!res.ok || !data.account || !data.profile || !data.token) {
-    throw new Error(data.error || 'Invalid username or password.');
+  try {
+    const res = await fetch('/api/accounts/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: params.username,
+        password: params.password,
+      }),
+    });
+
+    if (isStaticHostMissingApi(res)) {
+      return loginDirectFirestoreAccount(params);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
+    if (!res.ok || !data.account || !data.profile || !data.token) {
+      throw new Error(data.error || 'Invalid username or password.');
+    }
+
+    inMemoryDirectSession = null;
+    inMemoryAccountToken = data.token;
+    return {
+      account: data.account,
+      profile: sanitizePlayerProfile({
+        ...data.profile,
+        identityCustomized: true,
+      }),
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return loginDirectFirestoreAccount(params);
+    }
+    throw err;
   }
-
-  inMemoryAccountToken = data.token;
-  return {
-    account: data.account,
-    profile: sanitizePlayerProfile({
-      ...data.profile,
-      identityCustomized: true,
-    }),
-  };
 }
 
 export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsProfile> {
+  if (inMemoryDirectSession) {
+    const session = inMemoryDirectSession;
+    const snap = await getDoc(doc(db, 'accountProfiles', session.profileKey));
+    if (!snap.exists()) {
+      inMemoryDirectSession = null;
+      throw new Error('Account profile not found.');
+    }
+    const resolved = buildValidatedFirestoreProfilePayload(
+      session.uid,
+      session.usernameLower,
+      snap.data() as Partial<PlayerStatsProfile>,
+      session.username,
+    );
+    return sanitizePlayerProfile({
+      ...resolved,
+      identityCustomized: true,
+    });
+  }
+
   if (!inMemoryAccountToken) {
     throw new Error('Not signed in to a Firestore account.');
   }
@@ -132,6 +578,37 @@ export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsP
 export async function syncFirestoreAccountProfileClient(
   profile: PlayerStatsProfile,
 ): Promise<PlayerStatsProfile> {
+  if (inMemoryDirectSession) {
+    const session = inMemoryDirectSession;
+    const validated = buildValidatedFirestoreProfilePayload(
+      session.uid,
+      session.usernameLower,
+      profile,
+      session.username,
+    );
+    await updateDoc(doc(db, 'accountProfiles', session.profileKey), {
+      username: validated.username,
+      avatarId: validated.avatarId,
+      matchesPlayed: validated.matchesPlayed,
+      matchesWon: validated.matchesWon,
+      matchesLost: validated.matchesLost,
+      timesAsSeeker: validated.timesAsSeeker,
+      successfulHidingRounds: validated.successfulHidingRounds,
+      currentWinStreak: validated.currentWinStreak,
+      bestWinStreak: validated.bestWinStreak,
+      unlockedLevel: validated.unlockedLevel,
+      completedLevels: validated.completedLevels,
+      levelStars: validated.levelStars,
+      updatedAt: serverTimestamp(),
+    });
+    session.username = validated.username;
+    session.avatarId = validated.avatarId;
+    return sanitizePlayerProfile({
+      ...validated,
+      identityCustomized: true,
+    });
+  }
+
   if (!inMemoryAccountToken) {
     throw new Error('Not signed in to a Firestore account.');
   }
@@ -172,6 +649,24 @@ export async function syncFirestoreAccountProfileClient(
 export async function deleteFirestoreAccountClient(
   password: string,
 ): Promise<void> {
+  if (inMemoryDirectSession) {
+    const session = inMemoryDirectSession;
+    const validPass = validatePassword(password);
+    const candidateProofId = await deriveAuthProofIdWeb(
+      session.usernameLower,
+      validPass,
+    );
+    if (candidateProofId !== session.authProofId) {
+      throw new Error('Incorrect password. Account was not deleted.');
+    }
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'accountProfiles', session.profileKey));
+    batch.delete(doc(db, 'accountAuth', session.authProofId));
+    await batch.commit();
+    inMemoryDirectSession = null;
+    return;
+  }
+
   if (!inMemoryAccountToken) {
     throw new Error('Not signed in to a Firestore account.');
   }

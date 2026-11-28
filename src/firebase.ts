@@ -119,7 +119,7 @@ export function formatFirebaseAuthError(
   if (code === 'auth/unauthorized-domain') {
     const host =
       typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Google sign-in is not authorized for "${host}". Open the game on an authorized URL or add "${host}" under Firebase Auth Authorized Domains.`;
+    return `Google sign-in is not enabled for "${host}". Use the Firestore Username & Password account above (works on any domain), or add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
   }
 
   if (code === 'auth/network-request-failed') {

@@ -153,7 +153,24 @@ export function sanitizeAccountAvatarId(raw: unknown): string {
   return 'raju';
 }
 
+const PBKDF2_ITERATIONS = 210_000;
+
 function deriveAuthProofId(usernameLower: string, password: string): string {
+  return crypto
+    .pbkdf2Sync(
+      password,
+      `gully1995:auth:v2:${usernameLower}`,
+      PBKDF2_ITERATIONS,
+      32,
+      'sha256',
+    )
+    .toString('hex');
+}
+
+function deriveLegacyScryptAuthProofId(
+  usernameLower: string,
+  password: string,
+): string {
   return crypto
     .scryptSync(password, `gully1995:auth:${usernameLower}`, 32, {
       N: 16384,
@@ -664,11 +681,24 @@ export async function loginFirestoreAccount(params: {
     };
   }
 
-  const authProofId = deriveAuthProofId(normalized.usernameLower, password);
-  const [authDoc, handleDoc] = await Promise.all([
+  let authProofId = deriveAuthProofId(normalized.usernameLower, password);
+  let [authDoc, handleDoc] = await Promise.all([
     firestoreGetDoc('accountAuth', authProofId),
     firestoreGetDoc('accountHandles', normalized.usernameLower),
   ]);
+
+  // Seamless fallback for accounts created with legacy scrypt derivation
+  if (!authDoc.exists && handleDoc.exists) {
+    const legacyProofId = deriveLegacyScryptAuthProofId(
+      normalized.usernameLower,
+      password,
+    );
+    const legacyDoc = await firestoreGetDoc('accountAuth', legacyProofId);
+    if (legacyDoc.exists) {
+      authProofId = legacyProofId;
+      authDoc = legacyDoc;
+    }
+  }
 
   if (!authDoc.exists || !handleDoc.exists) {
     return {
@@ -812,7 +842,14 @@ export async function deleteFirestoreAccount(
   }
 
   const candidateProofId = deriveAuthProofId(session.usernameLower, password);
-  if (!timingSafeHexEqual(candidateProofId, session.authProofId)) {
+  const candidateLegacyId = deriveLegacyScryptAuthProofId(
+    session.usernameLower,
+    password,
+  );
+  if (
+    !timingSafeHexEqual(candidateProofId, session.authProofId) &&
+    !timingSafeHexEqual(candidateLegacyId, session.authProofId)
+  ) {
     return {
       ok: false,
       status: 401,
