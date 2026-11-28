@@ -1,6 +1,7 @@
 import {
   doc,
   getDoc,
+  getDocFromServer,
   serverTimestamp,
   updateDoc,
   writeBatch,
@@ -42,6 +43,8 @@ const TOTAL_LEVELS = 15;
 const MAX_STAT_VALUE = 1_000_000;
 const PBKDF2_ITERATIONS = 210_000;
 
+const LAST_HANDLE_STORAGE_KEY = 'gully1995_last_firestore_handle';
+
 // Active session credentials stay strictly in JS memory (never localStorage or sessionStorage)
 let inMemoryAccountToken: string | null = null;
 let inMemoryDirectSession: DirectFirestoreAccountSession | null = null;
@@ -56,6 +59,37 @@ export function getFirestoreAccountToken(): string | null {
 export function clearFirestoreAccountToken(): void {
   inMemoryAccountToken = null;
   inMemoryDirectSession = null;
+}
+
+export function getRememberedFirestoreHandle(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return '';
+    const stored = window.localStorage.getItem(LAST_HANDLE_STORAGE_KEY) || '';
+    const cleaned = stored.replace(/\s+/g, '').replace(/^@+/, '').toLowerCase();
+    return HANDLE_PATTERN.test(cleaned) ? cleaned : '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberFirestoreHandle(usernameLower: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (HANDLE_PATTERN.test(usernameLower)) {
+      window.localStorage.setItem(LAST_HANDLE_STORAGE_KEY, usernameLower);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function clearRememberedFirestoreHandle(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(LAST_HANDLE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -102,11 +136,51 @@ async function deriveAuthProofIdWeb(
   return bytesToHex(new Uint8Array(bits));
 }
 
+async function deriveLegacyScryptAuthProofIdWeb(
+  usernameLower: string,
+  password: string,
+): Promise<string> {
+  const mod = (await import('scrypt-js')) as {
+    scrypt?: (
+      password: Uint8Array,
+      salt: Uint8Array,
+      N: number,
+      r: number,
+      p: number,
+      dkLen: number,
+    ) => Promise<Uint8Array>;
+    default?: {
+      scrypt?: (
+        password: Uint8Array,
+        salt: Uint8Array,
+        N: number,
+        r: number,
+        p: number,
+        dkLen: number,
+      ) => Promise<Uint8Array>;
+    };
+  };
+  const scryptFn = mod.scrypt ?? mod.default?.scrypt;
+  if (typeof scryptFn !== 'function') {
+    throw new Error('Legacy scrypt verifier unavailable.');
+  }
+  const encoder = new TextEncoder();
+  const derived = await scryptFn(
+    encoder.encode(password),
+    encoder.encode(`gully1995:auth:${usernameLower}`),
+    16384,
+    8,
+    1,
+    32,
+  );
+  return bytesToHex(derived);
+}
+
 function normalizeHandle(raw: string): {
   username: string;
   usernameLower: string;
 } {
-  const cleaned = raw.replace(/\s+/g, '').trim().slice(0, 20);
+  const cleaned = raw.replace(/\s+/g, '').replace(/^@+/, '').trim().slice(0, 20);
   const lower = cleaned.toLowerCase();
   if (!HANDLE_PATTERN.test(lower)) {
     throw new Error(
@@ -260,7 +334,9 @@ async function registerDirectFirestoreAccount(params: {
   const avatarId = sanitizeAvatarId(params.avatarId);
 
   const handleRef = doc(db, 'accountHandles', usernameLower);
-  const existingHandle = await getDoc(handleRef);
+  const existingHandle = await getDocFromServer(handleRef).catch(() =>
+    getDoc(handleRef),
+  );
   if (existingHandle.exists()) {
     throw new Error(
       `Username "@${usernameLower}" is already taken. Try another username or sign in.`,
@@ -332,6 +408,7 @@ async function registerDirectFirestoreAccount(params: {
     profileKey,
     authProofId,
   };
+  rememberFirestoreHandle(usernameLower);
 
   return {
     account: {
@@ -357,12 +434,44 @@ async function loginDirectFirestoreAccount(params: {
   checkDirectLoginRateLimit();
   const { usernameLower } = normalizeHandle(params.username);
   const password = validatePassword(params.password);
-  const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
+  let authProofId = await deriveAuthProofIdWeb(usernameLower, password);
 
-  const [authSnap, handleSnap] = await Promise.all([
-    getDoc(doc(db, 'accountAuth', authProofId)),
-    getDoc(doc(db, 'accountHandles', usernameLower)),
+  const fetchLive = async (collectionName: string, docId: string) => {
+    const ref = doc(db, collectionName, docId);
+    return getDocFromServer(ref).catch(() => getDoc(ref));
+  };
+
+  let [authSnap, handleSnap] = await Promise.all([
+    fetchLive('accountAuth', authProofId),
+    fetchLive('accountHandles', usernameLower),
   ]);
+
+  // Seamless fallback for legacy scrypt accounts and accidental mobile-keyboard edge spaces
+  if (!authSnap.exists() && handleSnap.exists()) {
+    const candidateProofs: Array<() => Promise<string>> = [
+      () => deriveLegacyScryptAuthProofIdWeb(usernameLower, password),
+    ];
+    const trimmedPass = password.trim();
+    if (trimmedPass !== password && trimmedPass.length >= 6) {
+      candidateProofs.push(
+        () => deriveAuthProofIdWeb(usernameLower, trimmedPass),
+        () => deriveLegacyScryptAuthProofIdWeb(usernameLower, trimmedPass),
+      );
+    }
+    for (const deriveCandidate of candidateProofs) {
+      try {
+        const candidateId = await deriveCandidate();
+        const candidateSnap = await fetchLive('accountAuth', candidateId);
+        if (candidateSnap.exists()) {
+          authProofId = candidateId;
+          authSnap = candidateSnap;
+          break;
+        }
+      } catch {
+        // Continue to next candidate derivation
+      }
+    }
+  }
 
   if (!authSnap.exists() || !handleSnap.exists()) {
     throw new Error('Invalid username or password.');
@@ -386,7 +495,7 @@ async function loginDirectFirestoreAccount(params: {
     throw new Error('Invalid username or password.');
   }
 
-  const profileSnap = await getDoc(doc(db, 'accountProfiles', profileKey));
+  const profileSnap = await fetchLive('accountProfiles', profileKey);
   if (!profileSnap.exists()) {
     throw new Error('Account profile could not be found.');
   }
@@ -408,6 +517,7 @@ async function loginDirectFirestoreAccount(params: {
     profileKey,
     authProofId,
   };
+  rememberFirestoreHandle(usernameLower);
 
   return {
     account: {
@@ -470,6 +580,7 @@ export async function registerWithFirestoreAccount(params: {
 
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
+    rememberFirestoreHandle(data.account.usernameLower);
     return {
       account: data.account,
       profile: sanitizePlayerProfile({
@@ -517,6 +628,7 @@ export async function loginWithFirestoreAccount(params: {
 
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
+    rememberFirestoreHandle(data.account.usernameLower);
     return {
       account: data.account,
       profile: sanitizePlayerProfile({
@@ -656,7 +768,15 @@ export async function deleteFirestoreAccountClient(
       session.usernameLower,
       validPass,
     );
-    if (candidateProofId !== session.authProofId) {
+    let matched = candidateProofId === session.authProofId;
+    if (!matched) {
+      const legacyProofId = await deriveLegacyScryptAuthProofIdWeb(
+        session.usernameLower,
+        validPass,
+      ).catch(() => '');
+      matched = legacyProofId === session.authProofId;
+    }
+    if (!matched) {
       throw new Error('Incorrect password. Account was not deleted.');
     }
     const batch = writeBatch(db);
@@ -664,6 +784,7 @@ export async function deleteFirestoreAccountClient(
     batch.delete(doc(db, 'accountAuth', session.authProofId));
     await batch.commit();
     inMemoryDirectSession = null;
+    clearRememberedFirestoreHandle();
     return;
   }
 
@@ -683,4 +804,5 @@ export async function deleteFirestoreAccountClient(
     throw new Error(data.error || 'Could not delete your account.');
   }
   inMemoryAccountToken = null;
+  clearRememberedFirestoreHandle();
 }

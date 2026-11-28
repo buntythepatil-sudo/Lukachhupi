@@ -131,7 +131,7 @@ export function normalizeAccountUsername(raw: unknown): {
   usernameLower: string;
 } | null {
   if (typeof raw !== 'string') return null;
-  const cleaned = raw.replace(/\s+/g, '').trim();
+  const cleaned = raw.replace(/\s+/g, '').replace(/^@+/, '').trim();
   const lower = cleaned.toLowerCase();
   if (!HANDLE_PATTERN.test(lower)) return null;
   return {
@@ -687,16 +687,25 @@ export async function loginFirestoreAccount(params: {
     firestoreGetDoc('accountHandles', normalized.usernameLower),
   ]);
 
-  // Seamless fallback for accounts created with legacy scrypt derivation
+  // Seamless fallback for legacy scrypt accounts and accidental mobile-keyboard edge spaces
   if (!authDoc.exists && handleDoc.exists) {
-    const legacyProofId = deriveLegacyScryptAuthProofId(
-      normalized.usernameLower,
-      password,
-    );
-    const legacyDoc = await firestoreGetDoc('accountAuth', legacyProofId);
-    if (legacyDoc.exists) {
-      authProofId = legacyProofId;
-      authDoc = legacyDoc;
+    const candidateProofs: string[] = [
+      deriveLegacyScryptAuthProofId(normalized.usernameLower, password),
+    ];
+    const trimmedPass = password.trim();
+    if (trimmedPass !== password && trimmedPass.length >= 6) {
+      candidateProofs.push(
+        deriveAuthProofId(normalized.usernameLower, trimmedPass),
+        deriveLegacyScryptAuthProofId(normalized.usernameLower, trimmedPass),
+      );
+    }
+    for (const candidateId of candidateProofs) {
+      const candidateDoc = await firestoreGetDoc('accountAuth', candidateId);
+      if (candidateDoc.exists) {
+        authProofId = candidateId;
+        authDoc = candidateDoc;
+        break;
+      }
     }
   }
 

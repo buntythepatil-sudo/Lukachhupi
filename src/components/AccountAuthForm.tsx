@@ -1,5 +1,6 @@
 import { Cloud, Eye, EyeOff, KeyRound, LogIn, UserPlus } from 'lucide-react';
 import { useState } from 'react';
+import { getRememberedFirestoreHandle } from '../game/firestoreAccountClient';
 
 interface AccountAuthFormProps {
   authBusy: boolean;
@@ -24,14 +25,18 @@ export function AccountAuthForm({
   onSignInGoogle,
   onSignInGoogleRedirect,
 }: AccountAuthFormProps) {
+  const rememberedHandle = getRememberedFirestoreHandle();
   const sanitizedDefault = defaultUsername
     .replace(/\s+/g, '')
+    .replace(/^@+/, '')
     .replace(/[^a-zA-Z0-9_.-]/g, '')
     .slice(0, 20);
 
-  const [mode, setMode] = useState<'create' | 'signin'>('create');
+  const [mode, setMode] = useState<'create' | 'signin'>(
+    rememberedHandle ? 'signin' : 'create',
+  );
   const [username, setUsername] = useState(
-    sanitizedDefault.length >= 3 ? sanitizedDefault : '',
+    rememberedHandle || (sanitizedDefault.length >= 3 ? sanitizedDefault : ''),
   );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -42,7 +47,7 @@ export function AccountAuthForm({
     e.preventDefault();
     setLocalError(null);
 
-    const cleanedHandle = username.replace(/\s+/g, '').trim();
+    const cleanedHandle = username.replace(/\s+/g, '').replace(/^@+/, '').trim();
     if (!HANDLE_REGEX.test(cleanedHandle)) {
       setLocalError(
         'Username must be 3–20 characters using letters, numbers, _, ., or - (no spaces).',
@@ -90,6 +95,7 @@ export function AccountAuthForm({
           disabled={authBusy}
           onClick={() => {
             setMode('create');
+            setConfirmPassword('');
             setLocalError(null);
           }}
           className={`inline-flex items-center justify-center gap-1 min-h-[34px] rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
@@ -108,6 +114,7 @@ export function AccountAuthForm({
           disabled={authBusy}
           onClick={() => {
             setMode('signin');
+            setConfirmPassword('');
             setLocalError(null);
           }}
           className={`inline-flex items-center justify-center gap-1 min-h-[34px] rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
@@ -125,17 +132,22 @@ export function AccountAuthForm({
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
         <div>
           <label className="block text-[10px] font-semibold text-amber-200/90 mb-0.5">
-            Username
+            Username (Login ID)
           </label>
           <input
             type="text"
             value={username}
             onChange={(e) => {
-              setUsername(e.target.value.replace(/\s+/g, '').slice(0, 20));
+              setUsername(
+                e.target.value.replace(/\s+/g, '').replace(/^@+/, '').slice(0, 20),
+              );
               if (localError) setLocalError(null);
             }}
             placeholder="e.g. raju_1995"
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             minLength={3}
             maxLength={20}
             required
@@ -163,6 +175,9 @@ export function AccountAuthForm({
               }}
               placeholder={mode === 'create' ? 'At least 6 characters' : 'Enter your password'}
               autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               minLength={6}
               maxLength={72}
               required
@@ -198,6 +213,9 @@ export function AccountAuthForm({
               }}
               placeholder="Re-enter password"
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               minLength={6}
               maxLength={72}
               required
