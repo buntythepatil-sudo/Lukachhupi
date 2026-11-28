@@ -30,6 +30,7 @@ export type FriendsTab = 'friends' | 'requests' | 'search' | 'blocked';
 interface FriendsPanelProps {
   firebaseUser: FirebaseUser | null;
   authBusy: boolean;
+  syncError?: string | null;
   friends: FriendRecord[];
   blockedUsers: BlockedRecord[];
   incomingRequests: FriendRequestRecord[];
@@ -58,6 +59,7 @@ interface FriendsPanelProps {
 export function FriendsPanel({
   firebaseUser,
   authBusy,
+  syncError,
   friends,
   blockedUsers,
   incomingRequests,
@@ -135,6 +137,11 @@ export function FriendsPanel({
               {authBusy ? 'Connecting...' : 'Sign in with Google'}
             </span>
           </button>
+          {syncError && (
+            <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-left text-[10.5px] font-medium text-rose-100 leading-snug">
+              {syncError}
+            </div>
+          )}
           <div className="mt-2">
             <WhatsAppInviteButton
               roomCode={activeRoomCode}

@@ -34,6 +34,7 @@ type PrivacyTab = 'privacy' | 'safety' | 'account';
 interface PrivacySafetyPanelProps {
   firebaseUser: FirebaseUser | null;
   authBusy: boolean;
+  syncError?: string | null;
   privacySettings: PrivacySafetySettings;
   privacyNotice: string | null;
   friends: FriendRecord[];
@@ -65,6 +66,7 @@ interface PrivacySafetyPanelProps {
 export function PrivacySafetyPanel({
   firebaseUser,
   authBusy,
+  syncError,
   privacySettings,
   privacyNotice,
   friends,
@@ -307,6 +309,11 @@ export function PrivacySafetyPanel({
                 <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{authBusy ? 'Connecting...' : 'Sign in with Google'}</span>
               </button>
+              {syncError && (
+                <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug">
+                  {syncError}
+                </div>
+              )}
             </div>
           </div>
         </div>

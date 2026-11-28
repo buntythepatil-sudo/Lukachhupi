@@ -23,6 +23,7 @@ import { ProfileAvatar } from './ProfileAvatar';
 interface LeaderboardPanelProps {
   firebaseUser: FirebaseUser | null;
   authBusy: boolean;
+  syncError?: string | null;
   playerUsername: string;
   playerAvatarId: string;
   refreshToken: number;
@@ -38,6 +39,7 @@ const PERIOD_TABS: Array<{ id: LeaderboardPeriod; label: string }> = [
 export function LeaderboardPanel({
   firebaseUser,
   authBusy,
+  syncError,
   playerUsername,
   playerAvatarId,
   refreshToken,
@@ -213,6 +215,11 @@ export function LeaderboardPanel({
               <span>{authBusy ? 'Signing in...' : 'Sign In'}</span>
             </button>
           </div>
+          {syncError && (
+            <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug">
+              {syncError}
+            </div>
+          )}
         </div>
       )}
 

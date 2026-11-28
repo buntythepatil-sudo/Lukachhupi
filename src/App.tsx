@@ -1,6 +1,5 @@
 import {
   onAuthStateChanged,
-  signInWithPopup,
   signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -64,7 +63,11 @@ import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
 import { TouchJoystick } from './components/TouchJoystick';
 import { WhatsAppInviteButton } from './components/WhatsAppInviteButton';
-import { auth, googleProvider } from './firebase';
+import {
+  auth,
+  checkGoogleRedirectResult,
+  signInWithGoogleResilient,
+} from './firebase';
 import { createDefaultAudioSettings } from './game/audioEngine';
 import {
   CAMERA_MAX_SENSITIVITY,
@@ -577,14 +580,17 @@ export default function App() {
             currentLocal,
             pendingDelta,
           );
-          const needsPush =
-            pendingDelta.matchesPlayed > 0 ||
-            merged.unlockedLevel > fetched.profile.unlockedLevel ||
-            merged.completedLevels.length >
-              fetched.profile.completedLevels.length;
+          const identityChanged =
+            merged.username !== fetched.profile.username ||
+            merged.avatarId !== fetched.profile.avatarId;
 
-          if (needsPush) {
-            await saveCloudProfile(user.uid, merged, fetched.createdAt);
+          if (identityChanged) {
+            await saveCloudProfileIdentity(
+              user.uid,
+              merged.username,
+              merged.avatarId,
+              fetched.createdAt,
+            );
           }
           clearPendingSyncDelta();
           applyResolvedProfile(merged);
@@ -637,6 +643,12 @@ export default function App() {
       invitesUnsub = null;
     };
 
+    void checkGoogleRedirectResult().then((redirectErr) => {
+      if (active && redirectErr) {
+        setSyncError(redirectErr);
+      }
+    });
+
     const authUnsub = onAuthStateChanged(auth, (user) => {
       cleanupUserListeners();
       if (!active) return;
@@ -645,7 +657,6 @@ export default function App() {
         setFirebaseUser(null);
         cloudCreatedAtRef.current = undefined;
         setSyncState('offline');
-        setSyncError(null);
         setFriends([]);
         setBlockedUsers([]);
         setIncomingFriendRequests([]);
@@ -657,6 +668,8 @@ export default function App() {
         return;
       }
 
+      setAuthBusy(false);
+      setSyncError(null);
       setFirebaseUser(user);
       void syncWithCloudAccount(user).then(async () => {
         if (!active || auth.currentUser?.uid !== user.uid) return;
@@ -685,7 +698,7 @@ export default function App() {
           resolved.avatarId,
           document.visibilityState !== 'hidden',
           privacySettingsRef.current,
-        );
+        ).catch(() => {});
 
         snapshotUnsub = subscribeToCloudProfile(
           user.uid,
@@ -1143,17 +1156,9 @@ export default function App() {
     setAuthBusy(true);
     setSyncError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (
-        code !== 'auth/popup-closed-by-user' &&
-        code !== 'auth/cancelled-popup-request'
-      ) {
-        setSyncError('Google sign-in could not complete. Please try again.');
+      const result = await signInWithGoogleResilient();
+      if (!result.ok && result.errorMessage) {
+        setSyncError(result.errorMessage);
       }
     } finally {
       setAuthBusy(false);
@@ -3614,6 +3619,7 @@ export default function App() {
                     <FriendsPanel
                       firebaseUser={firebaseUser}
                       authBusy={authBusy}
+                      syncError={syncError}
                       friends={friends}
                       blockedUsers={blockedUsers}
                       incomingRequests={incomingFriendRequests}
@@ -3641,6 +3647,7 @@ export default function App() {
                     <PrivacySafetyPanel
                       firebaseUser={firebaseUser}
                       authBusy={authBusy}
+                      syncError={syncError}
                       privacySettings={privacySettings}
                       privacyNotice={privacyNotice}
                       friends={friends}
@@ -3665,6 +3672,7 @@ export default function App() {
                     <LeaderboardPanel
                       firebaseUser={firebaseUser}
                       authBusy={authBusy}
+                      syncError={syncError}
                       playerUsername={playerProfile.username}
                       playerAvatarId={playerProfile.avatarId}
                       refreshToken={leaderboardRefreshToken}
