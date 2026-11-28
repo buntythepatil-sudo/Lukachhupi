@@ -51,6 +51,25 @@ service cloud.firestore {
         periodId.matches('^(all_time|daily_[0-9]{4}-[0-9]{2}-[0-9]{2}|weekly_[0-9]{4}-W[0-9]{2})$');
     }
 
+    function isValidAccountHandleId(handle) {
+      return handle is string &&
+        handle.size() >= 3 &&
+        handle.size() <= 20 &&
+        handle.matches('^[a-z0-9_.\\-]+$');
+    }
+
+    function isValidAccountUid(uid) {
+      return uid is string &&
+        uid.size() == 27 &&
+        uid.matches('^fs_[a-f0-9]{24}$');
+    }
+
+    function isValidHex64(token) {
+      return token is string &&
+        token.size() == 64 &&
+        token.matches('^[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -532,6 +551,121 @@ service cloud.firestore {
         data.source in ['privacy_settings', 'multiplayer_room', 'friends_list'] &&
         data.status == 'submitted' &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAccountHandle(data, handle) {
+      return data.keys().hasAll([
+          'usernameLower',
+          'username',
+          'uid',
+          'avatarId',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'usernameLower',
+          'username',
+          'uid',
+          'avatarId',
+          'createdAt'
+        ]) &&
+        isValidAccountHandleId(data.usernameLower) &&
+        data.usernameLower == handle &&
+        isValidUsername(data.username) &&
+        data.username.size() >= 3 &&
+        isValidAccountUid(data.uid) &&
+        isValidAvatarId(data.avatarId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAccountAuth(data) {
+      return data.keys().hasAll([
+          'uid',
+          'usernameLower',
+          'profileKey',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'usernameLower',
+          'profileKey',
+          'createdAt'
+        ]) &&
+        isValidAccountUid(data.uid) &&
+        isValidAccountHandleId(data.usernameLower) &&
+        isValidHex64(data.profileKey) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAccountProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'usernameLower',
+          'username',
+          'avatarId',
+          'matchesPlayed',
+          'matchesWon',
+          'matchesLost',
+          'timesAsSeeker',
+          'successfulHidingRounds',
+          'currentWinStreak',
+          'bestWinStreak',
+          'unlockedLevel',
+          'completedLevels',
+          'levelStars',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'usernameLower',
+          'username',
+          'avatarId',
+          'matchesPlayed',
+          'matchesWon',
+          'matchesLost',
+          'timesAsSeeker',
+          'successfulHidingRounds',
+          'currentWinStreak',
+          'bestWinStreak',
+          'unlockedLevel',
+          'completedLevels',
+          'levelStars',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidAccountUid(data.uid) &&
+        isValidAccountHandleId(data.usernameLower) &&
+        isValidUsername(data.username) &&
+        isValidAvatarId(data.avatarId) &&
+        data.matchesPlayed is int &&
+        data.matchesPlayed >= 0 &&
+        data.matchesPlayed <= 1000000 &&
+        data.matchesWon is int &&
+        data.matchesWon >= 0 &&
+        data.matchesWon <= 1000000 &&
+        data.matchesLost is int &&
+        data.matchesLost >= 0 &&
+        data.matchesLost <= 1000000 &&
+        data.matchesWon + data.matchesLost <= data.matchesPlayed &&
+        data.timesAsSeeker is int &&
+        data.timesAsSeeker >= 0 &&
+        data.timesAsSeeker <= data.matchesPlayed &&
+        data.successfulHidingRounds is int &&
+        data.successfulHidingRounds >= 0 &&
+        data.successfulHidingRounds <= data.matchesPlayed &&
+        data.currentWinStreak is int &&
+        data.currentWinStreak >= 0 &&
+        data.currentWinStreak <= data.matchesWon &&
+        data.bestWinStreak is int &&
+        data.bestWinStreak >= data.currentWinStreak &&
+        data.bestWinStreak <= data.matchesWon &&
+        data.unlockedLevel is int &&
+        data.unlockedLevel >= 1 &&
+        data.unlockedLevel <= 15 &&
+        isValidCompletedLevelsList(data.completedLevels) &&
+        isValidLevelStarsMap(data.levelStars) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // Owner-only private profile & progression (wins/stars/unlockedLevel are immutable to clients)
@@ -1081,6 +1215,74 @@ service cloud.firestore {
         resource.data.uid == request.auth.uid;
 
       allow create, update, delete: if false;
+    }
+
+    // Firestore account handle reservations (non-PII, immutable, non-listable)
+    match /accountHandles/{handle} {
+      allow get: if isValidAccountHandleId(handle);
+      allow list: if false;
+
+      allow create: if isValidAccountHandleId(handle) &&
+        isValidAccountHandle(incoming(), handle) &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // Capability-keyed account auth records (indexed by 256-bit scrypt proof, non-listable)
+    match /accountAuth/{authProofId} {
+      allow get: if isValidHex64(authProofId);
+      allow list: if false;
+
+      allow create: if isValidHex64(authProofId) &&
+        isValidAccountAuth(incoming()) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/accountHandles/$(incoming().usernameLower)) &&
+        getAfter(/databases/$(database)/documents/accountHandles/$(incoming().usernameLower)).data.uid == incoming().uid &&
+        existsAfter(/databases/$(database)/documents/accountProfiles/$(incoming().profileKey)) &&
+        getAfter(/databases/$(database)/documents/accountProfiles/$(incoming().profileKey)).data.uid == incoming().uid;
+
+      allow update: if false;
+
+      allow delete: if isValidHex64(authProofId) &&
+        !existsAfter(/databases/$(database)/documents/accountProfiles/$(existing().profileKey));
+    }
+
+    // Capability-keyed Firestore account profiles (indexed by 256-bit random profileKey, non-listable)
+    match /accountProfiles/{profileKey} {
+      allow get: if isValidHex64(profileKey);
+      allow list: if false;
+
+      allow create: if isValidHex64(profileKey) &&
+        isValidAccountProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/accountHandles/$(incoming().usernameLower)) &&
+        getAfter(/databases/$(database)/documents/accountHandles/$(incoming().usernameLower)).data.uid == incoming().uid;
+
+      allow update: if isValidHex64(profileKey) &&
+        isValidAccountProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().usernameLower == existing().usernameLower &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'avatarId',
+          'matchesPlayed',
+          'matchesWon',
+          'matchesLost',
+          'timesAsSeeker',
+          'successfulHidingRounds',
+          'currentWinStreak',
+          'bestWinStreak',
+          'unlockedLevel',
+          'completedLevels',
+          'levelStars',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidHex64(profileKey);
     }
   }
 }

@@ -66,6 +66,7 @@ import { WhatsAppInviteButton } from './components/WhatsAppInviteButton';
 import {
   auth,
   checkGoogleRedirectResult,
+  signInWithGoogleRedirect,
   signInWithGoogleResilient,
 } from './firebase';
 import { createDefaultAudioSettings } from './game/audioEngine';
@@ -139,6 +140,14 @@ import {
   unblockPlayer,
   upsertDirectoryPresence,
 } from './game/friendsService';
+import {
+  clearFirestoreAccountToken,
+  deleteFirestoreAccountClient,
+  FirestoreAccountSessionUser,
+  loginWithFirestoreAccount,
+  registerWithFirestoreAccount,
+  syncFirestoreAccountProfileClient,
+} from './game/firestoreAccountClient';
 import {
   appendMatchToSyncDelta,
   applyMatchOutcomeToProfile,
@@ -339,9 +348,13 @@ export default function App() {
     useState<PlayerStatsProfile>(INITIAL_PROFILE);
   const profileRef = useRef<PlayerStatsProfile>(INITIAL_PROFILE);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [firestoreAccount, setFirestoreAccount] =
+    useState<FirestoreAccountSessionUser | null>(null);
+  const firestoreAccountRef = useRef<FirestoreAccountSessionUser | null>(null);
   const [syncState, setSyncState] = useState<ProfileSyncState>('offline');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [offerRedirectFallback, setOfferRedirectFallback] = useState(false);
   const [lastMatchEarnedStars, setLastMatchEarnedStars] = useState(0);
   const cloudCreatedAtRef = useRef<Timestamp | undefined>(undefined);
   const lastRecordedMatchIdRef = useRef<number>(0);
@@ -656,7 +669,9 @@ export default function App() {
       if (!user) {
         setFirebaseUser(null);
         cloudCreatedAtRef.current = undefined;
-        setSyncState('offline');
+        if (!firestoreAccountRef.current) {
+          setSyncState('offline');
+        }
         setFriends([]);
         setBlockedUsers([]);
         setIncomingFriendRequests([]);
@@ -668,8 +683,15 @@ export default function App() {
         return;
       }
 
+      // If signing in with Google, clear any active standalone Firestore account session
+      if (firestoreAccountRef.current) {
+        clearFirestoreAccountToken();
+        firestoreAccountRef.current = null;
+        setFirestoreAccount(null);
+      }
       setAuthBusy(false);
       setSyncError(null);
+      setOfferRedirectFallback(false);
       setFirebaseUser(user);
       void syncWithCloudAccount(user).then(async () => {
         if (!active || auth.currentUser?.uid !== user.uid) return;
@@ -839,15 +861,15 @@ export default function App() {
     pushSafetyNotice,
   ]);
 
-  // Attach verified Firebase Auth token to an active online room whenever sign-in state changes
+  // Attach verified Auth token (Google or Firestore Account) to an active online room
   useEffect(() => {
-    if (!firebaseUser || !onlineRoom?.code) return;
+    if ((!firebaseUser && !firestoreAccount) || !onlineRoom?.code) return;
     void getVerifiedAuthToken().then((token) => {
       if (token) {
         mpClientRef.current?.identifyAuth(token, profileRef.current.avatarId);
       }
     });
-  }, [firebaseUser, onlineRoom?.code]);
+  }, [firebaseUser, firestoreAccount, onlineRoom?.code]);
 
   // Record ended match outcome once per matchId into local, cloud profile & verified leaderboard
   useEffect(() => {
@@ -864,10 +886,11 @@ export default function App() {
     applyResolvedProfile(nextProfile);
 
     const activeUser = auth.currentUser;
+    const activeFirestoreAcc = firestoreAccountRef.current;
     if (!result.isOnline) {
       const sessionId = activeSoloSessionIdRef.current;
       activeSoloSessionIdRef.current = null;
-      if (activeUser && sessionId) {
+      if ((activeUser || activeFirestoreAcc) && sessionId) {
         void completeVerifiedSoloMatch({
           sessionId,
           outcome: result.playerWon ? 'win' : 'loss',
@@ -908,6 +931,18 @@ export default function App() {
           );
           setSyncState('error');
           setSyncError('Match saved locally; cloud sync queued.');
+        });
+    } else if (activeFirestoreAcc) {
+      setSyncState('syncing');
+      void syncFirestoreAccountProfileClient(nextProfile)
+        .then((synced) => {
+          applyResolvedProfile(synced);
+          setSyncState('synced');
+          setSyncError(null);
+        })
+        .catch(() => {
+          setSyncState('error');
+          setSyncError('Match saved locally; tap Sync to retry Firestore save.');
         });
     } else {
       const prevDelta = loadPendingSyncDelta();
@@ -1130,6 +1165,7 @@ export default function App() {
     applyResolvedProfile(next);
 
     const activeUser = auth.currentUser;
+    const activeFirestoreAcc = firestoreAccountRef.current;
     if (activeUser) {
       setSyncState('syncing');
       void syncLeaderboardIdentity(cleaned, avatarId).then(() => {
@@ -1149,19 +1185,129 @@ export default function App() {
           setSyncState('error');
           setSyncError('Saved locally; cloud sync will retry later.');
         });
+    } else if (activeFirestoreAcc) {
+      setSyncState('syncing');
+      const updatedAcc: FirestoreAccountSessionUser = {
+        ...activeFirestoreAcc,
+        username: cleaned,
+        avatarId,
+      };
+      firestoreAccountRef.current = updatedAcc;
+      setFirestoreAccount(updatedAcc);
+      void syncFirestoreAccountProfileClient(next)
+        .then((synced) => {
+          applyResolvedProfile(synced);
+          setLeaderboardRefreshToken((n) => n + 1);
+          setSyncState('synced');
+          setSyncError(null);
+        })
+        .catch(() => {
+          setSyncState('error');
+          setSyncError('Saved locally; tap Sync to update Firestore.');
+        });
+    }
+  };
+
+  const handleCreateFirestoreAccount = async (
+    username: string,
+    password: string,
+  ) => {
+    setAuthBusy(true);
+    setSyncError(null);
+    setOfferRedirectFallback(false);
+    try {
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
+      }
+      const { account, profile } = await registerWithFirestoreAccount({
+        username,
+        password,
+        avatarId: profileRef.current.avatarId,
+        initialProfile: profileRef.current,
+      });
+      firestoreAccountRef.current = account;
+      setFirestoreAccount(account);
+      clearPendingSyncDelta();
+      applyResolvedProfile(profile);
+      setSyncState('synced');
+      setSyncError(null);
+      setLeaderboardRefreshToken((n) => n + 1);
+      pushSafetyNotice(`Account @${account.usernameLower} created & saved in Firestore!`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignInFirestoreAccount = async (
+    username: string,
+    password: string,
+  ) => {
+    setAuthBusy(true);
+    setSyncError(null);
+    setOfferRedirectFallback(false);
+    try {
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
+      }
+      const { account, profile } = await loginWithFirestoreAccount({
+        username,
+        password,
+      });
+      firestoreAccountRef.current = account;
+      setFirestoreAccount(account);
+      clearPendingSyncDelta();
+      applyResolvedProfile(profile);
+      setSyncState('synced');
+      setSyncError(null);
+      setLeaderboardRefreshToken((n) => n + 1);
+      pushSafetyNotice(`Signed in as @${account.usernameLower}.`);
+    } finally {
+      setAuthBusy(false);
     }
   };
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
     setSyncError(null);
+    setOfferRedirectFallback(false);
+    let navigatingAway = false;
     try {
       const result = await signInWithGoogleResilient();
+      if (result.redirecting) {
+        navigatingAway = true;
+        return;
+      }
+      if (!result.ok) {
+        if (result.errorMessage) {
+          setSyncError(result.errorMessage);
+        }
+        setOfferRedirectFallback(Boolean(result.offerRedirectFallback));
+      }
+    } finally {
+      if (!navigatingAway) {
+        setAuthBusy(false);
+      }
+    }
+  };
+
+  const handleGoogleSignInRedirect = async () => {
+    setAuthBusy(true);
+    setSyncError(null);
+    setOfferRedirectFallback(false);
+    let navigatingAway = false;
+    try {
+      const result = await signInWithGoogleRedirect();
+      if (result.redirecting) {
+        navigatingAway = true;
+        return;
+      }
       if (!result.ok && result.errorMessage) {
         setSyncError(result.errorMessage);
       }
     } finally {
-      setAuthBusy(false);
+      if (!navigatingAway) {
+        setAuthBusy(false);
+      }
     }
   };
 
@@ -1169,6 +1315,13 @@ export default function App() {
     setAuthBusy(true);
     setSyncError(null);
     try {
+      if (firestoreAccountRef.current) {
+        clearFirestoreAccountToken();
+        firestoreAccountRef.current = null;
+        setFirestoreAccount(null);
+        setSyncState('offline');
+        setLeaderboardRefreshToken((n) => n + 1);
+      }
       if (auth.currentUser) {
         const p = profileRef.current;
         await upsertDirectoryPresence(
@@ -1178,8 +1331,8 @@ export default function App() {
           false,
           privacySettingsRef.current,
         ).catch(() => {});
+        await signOut(auth);
       }
-      await signOut(auth);
       pushSafetyNotice('Signed out of your account.');
     } finally {
       setAuthBusy(false);
@@ -1187,8 +1340,28 @@ export default function App() {
   };
 
   const handleManualProfileSync = () => {
-    if (!auth.currentUser) return;
-    void syncWithCloudAccount(auth.currentUser);
+    if (auth.currentUser) {
+      void syncWithCloudAccount(auth.currentUser);
+      return;
+    }
+    if (firestoreAccountRef.current) {
+      setSyncState('syncing');
+      setSyncError(null);
+      void syncFirestoreAccountProfileClient(profileRef.current)
+        .then((synced) => {
+          applyResolvedProfile(synced);
+          setSyncState('synced');
+          setSyncError(null);
+        })
+        .catch((err) => {
+          setSyncState('error');
+          setSyncError(
+            err instanceof Error
+              ? err.message
+              : 'Could not sync with Firestore right now.',
+          );
+        });
+    }
   };
 
   const showPrivacyNotice = useCallback((msg: string) => {
@@ -1261,6 +1434,28 @@ export default function App() {
       );
     } catch {
       showPrivacyNotice('Could not submit report right now.');
+    }
+  };
+
+  const handleDeleteFirestoreAccount = async (password: string) => {
+    if (!firestoreAccountRef.current) return;
+    setAuthBusy(true);
+    try {
+      await deleteFirestoreAccountClient(password);
+      firestoreAccountRef.current = null;
+      setFirestoreAccount(null);
+      setLeaderboardRefreshToken((n) => n + 1);
+      const freshProfile = createDefaultPlayerProfile();
+      const freshPrivacy = createDefaultPrivacySettings();
+      privacySettingsRef.current = freshPrivacy;
+      setPrivacySettings(freshPrivacy);
+      applyResolvedProfile(freshProfile);
+      setSyncState('offline');
+      setSyncError(null);
+      setStartScreen('menu');
+      pushSafetyNotice('Your Firestore account and cloud data have been permanently deleted.');
+    } finally {
+      setAuthBusy(false);
     }
   };
 
@@ -1440,7 +1635,7 @@ export default function App() {
 
   const beginVerifiedSoloSession = (levelId: number, role: TeamRole) => {
     activeSoloSessionIdRef.current = null;
-    if (!auth.currentUser) return;
+    if (!auth.currentUser && !firestoreAccountRef.current) return;
     const p = profileRef.current;
     void startVerifiedSoloMatch({
       username: p.username,
@@ -3327,7 +3522,7 @@ export default function App() {
                           <span className="text-[11px] font-bold text-amber-50 truncate max-w-[110px]">
                             {playerProfile.username}
                           </span>
-                          {firebaseUser && (
+                          {(firebaseUser || firestoreAccount) && (
                             <Cloud
                               className="w-3 h-3 text-emerald-300 shrink-0"
                               aria-hidden="true"
@@ -3604,11 +3799,19 @@ export default function App() {
                     <PlayerProfilePanel
                       profile={playerProfile}
                       firebaseUser={firebaseUser}
+                      firestoreAccount={firestoreAccount}
                       syncState={syncState}
                       syncError={syncError}
                       authBusy={authBusy}
                       onUpdateIdentity={handleUpdateProfileIdentity}
+                      onCreateFirestoreAccount={handleCreateFirestoreAccount}
+                      onSignInFirestoreAccount={handleSignInFirestoreAccount}
                       onSignInGoogle={handleGoogleSignIn}
+                      onSignInGoogleRedirect={
+                        offerRedirectFallback
+                          ? handleGoogleSignInRedirect
+                          : undefined
+                      }
                       onSignOutGoogle={handleGoogleSignOut}
                       onManualSync={handleManualProfileSync}
                     />
@@ -3618,6 +3821,7 @@ export default function App() {
                   {startScreen === 'friends' && (
                     <FriendsPanel
                       firebaseUser={firebaseUser}
+                      firestoreAccount={firestoreAccount}
                       authBusy={authBusy}
                       syncError={syncError}
                       friends={friends}
@@ -3627,7 +3831,14 @@ export default function App() {
                       incomingInvites={visibleIncomingRoomInvites}
                       activeRoomCode={onlineRoom?.code ?? null}
                       friendsNotice={friendsNotice}
+                      onCreateFirestoreAccount={handleCreateFirestoreAccount}
+                      onSignInFirestoreAccount={handleSignInFirestoreAccount}
                       onSignInGoogle={handleGoogleSignIn}
+                      onSignInGoogleRedirect={
+                        offerRedirectFallback
+                          ? handleGoogleSignInRedirect
+                          : undefined
+                      }
                       onSearchPlayers={handleSearchPlayers}
                       onSendRequest={handleSendFriendRequest}
                       onCancelRequest={handleCancelFriendRequest}
@@ -3646,6 +3857,7 @@ export default function App() {
                   {startScreen === 'privacy' && (
                     <PrivacySafetyPanel
                       firebaseUser={firebaseUser}
+                      firestoreAccount={firestoreAccount}
                       authBusy={authBusy}
                       syncError={syncError}
                       privacySettings={privacySettings}
@@ -3656,9 +3868,17 @@ export default function App() {
                       roomPlayers={(onlineRoom?.players ?? [])
                         .filter((p) => p.id !== localOnlinePlayerId)
                         .map((p) => ({ id: p.id, name: p.name }))}
+                      onCreateFirestoreAccount={handleCreateFirestoreAccount}
+                      onSignInFirestoreAccount={handleSignInFirestoreAccount}
                       onSignInGoogle={handleGoogleSignIn}
+                      onSignInGoogleRedirect={
+                        offerRedirectFallback
+                          ? handleGoogleSignInRedirect
+                          : undefined
+                      }
                       onSignOutGoogle={handleGoogleSignOut}
                       onDeleteAccount={handleDeleteAccount}
+                      onDeleteFirestoreAccount={handleDeleteFirestoreAccount}
                       onUpdatePrivacySettings={handleUpdatePrivacySettings}
                       onSearchPlayers={handleSearchPlayers}
                       onBlockPlayer={handleBlockPlayer}
@@ -3671,12 +3891,20 @@ export default function App() {
                   {startScreen === 'leaderboard' && (
                     <LeaderboardPanel
                       firebaseUser={firebaseUser}
+                      firestoreAccount={firestoreAccount}
                       authBusy={authBusy}
                       syncError={syncError}
                       playerUsername={playerProfile.username}
                       playerAvatarId={playerProfile.avatarId}
                       refreshToken={leaderboardRefreshToken}
+                      onCreateFirestoreAccount={handleCreateFirestoreAccount}
+                      onSignInFirestoreAccount={handleSignInFirestoreAccount}
                       onSignInGoogle={handleGoogleSignIn}
+                      onSignInGoogleRedirect={
+                        offerRedirectFallback
+                          ? handleGoogleSignInRedirect
+                          : undefined
+                      }
                     />
                   )}
 

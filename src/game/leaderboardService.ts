@@ -7,6 +7,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { getFirestoreAccountToken } from './firestoreAccountClient';
 import { TeamRole } from './types';
 
 export type LeaderboardPeriod = 'daily' | 'weekly' | 'all_time';
@@ -46,28 +47,24 @@ async function getBearerHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  const user = auth.currentUser;
-  if (user) {
-    try {
-      const token = await user.getIdToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-    } catch {
-      // Proceed without token if refresh fails transiently
-    }
+  const token = await getVerifiedAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
 
 export async function getVerifiedAuthToken(): Promise<string | undefined> {
   const user = auth.currentUser;
-  if (!user) return undefined;
-  try {
-    return await user.getIdToken();
-  } catch {
-    return undefined;
+  if (user) {
+    try {
+      return await user.getIdToken();
+    } catch {
+      // Fall through to Firestore account session token if available
+    }
   }
+  const fsToken = getFirestoreAccountToken();
+  return fsToken ?? undefined;
 }
 
 async function fetchFirestoreLeaderboardEntries(
@@ -206,7 +203,7 @@ export async function startVerifiedSoloMatch(params: {
   levelId: number;
   playerRole: TeamRole;
 }): Promise<string | null> {
-  if (!auth.currentUser) return null;
+  if (!auth.currentUser && !getFirestoreAccountToken()) return null;
   try {
     const headers = await getBearerHeaders();
     if (!headers.Authorization) return null;
@@ -231,7 +228,7 @@ export async function completeVerifiedSoloMatch(params: {
   username: string;
   avatarId: string;
 }): Promise<{ verified: boolean; credited: boolean }> {
-  if (!auth.currentUser || !params.sessionId) {
+  if ((!auth.currentUser && !getFirestoreAccountToken()) || !params.sessionId) {
     return { verified: false, credited: false };
   }
   try {
@@ -259,7 +256,7 @@ export async function syncLeaderboardIdentity(
   username: string,
   avatarId: string,
 ): Promise<void> {
-  if (!auth.currentUser) return;
+  if (!auth.currentUser && !getFirestoreAccountToken()) return;
   try {
     const headers = await getBearerHeaders();
     if (!headers.Authorization) return;
@@ -274,7 +271,7 @@ export async function syncLeaderboardIdentity(
 }
 
 export async function removeLeaderboardAccountData(): Promise<void> {
-  if (!auth.currentUser) return;
+  if (!auth.currentUser && !getFirestoreAccountToken()) return;
   try {
     const headers = await getBearerHeaders();
     if (!headers.Authorization) return;

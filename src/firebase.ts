@@ -1,21 +1,28 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   inMemoryPersistence,
-  setPersistence,
   signInWithPopup,
   signInWithRedirect,
+  type Auth,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+// Verified Google OAuth allowlisted hosts where our Express /__/auth/* reverse proxy
+// can serve Firebase Auth first-party (avoiding Chrome third-party cookie/storage blocks)
+const SAME_ORIGIN_AUTH_HOSTS = new Set<string>([
+  'ais-dev-znwaipozs5lobsiosz2vrf-635366119837.asia-southeast1.run.app',
+  'ais-pre-znwaipozs5lobsiosz2vrf-635366119837.asia-southeast1.run.app',
+  'ais-mob-znwaipozs5lobsiosz2vrf-635366119837.asia-southeast1.run.app',
+]);
 
 export function isEmbeddedInAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -23,7 +30,7 @@ export function isEmbeddedInAppBrowser(): boolean {
   return /WhatsApp|FBAN|FBAV|Instagram|Line\/|TikTok|Snapchat|; wv\)/i.test(ua);
 }
 
-function isRunningInIframe(): boolean {
+export function isRunningInIframe(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     return window.self !== window.top;
@@ -32,9 +39,52 @@ function isRunningInIframe(): boolean {
   }
 }
 
+export function canUseRedirectSignIn(): boolean {
+  return !isRunningInIframe() && !isEmbeddedInAppBrowser();
+}
+
+function resolveEffectiveAuthDomain(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    !isRunningInIframe() &&
+    SAME_ORIGIN_AUTH_HOSTS.has(window.location.hostname.toLowerCase())
+  ) {
+    return window.location.host;
+  }
+  return firebaseConfig.authDomain;
+}
+
+const app = initializeApp({
+  ...firebaseConfig,
+  authDomain: resolveEffectiveAuthDomain(),
+});
+
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      popupRedirectResolver: browserPopupRedirectResolver,
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
 export function formatFirebaseAuthError(
   err: unknown,
-  elapsedMs = 9999,
+  elapsedMs = 99999,
 ): string | null {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
@@ -46,25 +96,30 @@ export function formatFirebaseAuthError(
   }
 
   if (code === 'auth/popup-closed-by-user') {
-    // If closed almost instantly (< 1.2s), a browser/iframe/popup blocker likely killed it
-    if (elapsedMs < 1200) {
-      return isEmbeddedInAppBrowser()
-        ? 'Google sign-in cannot run inside an in-app browser. Tap the menu and choose "Open in Chrome" or "Open in Safari".'
-        : 'Sign-in window closed immediately. Please allow popups for this site or open in a full browser tab.';
+    // Firebase Auth waits 8,000ms after window.closed === true before rejecting with
+    // popup-closed-by-user. An elapsed time under ~10.5s means the popup closed within
+    // ~2.5s of opening (auto-closed by Chrome, cookie/popup blocker, or iframe restriction).
+    if (elapsedMs < 10_500) {
+      if (isEmbeddedInAppBrowser()) {
+        return 'Google sign-in cannot run inside an in-app browser. Tap the menu and choose "Open in Chrome" or "Open in Safari".';
+      }
+      return canUseRedirectSignIn()
+        ? 'The sign-in popup closed immediately in Chrome. Allow popups for this site or tap "Sign in without popup" below.'
+        : 'The sign-in popup closed immediately. Allow popups & third-party cookies for this site, or open the game in a full Chrome tab.';
     }
     return null;
   }
 
   if (code === 'auth/popup-blocked') {
     return isRunningInIframe()
-      ? 'Sign-in popup was blocked. Please allow popups for this site or open the game in a new browser tab.'
-      : 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
+      ? 'Sign-in popup was blocked. Please allow popups for this site or open the game in a new Chrome tab.'
+      : 'Sign-in popup was blocked by Chrome. Allow popups or tap "Sign in without popup" below.';
   }
 
   if (code === 'auth/unauthorized-domain') {
     const host =
       typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Google sign-in is not enabled for "${host}". Open the app from its authorized URL or add this domain in Firebase Auth settings.`;
+    return `Google sign-in is not authorized for "${host}". Open the game on an authorized URL or add "${host}" under Firebase Auth Authorized Domains.`;
   }
 
   if (code === 'auth/network-request-failed') {
@@ -74,11 +129,13 @@ export function formatFirebaseAuthError(
   if (code === 'auth/operation-not-supported-in-this-environment') {
     return isEmbeddedInAppBrowser()
       ? 'Google sign-in is blocked inside this in-app browser. Tap the menu and choose "Open in Chrome" or "Open in Safari".'
-      : 'Google sign-in is not supported in this browser mode. Try Chrome or Safari with cookies enabled.';
+      : 'Google sign-in is not supported in this browser mode. Try standard Chrome or Safari with cookies enabled.';
   }
 
   if (code === 'auth/web-storage-unsupported') {
-    return 'Browser storage is blocked (private/incognito or strict cookie settings). Enable cookies/storage or open in a standard browser tab.';
+    return isRunningInIframe()
+      ? 'Chrome blocked third-party storage inside the embedded preview. Open the game in a full Chrome tab or allow third-party cookies to sign in.'
+      : 'Chrome storage/cookies are blocked (Incognito or strict cookie settings). Enable cookies or tap "Sign in without popup" below.';
   }
 
   if (code === 'auth/account-exists-with-different-credential') {
@@ -89,17 +146,51 @@ export function formatFirebaseAuthError(
     return `Google sign-in failed (${code.replace('auth/', '')}). Please try again.`;
   }
 
-  return 'Google sign-in could not complete. Please allow popups or open in Chrome/Safari and try again.';
+  return 'Google sign-in could not complete. Please allow popups or open in a full Chrome tab and try again.';
 }
 
-export async function signInWithGoogleResilient(): Promise<{
+export interface GoogleSignInOutcome {
   ok: boolean;
   redirecting?: boolean;
+  offerRedirectFallback?: boolean;
   errorMessage?: string | null;
-}> {
+}
+
+export async function signInWithGoogleRedirect(): Promise<GoogleSignInOutcome> {
   if (isEmbeddedInAppBrowser()) {
     return {
       ok: false,
+      offerRedirectFallback: false,
+      errorMessage:
+        'Google blocks sign-in inside in-app browsers (like WhatsApp). Tap the top menu (⋮) and choose "Open in Chrome" or "Open in Safari" to sign in.',
+    };
+  }
+  if (isRunningInIframe()) {
+    return {
+      ok: false,
+      offerRedirectFallback: false,
+      errorMessage:
+        'Full-page redirect sign-in requires a standalone browser tab. Open the game in a new Chrome tab and try again.',
+    };
+  }
+  try {
+    await signInWithRedirect(auth, googleProvider);
+    return { ok: true, redirecting: true };
+  } catch (err) {
+    console.error('Google redirect sign-in failed:', err);
+    return {
+      ok: false,
+      offerRedirectFallback: false,
+      errorMessage: formatFirebaseAuthError(err),
+    };
+  }
+}
+
+export async function signInWithGoogleResilient(): Promise<GoogleSignInOutcome> {
+  if (isEmbeddedInAppBrowser()) {
+    return {
+      ok: false,
+      offerRedirectFallback: false,
       errorMessage:
         'Google blocks sign-in inside in-app browsers (like WhatsApp). Tap the top menu (⋮) and choose "Open in Chrome" or "Open in Safari" to sign in.',
     };
@@ -110,32 +201,22 @@ export async function signInWithGoogleResilient(): Promise<{
     await signInWithPopup(auth, googleProvider);
     return { ok: true };
   } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: unknown }).code)
         : '';
 
-    // Retry once with in-memory persistence if browser/iframe blocks IndexedDB/localStorage
-    if (code === 'auth/web-storage-unsupported') {
-      try {
-        await setPersistence(auth, inMemoryPersistence);
-        await signInWithPopup(auth, googleProvider);
-        return { ok: true };
-      } catch (retryErr) {
-        console.error('Google sign-in retry failed:', retryErr);
-        return {
-          ok: false,
-          errorMessage: formatFirebaseAuthError(retryErr, Date.now() - startedAt),
-        };
-      }
-    }
-
-    // Top-level mobile/desktop browser with blocked popup: fall back cleanly to redirect flow
-    if (
+    // In top-level Chrome (not inside an iframe), automatically fall back to full-page
+    // redirect whenever Chrome blocks or rejects popup-based OAuth
+    const shouldAutoRedirect =
+      canUseRedirectSignIn() &&
       (code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment') &&
-      !isRunningInIframe()
-    ) {
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/internal-error' ||
+        code === 'auth/web-storage-unsupported');
+
+    if (shouldAutoRedirect) {
       try {
         await signInWithRedirect(auth, googleProvider);
         return { ok: true, redirecting: true };
@@ -143,18 +224,21 @@ export async function signInWithGoogleResilient(): Promise<{
         console.error('Google sign-in redirect fallback failed:', redirectErr);
         return {
           ok: false,
-          errorMessage: formatFirebaseAuthError(
-            redirectErr,
-            Date.now() - startedAt,
-          ),
+          offerRedirectFallback: false,
+          errorMessage: formatFirebaseAuthError(redirectErr, Date.now() - startedAt),
         };
       }
     }
 
-    console.error('Google sign-in failed:', err);
+    console.error('Google sign-in failed:', code || err);
+    const errorMessage = formatFirebaseAuthError(err, elapsedMs);
     return {
       ok: false,
-      errorMessage: formatFirebaseAuthError(err, Date.now() - startedAt),
+      offerRedirectFallback:
+        canUseRedirectSignIn() &&
+        code !== 'auth/unauthorized-domain' &&
+        Boolean(errorMessage),
+      errorMessage,
     };
   }
 }

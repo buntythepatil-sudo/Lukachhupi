@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -33,7 +34,18 @@ import {
 import {
   extractBearerToken,
   verifyFirebaseIdToken,
+  type VerifiedFirebaseUser,
 } from './src/server/firebaseTokenVerifier.ts';
+import {
+  checkAuthRateLimit,
+  deleteFirestoreAccount,
+  fetchFirestoreAccountProfile,
+  loginFirestoreAccount,
+  normalizeAccountUsername,
+  registerFirestoreAccount,
+  saveFirestoreAccountProfile,
+  verifyFirestoreSessionToken,
+} from './src/server/firestoreAccountService.ts';
 import {
   type LeaderboardPeriod,
   verifiedLeaderboardStore,
@@ -528,6 +540,30 @@ function sanitizeAvatarId(raw: unknown, fallback = 'raju'): string {
   return fallback;
 }
 
+async function verifyAnyAuthToken(
+  rawToken: string | null | undefined,
+): Promise<VerifiedFirebaseUser | null> {
+  if (!rawToken || typeof rawToken !== 'string') return null;
+  const fsSession = verifyFirestoreSessionToken(rawToken);
+  if (fsSession) {
+    return {
+      uid: fsSession.uid,
+      email: null,
+      name: fsSession.username,
+      emailVerified: true,
+    };
+  }
+  return verifyFirebaseIdToken(rawToken);
+}
+
+function getClientIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim().slice(0, 64);
+  }
+  return (req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
 function attachVerifiedAuthAsync(
   player: ServerPlayer,
   rawAuthToken: unknown,
@@ -537,7 +573,7 @@ function attachVerifiedAuthAsync(
     player.avatarId = sanitizeAvatarId(rawAvatarId, player.avatarId);
   }
   if (typeof rawAuthToken !== 'string' || !rawAuthToken.trim()) return;
-  void verifyFirebaseIdToken(rawAuthToken).then((verified) => {
+  void verifyAnyAuthToken(rawAuthToken).then((verified) => {
     if (verified) {
       player.authUid = verified.uid;
     }
@@ -2259,7 +2295,314 @@ async function startServer(): Promise<void> {
   const app = express();
   const server = http.createServer(app);
 
+  // Load Firebase authDomain from applet config for same-origin /__/auth/* reverse proxying
+  let firebaseAuthDomain: string | null = null;
+  try {
+    const cfgRaw = fs.readFileSync(
+      path.resolve(__dirname, 'firebase-applet-config.json'),
+      'utf8',
+    );
+    const parsed = JSON.parse(cfgRaw) as { authDomain?: unknown };
+    if (
+      typeof parsed.authDomain === 'string' &&
+      /^[a-z0-9-]+\.(firebaseapp\.com|web\.app)$/i.test(parsed.authDomain)
+    ) {
+      firebaseAuthDomain = parsed.authDomain;
+    }
+  } catch {
+    firebaseAuthDomain = null;
+  }
+
+  // Allow cross-origin Firebase/Google OAuth popups to keep window.opener communication intact in Chrome
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/__/auth/')) {
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    }
+    next();
+  });
+
+  // Same-origin Firebase Auth helper reverse proxy (/__/auth/*) so Chrome does not block
+  // third-party storage/cookies on Firebase's auth iframe or OAuth popup/redirect handler
+  if (firebaseAuthDomain) {
+    const authTargetOrigin = `https://${firebaseAuthDomain}`;
+    app.all(
+      '/__/auth/*',
+      express.raw({ type: '*/*', limit: '64kb' }),
+      async (req, res) => {
+        const method = req.method.toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+          res.status(405).send('Method Not Allowed');
+          return;
+        }
+
+        const rawUrl = req.originalUrl || '';
+        if (
+          !rawUrl.startsWith('/__/auth/') ||
+          rawUrl.includes('..') ||
+          rawUrl.includes('\\') ||
+          /[\r\n\0]/.test(rawUrl)
+        ) {
+          res.status(400).send('Invalid auth path');
+          return;
+        }
+
+        try {
+          const forwardHeaders: Record<string, string> = {};
+          const allowedReqHeaders = [
+            'accept',
+            'accept-language',
+            'content-type',
+            'user-agent',
+            'cookie',
+          ];
+          for (const key of allowedReqHeaders) {
+            const val = req.headers[key];
+            if (typeof val === 'string' && val.length > 0) {
+              forwardHeaders[key] = val;
+            }
+          }
+
+          const hasBody =
+            method === 'POST' && Buffer.isBuffer(req.body) && req.body.length > 0;
+
+          const upstream = await fetch(`${authTargetOrigin}${rawUrl}`, {
+            method,
+            headers: forwardHeaders,
+            body: hasBody ? new Uint8Array(req.body) : undefined,
+            redirect: 'manual',
+          });
+
+          res.status(upstream.status);
+
+          const allowedResHeaders = [
+            'content-type',
+            'cache-control',
+            'location',
+            'content-security-policy',
+            'referrer-policy',
+            'x-content-type-options',
+            'vary',
+          ];
+          for (const key of allowedResHeaders) {
+            const val = upstream.headers.get(key);
+            if (val !== null) {
+              res.setHeader(key, val);
+            }
+          }
+
+          const setCookies =
+            typeof upstream.headers.getSetCookie === 'function'
+              ? upstream.headers.getSetCookie()
+              : [];
+          if (setCookies.length > 0) {
+            res.setHeader('set-cookie', setCookies);
+          }
+
+          if (method === 'HEAD') {
+            res.end();
+            return;
+          }
+
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          res.send(buf);
+        } catch (err) {
+          console.error('Firebase auth proxy error:', err);
+          res.status(502).send('Unable to reach Firebase Auth handler.');
+        }
+      },
+    );
+  }
+
   app.use(express.json({ limit: '16kb' }));
+
+  // Firestore Account Creation & Sign-In (works everywhere without third-party OAuth popups)
+  app.post('/api/accounts/register', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`reg:${ip}`, 10, 5 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many account creation attempts. Wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    try {
+      const result = await registerFirestoreAccount({
+        username: body.username,
+        password: body.password,
+        avatarId: body.avatarId,
+        initialProfile:
+          body.initialProfile && typeof body.initialProfile === 'object'
+            ? (body.initialProfile as Record<string, unknown>)
+            : undefined,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({
+        account: result.account,
+        profile: result.profile,
+        token: result.token,
+      });
+    } catch (err) {
+      console.error('Firestore account registration error:', err);
+      res.status(500).json({
+        error: 'Could not create your Firestore account right now. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/accounts/login', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`login:${ip}`, 15, 5 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many sign-in attempts. Wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const normalized = normalizeAccountUsername(body.username);
+    if (
+      normalized &&
+      !checkAuthRateLimit(`login_u:${normalized.usernameLower}`, 10, 5 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Too many attempts for this account. Wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    try {
+      const result = await loginFirestoreAccount({
+        username: body.username,
+        password: body.password,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({
+        account: result.account,
+        profile: result.profile,
+        token: result.token,
+      });
+    } catch (err) {
+      console.error('Firestore account login error:', err);
+      res.status(500).json({
+        error: 'Could not sign in right now. Please try again.',
+      });
+    }
+  });
+
+  app.get('/api/accounts/me', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const bearer = extractBearerToken(req.headers.authorization);
+    const session = verifyFirestoreSessionToken(bearer);
+    if (!session) {
+      res.status(401).json({ error: 'Account session expired. Please sign in again.' });
+      return;
+    }
+    try {
+      const profile = await fetchFirestoreAccountProfile(session);
+      if (!profile) {
+        res.status(404).json({ error: 'Account profile not found.' });
+        return;
+      }
+      res.json({
+        account: {
+          uid: session.uid,
+          username: profile.username,
+          usernameLower: session.usernameLower,
+          avatarId: profile.avatarId,
+        },
+        profile,
+      });
+    } catch (err) {
+      console.error('Firestore account fetch error:', err);
+      res.status(500).json({ error: 'Could not load your Firestore profile.' });
+    }
+  });
+
+  app.patch('/api/accounts/profile', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const bearer = extractBearerToken(req.headers.authorization);
+    const session = verifyFirestoreSessionToken(bearer);
+    if (!session) {
+      res.status(401).json({ error: 'Account session expired. Please sign in again.' });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    try {
+      const updated = await saveFirestoreAccountProfile(session, body);
+      if (!updated) {
+        res.status(404).json({ error: 'Account profile not found.' });
+        return;
+      }
+      verifiedLeaderboardStore.updatePlayerIdentity(
+        session.uid,
+        updated.username,
+        updated.avatarId,
+      );
+      res.json({
+        account: {
+          uid: session.uid,
+          username: updated.username,
+          usernameLower: session.usernameLower,
+          avatarId: updated.avatarId,
+        },
+        profile: updated,
+      });
+    } catch (err) {
+      console.error('Firestore account profile save error:', err);
+      res.status(500).json({ error: 'Could not save your profile to Firestore.' });
+    }
+  });
+
+  app.delete('/api/accounts/me', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`del:${ip}`, 8, 5 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many attempts. Wait a few minutes and try again.',
+      });
+      return;
+    }
+    const bearer = extractBearerToken(req.headers.authorization);
+    const session = verifyFirestoreSessionToken(bearer);
+    if (!session) {
+      res.status(401).json({ error: 'Account session expired. Please sign in again.' });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    try {
+      const result = await deleteFirestoreAccount(session, body.password);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      verifiedLeaderboardStore.removePlayer(session.uid);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Firestore account deletion error:', err);
+      res.status(500).json({ error: 'Could not delete your account right now.' });
+    }
+  });
 
   // Global Leaderboard (Daily / Weekly / All-Time Top 100 from server-verified wins)
   app.get('/api/leaderboard', async (req, res) => {
@@ -2270,7 +2613,7 @@ async function startServer(): Promise<void> {
         : 'all_time';
 
     const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = bearer ? await verifyFirebaseIdToken(bearer) : null;
+    const verifiedUser = bearer ? await verifyAnyAuthToken(bearer) : null;
 
     const snapshot = verifiedLeaderboardStore.getLeaderboardSnapshot(
       period,
@@ -2280,10 +2623,10 @@ async function startServer(): Promise<void> {
     res.json(snapshot);
   });
 
-  // Start a single-use server-tracked solo match session (requires verified Firebase Auth)
+  // Start a single-use server-tracked solo match session (requires verified account)
   app.post('/api/matches/start', async (req, res) => {
     const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyFirebaseIdToken(bearer);
+    const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required to record ranked matches.' });
       return;
@@ -2311,7 +2654,7 @@ async function startServer(): Promise<void> {
   // Finalize a server-tracked solo match session (rejects arbitrary/fake score submissions)
   app.post('/api/matches/complete', async (req, res) => {
     const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyFirebaseIdToken(bearer);
+    const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -2341,7 +2684,7 @@ async function startServer(): Promise<void> {
   // Update only display username & village avatar on existing verified leaderboard records
   app.post('/api/leaderboard/identity', async (req, res) => {
     const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyFirebaseIdToken(bearer);
+    const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -2362,7 +2705,7 @@ async function startServer(): Promise<void> {
   // Remove player's leaderboard records upon verified account deletion
   app.delete('/api/leaderboard/me', async (req, res) => {
     const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyFirebaseIdToken(bearer);
+    const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;

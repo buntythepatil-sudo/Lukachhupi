@@ -1,0 +1,844 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
+const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,32}$/;
+const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
+const HEX64_PATTERN = /^[a-f0-9]{64}$/;
+const TOTAL_LEVELS = 15;
+const MAX_STAT_VALUE = 1_000_000;
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TOKEN_PREFIX = 'fsa1.';
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId: string;
+}
+
+export interface FirestoreAccountSummary {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  avatarId: string;
+}
+
+export interface FirestoreAccountProfileData {
+  uid: string;
+  usernameLower: string;
+  username: string;
+  avatarId: string;
+  matchesPlayed: number;
+  matchesWon: number;
+  matchesLost: number;
+  timesAsSeeker: number;
+  successfulHidingRounds: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
+  unlockedLevel: number;
+  completedLevels: number[];
+  levelStars: Record<string, number>;
+}
+
+export interface VerifiedFirestoreAccountSession {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  profileKey: string;
+  authProofId: string;
+  exp: number;
+}
+
+let cachedConfig: FirebaseAppletConfig | null = null;
+
+function getFirestoreConfig(): FirebaseAppletConfig {
+  if (cachedConfig) return cachedConfig;
+  const configPath = path.resolve(
+    __dirname,
+    '..',
+    '..',
+    'firebase-applet-config.json',
+  );
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const parsed = JSON.parse(raw) as Partial<FirebaseAppletConfig>;
+  if (
+    typeof parsed.projectId !== 'string' ||
+    typeof parsed.apiKey !== 'string' ||
+    typeof parsed.firestoreDatabaseId !== 'string'
+  ) {
+    throw new Error('Firebase applet configuration is incomplete.');
+  }
+  cachedConfig = {
+    projectId: parsed.projectId.trim(),
+    apiKey: parsed.apiKey.trim(),
+    firestoreDatabaseId: parsed.firestoreDatabaseId.trim(),
+  };
+  return cachedConfig;
+}
+
+// Ephemeral fallback key when ACCOUNT_SESSION_SECRET env var is unset
+const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+
+function getSessionEncryptionKey(): Buffer {
+  const envSecret = process.env.ACCOUNT_SESSION_SECRET;
+  if (typeof envSecret === 'string' && envSecret.trim().length >= 16) {
+    return crypto.createHash('sha256').update(envSecret.trim()).digest();
+  }
+  return EPHEMERAL_FALLBACK_KEY;
+}
+
+// Sliding-window rate limiting to prevent credential brute-forcing
+const rateLimitBuckets = new Map<string, number[]>();
+
+export function checkAuthRateLimit(
+  bucketKey: string,
+  maxAttempts: number,
+  windowMs: number,
+): boolean {
+  const now = Date.now();
+  const prev = rateLimitBuckets.get(bucketKey) ?? [];
+  const recent = prev.filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxAttempts) {
+    rateLimitBuckets.set(bucketKey, recent);
+    return false;
+  }
+  recent.push(now);
+  rateLimitBuckets.set(bucketKey, recent);
+  if (rateLimitBuckets.size > 5000) {
+    for (const [k, list] of rateLimitBuckets.entries()) {
+      if (list.every((ts) => now - ts >= windowMs)) {
+        rateLimitBuckets.delete(k);
+      }
+    }
+  }
+  return true;
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function normalizeAccountUsername(raw: unknown): {
+  username: string;
+  usernameLower: string;
+} | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/\s+/g, '').trim();
+  const lower = cleaned.toLowerCase();
+  if (!HANDLE_PATTERN.test(lower)) return null;
+  return {
+    username: cleaned.slice(0, 20),
+    usernameLower: lower,
+  };
+}
+
+export function validateAccountPassword(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (raw.length < 6 || raw.length > 72) return null;
+  return raw;
+}
+
+export function sanitizeAccountAvatarId(raw: unknown): string {
+  if (typeof raw === 'string' && AVATAR_ID_PATTERN.test(raw.trim())) {
+    return raw.trim();
+  }
+  return 'raju';
+}
+
+function deriveAuthProofId(usernameLower: string, password: string): string {
+  return crypto
+    .scryptSync(password, `gully1995:auth:${usernameLower}`, 32, {
+      N: 16384,
+      r: 8,
+      p: 1,
+    })
+    .toString('hex');
+}
+
+export function mintFirestoreSessionToken(
+  session: Omit<VerifiedFirestoreAccountSession, 'exp'>,
+): string {
+  const payload: VerifiedFirestoreAccountSession = {
+    ...session,
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const key = getSessionEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const combined = Buffer.concat([iv, tag, encrypted]);
+  return `${TOKEN_PREFIX}${combined.toString('base64url')}`;
+}
+
+export function verifyFirestoreSessionToken(
+  rawToken: unknown,
+): VerifiedFirestoreAccountSession | null {
+  if (typeof rawToken !== 'string') return null;
+  const trimmed = rawToken.trim();
+  if (!trimmed.startsWith(TOKEN_PREFIX) || trimmed.length > 2048) return null;
+
+  try {
+    const combined = Buffer.from(trimmed.slice(TOKEN_PREFIX.length), 'base64url');
+    if (combined.length < 12 + 16 + 10) return null;
+    const iv = combined.subarray(0, 12);
+    const tag = combined.subarray(12, 28);
+    const ciphertext = combined.subarray(28);
+    const key = getSessionEncryptionKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]);
+    const parsed = JSON.parse(
+      decrypted.toString('utf8'),
+    ) as Partial<VerifiedFirestoreAccountSession>;
+    if (
+      typeof parsed.uid !== 'string' ||
+      !UID_PATTERN.test(parsed.uid) ||
+      typeof parsed.username !== 'string' ||
+      parsed.username.length < 1 ||
+      parsed.username.length > 20 ||
+      typeof parsed.usernameLower !== 'string' ||
+      !HANDLE_PATTERN.test(parsed.usernameLower) ||
+      typeof parsed.profileKey !== 'string' ||
+      !HEX64_PATTERN.test(parsed.profileKey) ||
+      typeof parsed.authProofId !== 'string' ||
+      !HEX64_PATTERN.test(parsed.authProofId) ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      uid: parsed.uid,
+      username: parsed.username,
+      usernameLower: parsed.usernameLower,
+      profileKey: parsed.profileKey,
+      authProofId: parsed.authProofId,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clampInt(raw: unknown, min: number, max: number): number {
+  const n = typeof raw === 'number' ? Math.floor(raw) : min;
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeCompletedLevels(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<number>();
+  for (const item of raw) {
+    const n = typeof item === 'number' ? Math.floor(item) : NaN;
+    if (Number.isFinite(n) && n >= 1 && n <= TOTAL_LEVELS) {
+      unique.add(n);
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+function sanitizeLevelStars(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const obj = raw as Record<string, unknown>;
+  for (let lvl = 1; lvl <= TOTAL_LEVELS; lvl++) {
+    const key = String(lvl);
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const clamped = Math.floor(val);
+      if (clamped >= 1 && clamped <= 3) {
+        out[key] = clamped;
+      }
+    }
+  }
+  return out;
+}
+
+export function sanitizeAccountProfileFields(
+  uid: string,
+  usernameLower: string,
+  raw: Record<string, unknown>,
+  fallbackUsername: string,
+): FirestoreAccountProfileData {
+  const rawName =
+    typeof raw.username === 'string'
+      ? raw.username.replace(/\s+/g, ' ').trim().slice(0, 20)
+      : '';
+  const username = rawName.length >= 1 ? rawName : fallbackUsername;
+  const avatarId = sanitizeAccountAvatarId(raw.avatarId);
+
+  const matchesPlayed = clampInt(raw.matchesPlayed, 0, MAX_STAT_VALUE);
+  const matchesWon = clampInt(raw.matchesWon, 0, matchesPlayed);
+  const matchesLost = clampInt(
+    raw.matchesLost,
+    0,
+    Math.max(0, matchesPlayed - matchesWon),
+  );
+  const timesAsSeeker = clampInt(raw.timesAsSeeker, 0, matchesPlayed);
+  const successfulHidingRounds = clampInt(
+    raw.successfulHidingRounds,
+    0,
+    matchesPlayed,
+  );
+  const currentWinStreak = clampInt(raw.currentWinStreak, 0, matchesWon);
+  const bestWinStreak = Math.max(
+    currentWinStreak,
+    clampInt(raw.bestWinStreak, 0, matchesWon),
+  );
+
+  const levelStars = sanitizeLevelStars(raw.levelStars);
+  const completedSet = new Set<number>(sanitizeCompletedLevels(raw.completedLevels));
+  for (const key of Object.keys(levelStars)) {
+    const lvl = Number.parseInt(key, 10);
+    if (lvl >= 1 && lvl <= TOTAL_LEVELS) {
+      completedSet.add(lvl);
+    }
+  }
+  const completedLevels = Array.from(completedSet).sort((a, b) => a - b);
+  const highestCompleted =
+    completedLevels.length > 0 ? completedLevels[completedLevels.length - 1] : 0;
+  const unlockedLevel = clampInt(
+    Math.max(
+      clampInt(raw.unlockedLevel, 1, TOTAL_LEVELS),
+      highestCompleted > 0 ? Math.min(TOTAL_LEVELS, highestCompleted + 1) : 1,
+    ),
+    1,
+    TOTAL_LEVELS,
+  );
+
+  return {
+    uid,
+    usernameLower,
+    username,
+    avatarId,
+    matchesPlayed,
+    matchesWon,
+    matchesLost,
+    timesAsSeeker,
+    successfulHidingRounds,
+    currentWinStreak,
+    bestWinStreak,
+    unlockedLevel,
+    completedLevels,
+    levelStars,
+  };
+}
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  integerValue?: string;
+  booleanValue?: boolean;
+  timestampValue?: string;
+  arrayValue?: { values?: FirestoreFieldValue[] };
+  mapValue?: { fields?: Record<string, FirestoreFieldValue> };
+}
+
+interface FirestoreDocumentResponse {
+  name?: string;
+  fields?: Record<string, FirestoreFieldValue>;
+}
+
+function getFirestoreBaseUrl(): {
+  documentsRoot: string;
+  docPathPrefix: string;
+  apiKey: string;
+} {
+  const cfg = getFirestoreConfig();
+  const docPathPrefix = `projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents`;
+  const documentsRoot = `https://firestore.googleapis.com/v1/${docPathPrefix}`;
+  return { documentsRoot, docPathPrefix, apiKey: cfg.apiKey };
+}
+
+function encodeProfileFields(
+  p: FirestoreAccountProfileData,
+): Record<string, FirestoreFieldValue> {
+  const starFields: Record<string, FirestoreFieldValue> = {};
+  for (const [k, v] of Object.entries(p.levelStars)) {
+    starFields[k] = { integerValue: String(v) };
+  }
+
+  return {
+    uid: { stringValue: p.uid },
+    usernameLower: { stringValue: p.usernameLower },
+    username: { stringValue: p.username },
+    avatarId: { stringValue: p.avatarId },
+    matchesPlayed: { integerValue: String(p.matchesPlayed) },
+    matchesWon: { integerValue: String(p.matchesWon) },
+    matchesLost: { integerValue: String(p.matchesLost) },
+    timesAsSeeker: { integerValue: String(p.timesAsSeeker) },
+    successfulHidingRounds: { integerValue: String(p.successfulHidingRounds) },
+    currentWinStreak: { integerValue: String(p.currentWinStreak) },
+    bestWinStreak: { integerValue: String(p.bestWinStreak) },
+    unlockedLevel: { integerValue: String(p.unlockedLevel) },
+    completedLevels: {
+      arrayValue: {
+        values: p.completedLevels.map((lvl) => ({
+          integerValue: String(lvl),
+        })),
+      },
+    },
+    levelStars: {
+      mapValue: {
+        fields: starFields,
+      },
+    },
+  };
+}
+
+function readStringField(
+  fields: Record<string, FirestoreFieldValue> | undefined,
+  key: string,
+): string {
+  const val = fields?.[key]?.stringValue;
+  return typeof val === 'string' ? val : '';
+}
+
+function readIntField(
+  fields: Record<string, FirestoreFieldValue> | undefined,
+  key: string,
+  fallback = 0,
+): number {
+  const val = fields?.[key]?.integerValue;
+  if (typeof val !== 'string') return fallback;
+  const parsed = Number.parseInt(val, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function decodeProfileDoc(
+  fields: Record<string, FirestoreFieldValue> | undefined,
+  expectedUid: string,
+  expectedHandle: string,
+): FirestoreAccountProfileData {
+  const completedValues = fields?.completedLevels?.arrayValue?.values ?? [];
+  const completedLevels: number[] = [];
+  for (const entry of completedValues) {
+    if (typeof entry.integerValue === 'string') {
+      const n = Number.parseInt(entry.integerValue, 10);
+      if (Number.isFinite(n)) completedLevels.push(n);
+    }
+  }
+
+  const starFields = fields?.levelStars?.mapValue?.fields ?? {};
+  const levelStars: Record<string, number> = {};
+  for (const [k, v] of Object.entries(starFields)) {
+    if (typeof v.integerValue === 'string') {
+      const n = Number.parseInt(v.integerValue, 10);
+      if (Number.isFinite(n)) levelStars[k] = n;
+    }
+  }
+
+  return sanitizeAccountProfileFields(
+    expectedUid,
+    expectedHandle,
+    {
+      username: readStringField(fields, 'username') || expectedHandle,
+      avatarId: readStringField(fields, 'avatarId') || 'raju',
+      matchesPlayed: readIntField(fields, 'matchesPlayed', 0),
+      matchesWon: readIntField(fields, 'matchesWon', 0),
+      matchesLost: readIntField(fields, 'matchesLost', 0),
+      timesAsSeeker: readIntField(fields, 'timesAsSeeker', 0),
+      successfulHidingRounds: readIntField(fields, 'successfulHidingRounds', 0),
+      currentWinStreak: readIntField(fields, 'currentWinStreak', 0),
+      bestWinStreak: readIntField(fields, 'bestWinStreak', 0),
+      unlockedLevel: readIntField(fields, 'unlockedLevel', 1),
+      completedLevels,
+      levelStars,
+    },
+    expectedHandle,
+  );
+}
+
+async function firestoreGetDoc(
+  collection: string,
+  docId: string,
+): Promise<{ exists: boolean; fields?: Record<string, FirestoreFieldValue> }> {
+  const { documentsRoot, apiKey } = getFirestoreBaseUrl();
+  const url = `${documentsRoot}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (res.status === 404) {
+    return { exists: false };
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Firestore read failed (${res.status}): ${errText.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as FirestoreDocumentResponse;
+  return { exists: true, fields: data.fields };
+}
+
+async function firestoreCommit(writes: unknown[]): Promise<Response> {
+  const { documentsRoot, apiKey } = getFirestoreBaseUrl();
+  const url = `${documentsRoot}:commit?key=${encodeURIComponent(apiKey)}`;
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ writes }),
+  });
+}
+
+export async function registerFirestoreAccount(params: {
+  username: unknown;
+  password: unknown;
+  avatarId?: unknown;
+  initialProfile?: Record<string, unknown>;
+}): Promise<
+  | {
+      ok: true;
+      account: FirestoreAccountSummary;
+      profile: FirestoreAccountProfileData;
+      token: string;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const normalized = normalizeAccountUsername(params.username);
+  if (!normalized) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Username must be 3–20 characters using letters, numbers, _, ., or - (no spaces).',
+    };
+  }
+  const password = validateAccountPassword(params.password);
+  if (!password) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Password must be between 6 and 72 characters.',
+    };
+  }
+
+  const avatarId = sanitizeAccountAvatarId(params.avatarId);
+
+  // Fast pre-check so duplicate usernames return a friendly 409 immediately
+  const existingHandle = await firestoreGetDoc(
+    'accountHandles',
+    normalized.usernameLower,
+  );
+  if (existingHandle.exists) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Username "@${normalized.usernameLower}" is already taken. Try another username or sign in.`,
+    };
+  }
+
+  const uid = `fs_${crypto.randomBytes(12).toString('hex')}`;
+  const profileKey = crypto.randomBytes(32).toString('hex');
+  const authProofId = deriveAuthProofId(normalized.usernameLower, password);
+
+  const initialProfile = sanitizeAccountProfileFields(
+    uid,
+    normalized.usernameLower,
+    {
+      ...(params.initialProfile ?? {}),
+      username: normalized.username,
+      avatarId,
+    },
+    normalized.username,
+  );
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+
+  const writes = [
+    {
+      update: {
+        name: `${docPathPrefix}/accountHandles/${normalized.usernameLower}`,
+        fields: {
+          usernameLower: { stringValue: normalized.usernameLower },
+          username: { stringValue: normalized.username },
+          uid: { stringValue: uid },
+          avatarId: { stringValue: avatarId },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+    {
+      update: {
+        name: `${docPathPrefix}/accountProfiles/${profileKey}`,
+        fields: encodeProfileFields(initialProfile),
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+    {
+      update: {
+        name: `${docPathPrefix}/accountAuth/${authProofId}`,
+        fields: {
+          uid: { stringValue: uid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: profileKey },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+  ];
+
+  const commitRes = await firestoreCommit(writes);
+  if (!commitRes.ok) {
+    const errBody = await commitRes.text().catch(() => '');
+    if (commitRes.status === 409 || /ALREADY_EXISTS/i.test(errBody)) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Username "@${normalized.usernameLower}" is already taken. Try another username or sign in.`,
+      };
+    }
+    console.error('Firestore account registration commit failed:', commitRes.status, errBody);
+    return {
+      ok: false,
+      status: 500,
+      error: 'Could not create your Firestore account right now. Please try again.',
+    };
+  }
+
+  const token = mintFirestoreSessionToken({
+    uid,
+    username: initialProfile.username,
+    usernameLower: normalized.usernameLower,
+    profileKey,
+    authProofId,
+  });
+
+  return {
+    ok: true,
+    account: {
+      uid,
+      username: initialProfile.username,
+      usernameLower: normalized.usernameLower,
+      avatarId: initialProfile.avatarId,
+    },
+    profile: initialProfile,
+    token,
+  };
+}
+
+export async function loginFirestoreAccount(params: {
+  username: unknown;
+  password: unknown;
+}): Promise<
+  | {
+      ok: true;
+      account: FirestoreAccountSummary;
+      profile: FirestoreAccountProfileData;
+      token: string;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const normalized = normalizeAccountUsername(params.username);
+  const password = validateAccountPassword(params.password);
+  if (!normalized || !password) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid username or password.',
+    };
+  }
+
+  const authProofId = deriveAuthProofId(normalized.usernameLower, password);
+  const [authDoc, handleDoc] = await Promise.all([
+    firestoreGetDoc('accountAuth', authProofId),
+    firestoreGetDoc('accountHandles', normalized.usernameLower),
+  ]);
+
+  if (!authDoc.exists || !handleDoc.exists) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid username or password.',
+    };
+  }
+
+  const authUid = readStringField(authDoc.fields, 'uid');
+  const authHandle = readStringField(authDoc.fields, 'usernameLower');
+  const profileKey = readStringField(authDoc.fields, 'profileKey');
+  const handleUid = readStringField(handleDoc.fields, 'uid');
+
+  if (
+    !UID_PATTERN.test(authUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    authHandle !== normalized.usernameLower ||
+    !timingSafeHexEqual(authUid, handleUid)
+  ) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid username or password.',
+    };
+  }
+
+  const profileDoc = await firestoreGetDoc('accountProfiles', profileKey);
+  if (!profileDoc.exists) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Account record could not be found.',
+    };
+  }
+
+  const profile = decodeProfileDoc(
+    profileDoc.fields,
+    authUid,
+    normalized.usernameLower,
+  );
+
+  const token = mintFirestoreSessionToken({
+    uid: authUid,
+    username: profile.username,
+    usernameLower: normalized.usernameLower,
+    profileKey,
+    authProofId,
+  });
+
+  return {
+    ok: true,
+    account: {
+      uid: authUid,
+      username: profile.username,
+      usernameLower: normalized.usernameLower,
+      avatarId: profile.avatarId,
+    },
+    profile,
+    token,
+  };
+}
+
+export async function fetchFirestoreAccountProfile(
+  session: VerifiedFirestoreAccountSession,
+): Promise<FirestoreAccountProfileData | null> {
+  const docSnap = await firestoreGetDoc('accountProfiles', session.profileKey);
+  if (!docSnap.exists) return null;
+  return decodeProfileDoc(docSnap.fields, session.uid, session.usernameLower);
+}
+
+export async function saveFirestoreAccountProfile(
+  session: VerifiedFirestoreAccountSession,
+  rawUpdate: Record<string, unknown>,
+): Promise<FirestoreAccountProfileData | null> {
+  const existing = await fetchFirestoreAccountProfile(session);
+  if (!existing) return null;
+
+  const merged = sanitizeAccountProfileFields(
+    session.uid,
+    session.usernameLower,
+    {
+      ...existing,
+      ...rawUpdate,
+    },
+    existing.username,
+  );
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+  const encoded = encodeProfileFields(merged);
+
+  const commitRes = await firestoreCommit([
+    {
+      update: {
+        name: `${docPathPrefix}/accountProfiles/${session.profileKey}`,
+        fields: encoded,
+      },
+      updateMask: {
+        fieldPaths: [
+          'username',
+          'avatarId',
+          'matchesPlayed',
+          'matchesWon',
+          'matchesLost',
+          'timesAsSeeker',
+          'successfulHidingRounds',
+          'currentWinStreak',
+          'bestWinStreak',
+          'unlockedLevel',
+          'completedLevels',
+          'levelStars',
+        ],
+      },
+      currentDocument: { exists: true },
+      updateTransforms: [
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+  ]);
+
+  if (!commitRes.ok) {
+    const errText = await commitRes.text().catch(() => '');
+    console.error('Firestore account profile update failed:', commitRes.status, errText);
+    throw new Error('Could not save profile to Firestore.');
+  }
+
+  return merged;
+}
+
+export async function deleteFirestoreAccount(
+  session: VerifiedFirestoreAccountSession,
+  passwordRaw: unknown,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const password = validateAccountPassword(passwordRaw);
+  if (!password) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Enter your account password to confirm permanent deletion.',
+    };
+  }
+
+  const candidateProofId = deriveAuthProofId(session.usernameLower, password);
+  if (!timingSafeHexEqual(candidateProofId, session.authProofId)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Incorrect password. Account was not deleted.',
+    };
+  }
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+  const commitRes = await firestoreCommit([
+    {
+      delete: `${docPathPrefix}/accountProfiles/${session.profileKey}`,
+    },
+    {
+      delete: `${docPathPrefix}/accountAuth/${session.authProofId}`,
+    },
+  ]);
+
+  if (!commitRes.ok) {
+    const errText = await commitRes.text().catch(() => '');
+    console.error('Firestore account deletion failed:', commitRes.status, errText);
+    return {
+      ok: false,
+      status: 500,
+      error: 'Could not delete your Firestore account right now. Please try again.',
+    };
+  }
+
+  return { ok: true };
+}

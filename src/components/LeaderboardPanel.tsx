@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Trophy,
 } from 'lucide-react';
+import { FirestoreAccountSessionUser } from '../game/firestoreAccountClient';
 import {
   fetchGlobalLeaderboard,
   LeaderboardEntry,
@@ -18,16 +19,21 @@ import {
   LeaderboardSnapshot,
 } from '../game/leaderboardService';
 import { TOTAL_LEVELS } from '../game/levels';
+import { AccountAuthForm } from './AccountAuthForm';
 import { ProfileAvatar } from './ProfileAvatar';
 
 interface LeaderboardPanelProps {
   firebaseUser: FirebaseUser | null;
+  firestoreAccount: FirestoreAccountSessionUser | null;
   authBusy: boolean;
   syncError?: string | null;
   playerUsername: string;
   playerAvatarId: string;
   refreshToken: number;
+  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
+  onSignInGoogleRedirect?: () => void;
 }
 
 const PERIOD_TABS: Array<{ id: LeaderboardPeriod; label: string }> = [
@@ -38,17 +44,24 @@ const PERIOD_TABS: Array<{ id: LeaderboardPeriod; label: string }> = [
 
 export function LeaderboardPanel({
   firebaseUser,
+  firestoreAccount,
   authBusy,
   syncError,
   playerUsername,
   playerAvatarId,
   refreshToken,
+  onCreateFirestoreAccount,
+  onSignInFirestoreAccount,
   onSignInGoogle,
+  onSignInGoogleRedirect,
 }: LeaderboardPanelProps) {
   const [period, setPeriod] = useState<LeaderboardPeriod>('all_time');
   const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showAuthForm, setShowAuthForm] = useState(false);
+
+  const currentUid = firebaseUser?.uid ?? firestoreAccount?.uid ?? null;
 
   const loadLeaderboard = useCallback(async () => {
     setLoading(true);
@@ -69,12 +82,11 @@ export function LeaderboardPanel({
 
   useEffect(() => {
     void loadLeaderboard();
-  }, [loadLeaderboard, firebaseUser?.uid, refreshToken]);
+  }, [loadLeaderboard, currentUid, refreshToken]);
 
   const entries = snapshot?.entries ?? [];
   const top3 = entries.slice(0, 3);
   const restEntries = entries.slice(3);
-  const currentUid = firebaseUser?.uid ?? null;
   const currentUserRank = snapshot?.currentUser ?? null;
 
   const podiumOrder: Array<{
@@ -148,7 +160,7 @@ export function LeaderboardPanel({
       </div>
 
       {/* Current Player Highlighted Ranking Card */}
-      {firebaseUser ? (
+      {currentUid ? (
         <div className="rounded-xl border border-amber-300/45 bg-gradient-to-r from-amber-500/18 via-[#261910] to-[#1a110b] px-3 py-2.5 shadow-md">
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -202,23 +214,30 @@ export function LeaderboardPanel({
                 Sign in to rank globally
               </div>
               <div className="text-[11px] text-amber-100/65">
-                Verified Google accounts track daily, weekly &amp; all-time wins.
+                Create a Firestore account to track daily, weekly &amp; all-time wins.
               </div>
             </div>
             <button
               type="button"
-              onClick={onSignInGoogle}
+              onClick={() => setShowAuthForm((prev) => !prev)}
               disabled={authBusy}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl bg-[#d96b27] hover:bg-[#e87933] px-3 py-1.5 text-xs font-bold text-white whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl bg-[#d96b27] hover:bg-[#e87933] px-3 py-1.5 text-xs font-bold text-white whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
             >
               <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{authBusy ? 'Signing in...' : 'Sign In'}</span>
+              <span>{showAuthForm ? 'Hide' : 'Sign In'}</span>
             </button>
           </div>
-          {syncError && (
-            <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug">
-              {syncError}
-            </div>
+          {(showAuthForm || syncError) && (
+            <AccountAuthForm
+              compact
+              authBusy={authBusy}
+              errorMessage={syncError}
+              defaultUsername={playerUsername}
+              onCreateFirestoreAccount={onCreateFirestoreAccount}
+              onSignInFirestoreAccount={onSignInFirestoreAccount}
+              onSignInGoogle={onSignInGoogle}
+              onSignInGoogleRedirect={onSignInGoogleRedirect}
+            />
           )}
         </div>
       )}

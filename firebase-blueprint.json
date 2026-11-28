@@ -793,6 +793,182 @@
         "isOnline",
         "verifiedAt"
       ]
+    },
+    "AccountHandle": {
+      "title": "Firestore Account Handle",
+      "description": "Public non-PII username handle reservation mapping a lowercase handle to a player account UID.",
+      "type": "object",
+      "properties": {
+        "usernameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_.-]+$",
+          "description": "Normalized lowercase username handle matching the document ID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "description": "Player-chosen display username."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 27,
+          "maxLength": 27,
+          "pattern": "^fs_[a-f0-9]{24}$",
+          "description": "Server-generated unique Firestore account UID."
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Initial selected village avatar ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account handle was reserved."
+        }
+      },
+      "required": ["usernameLower", "username", "uid", "avatarId", "createdAt"]
+    },
+    "AccountAuthProof": {
+      "title": "Firestore Account Auth Capability Proof",
+      "description": "Capability-keyed document indexed by a 256-bit server-derived scrypt credential proof (never listable).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 27,
+          "maxLength": 27,
+          "pattern": "^fs_[a-f0-9]{24}$",
+          "description": "Account UID matching the handle and profile."
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_.-]+$",
+          "description": "Normalized lowercase username handle."
+        },
+        "profileKey": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Random 256-bit capability key pointing to the account profile document."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account auth record was created."
+        }
+      },
+      "required": ["uid", "usernameLower", "profileKey", "createdAt"]
+    },
+    "AccountProfile": {
+      "title": "Firestore Account Player Profile",
+      "description": "Capability-keyed persistent player profile and game stats for Firestore accounts (never listable).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 27,
+          "maxLength": 27,
+          "pattern": "^fs_[a-f0-9]{24}$",
+          "description": "Firestore account UID."
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_.-]+$",
+          "description": "Immutable lowercase username handle."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Player display username."
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Selected village portrait avatar ID."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total matches played."
+        },
+        "matchesWon": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "matchesLost": {
+          "type": "integer",
+          "description": "Total matches lost."
+        },
+        "timesAsSeeker": {
+          "type": "integer",
+          "description": "Total matches played as seeker."
+        },
+        "successfulHidingRounds": {
+          "type": "integer",
+          "description": "Total rounds survived as hider."
+        },
+        "currentWinStreak": {
+          "type": "integer",
+          "description": "Current consecutive win streak."
+        },
+        "bestWinStreak": {
+          "type": "integer",
+          "description": "Best consecutive win streak."
+        },
+        "unlockedLevel": {
+          "type": "integer",
+          "description": "Highest unlocked map level from 1 to 15."
+        },
+        "completedLevels": {
+          "type": "array",
+          "description": "List of completed map IDs (integers 1 through 15)."
+        },
+        "levelStars": {
+          "type": "object",
+          "description": "Map of level ID strings ('1' through '15') to earned stars (1 to 3)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest profile sync."
+        }
+      },
+      "required": [
+        "uid",
+        "usernameLower",
+        "username",
+        "avatarId",
+        "matchesPlayed",
+        "matchesWon",
+        "matchesLost",
+        "timesAsSeeker",
+        "successfulHidingRounds",
+        "currentWinStreak",
+        "bestWinStreak",
+        "unlockedLevel",
+        "completedLevels",
+        "levelStars",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -879,6 +1055,24 @@
         "$ref": "#/entities/VerifiedMatchRecord"
       },
       "description": "Server-verified match results readable only by their participant owner; strictly read-only to clients."
+    },
+    "/accountHandles/{handle}": {
+      "schema": {
+        "$ref": "#/entities/AccountHandle"
+      },
+      "description": "Immutable non-PII username handle reservation for Firestore accounts; single-doc get only, never listable."
+    },
+    "/accountAuth/{authProofId}": {
+      "schema": {
+        "$ref": "#/entities/AccountAuthProof"
+      },
+      "description": "Capability-keyed account auth record indexed by 256-bit scrypt credential proof; never listable, atomically coupled to handle and profile."
+    },
+    "/accountProfiles/{profileKey}": {
+      "schema": {
+        "$ref": "#/entities/AccountProfile"
+      },
+      "description": "Capability-keyed player profile and stats for Firestore accounts; never listable."
     }
   }
 }

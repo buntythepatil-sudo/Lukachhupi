@@ -18,6 +18,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { useState } from 'react';
+import { FirestoreAccountSessionUser } from '../game/firestoreAccountClient';
 import { DirectoryPlayer, FriendRecord, BlockedRecord } from '../game/friendsService';
 import { PROFILE_USERNAME_MAX_LENGTH } from '../game/playerProfile';
 import {
@@ -27,12 +28,14 @@ import {
   PlayerReportRecord,
   PrivacySafetySettings,
 } from '../game/privacyService';
+import { AccountAuthForm } from './AccountAuthForm';
 import { ProfileAvatar } from './ProfileAvatar';
 
 type PrivacyTab = 'privacy' | 'safety' | 'account';
 
 interface PrivacySafetyPanelProps {
   firebaseUser: FirebaseUser | null;
+  firestoreAccount: FirestoreAccountSessionUser | null;
   authBusy: boolean;
   syncError?: string | null;
   privacySettings: PrivacySafetySettings;
@@ -41,9 +44,13 @@ interface PrivacySafetyPanelProps {
   blockedUsers: BlockedRecord[];
   submittedReports: PlayerReportRecord[];
   roomPlayers: Array<{ id: string; name: string }>;
+  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
+  onSignInGoogleRedirect?: () => void;
   onSignOutGoogle: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
+  onDeleteFirestoreAccount: (password: string) => Promise<void>;
   onUpdatePrivacySettings: (
     partial: Partial<PrivacySafetySettings>,
   ) => Promise<void>;
@@ -65,6 +72,7 @@ interface PrivacySafetyPanelProps {
 
 export function PrivacySafetyPanel({
   firebaseUser,
+  firestoreAccount,
   authBusy,
   syncError,
   privacySettings,
@@ -73,9 +81,13 @@ export function PrivacySafetyPanel({
   blockedUsers,
   submittedReports,
   roomPlayers,
+  onCreateFirestoreAccount,
+  onSignInFirestoreAccount,
   onSignInGoogle,
+  onSignInGoogleRedirect,
   onSignOutGoogle,
   onDeleteAccount,
+  onDeleteFirestoreAccount,
   onUpdatePrivacySettings,
   onSearchPlayers,
   onBlockPlayer,
@@ -111,9 +123,12 @@ export function PrivacySafetyPanel({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteAckChecked, setDeleteAckChecked] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const isAnyCloudAccount = Boolean(firebaseUser || firestoreAccount);
+  const isFirestoreOnlyAccount = Boolean(firestoreAccount && !firebaseUser);
   const blockedIds = new Set(blockedUsers.map((b) => b.uid));
 
   const handleToggleSetting = async (
@@ -190,19 +205,28 @@ export function PrivacySafetyPanel({
 
   const handleConfirmAccountDeletion = async () => {
     if (
-      !firebaseUser ||
+      !isAnyCloudAccount ||
       !deleteAckChecked ||
       deleteConfirmText.trim().toUpperCase() !== 'DELETE'
     ) {
       return;
     }
+    if (isFirestoreOnlyAccount && deletePassword.length < 6) {
+      setDeleteError('Enter your account password to confirm permanent deletion.');
+      return;
+    }
     setDeleteBusy(true);
     setDeleteError(null);
     try {
-      await onDeleteAccount();
+      if (isFirestoreOnlyAccount) {
+        await onDeleteFirestoreAccount(deletePassword);
+      } else {
+        await onDeleteAccount();
+      }
       setShowDeleteConfirm(false);
       setDeleteAckChecked(false);
       setDeleteConfirmText('');
+      setDeletePassword('');
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -230,6 +254,7 @@ export function PrivacySafetyPanel({
   const canConfirmDelete =
     deleteAckChecked &&
     deleteConfirmText.trim().toUpperCase() === 'DELETE' &&
+    (!isFirestoreOnlyAccount || deletePassword.length >= 6) &&
     !deleteBusy;
 
   return (
@@ -288,32 +313,26 @@ export function PrivacySafetyPanel({
         </button>
       </div>
 
-      {/* Sign-In Notice when Offline/Guest */}
-      {!firebaseUser && (
+      {/* Sign-In Notice when Offline/Guest on Privacy or Safety tabs */}
+      {!isAnyCloudAccount && activeTab !== 'account' && (
         <div className="rounded-xl border border-amber-300/25 bg-[#150e0a]/90 p-2.5">
           <div className="flex items-start gap-2">
             <Cloud className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <div className="text-[11px] font-bold text-amber-50">
-                Sign in with Google for Cloud Privacy &amp; Reports
+                Create a Firestore Account or Sign In
               </div>
               <p className="mt-0.5 text-[10px] text-amber-100/70 leading-snug">
-                Privacy preferences save locally right away, and sync with Firestore rules, blocked lists, player reports, and account controls once signed in.
+                Privacy preferences save locally right away. Open the Account tab to create a Firestore account or sign in with Google.
               </p>
               <button
                 type="button"
-                onClick={onSignInGoogle}
-                disabled={authBusy}
-                className="mt-2 inline-flex items-center gap-1.5 min-h-[32px] rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-bold text-[#1d140e] cursor-pointer disabled:opacity-60"
+                onClick={() => setActiveTab('account')}
+                className="mt-2 inline-flex items-center gap-1.5 min-h-[30px] rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 text-[11px] font-bold text-[#1d140e] cursor-pointer"
               >
-                <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{authBusy ? 'Connecting...' : 'Sign in with Google'}</span>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Open Account Tab</span>
               </button>
-              {syncError && (
-                <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-100 leading-snug">
-                  {syncError}
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -821,24 +840,24 @@ export function PrivacySafetyPanel({
       {/* TAB 3: ACCOUNT LOGOUT & VERIFIED ACCOUNT DELETION */}
       {activeTab === 'account' && (
         <div className="space-y-2.5">
-          {!firebaseUser ? (
+          {!isAnyCloudAccount ? (
             <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/90 p-3 text-center">
               <Shield className="w-6 h-6 text-amber-300 mx-auto" aria-hidden="true" />
               <div className="mt-1.5 text-xs font-bold text-amber-50">
                 Playing as Guest (Local Save)
               </div>
               <p className="mt-1 text-[10.5px] text-amber-100/70 leading-relaxed">
-                Sign in with a verified Google account to manage cloud logout or permanent account deletion.
+                Create a Firestore username &amp; password account or sign in to save your profile in the cloud and manage account deletion.
               </p>
-              <button
-                type="button"
-                onClick={onSignInGoogle}
-                disabled={authBusy}
-                className="mt-2.5 w-full inline-flex items-center justify-center gap-2 min-h-[38px] rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-bold text-[#1d140e] cursor-pointer disabled:opacity-60"
-              >
-                <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{authBusy ? 'Connecting...' : 'Sign in with Google'}</span>
-              </button>
+              <AccountAuthForm
+                compact
+                authBusy={authBusy}
+                errorMessage={syncError}
+                onCreateFirestoreAccount={onCreateFirestoreAccount}
+                onSignInFirestoreAccount={onSignInFirestoreAccount}
+                onSignInGoogle={onSignInGoogle}
+                onSignInGoogleRedirect={onSignInGoogleRedirect}
+              />
             </div>
           ) : (
             <>
@@ -847,15 +866,19 @@ export function PrivacySafetyPanel({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-amber-50 truncate">
-                      {firebaseUser.displayName || 'Player Account'}
+                      {firebaseUser
+                        ? firebaseUser.displayName || 'Player Account'
+                        : firestoreAccount?.username || 'Player Account'}
                     </div>
                     <div className="text-[10px] text-amber-100/65 truncate">
-                      {firebaseUser.email || 'Google Account'}
+                      {firebaseUser
+                        ? firebaseUser.email || 'Google Account'
+                        : `@${firestoreAccount?.usernameLower ?? ''} · Firestore Account`}
                     </div>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-950/50 px-2 py-0.5 text-[9.5px] font-bold text-emerald-200 shrink-0">
                     <Check className="w-2.5 h-2.5" aria-hidden="true" />
-                    Verified
+                    Active
                   </span>
                 </div>
 
@@ -879,7 +902,7 @@ export function PrivacySafetyPanel({
                   </span>
                 </div>
                 <p className="text-[10px] text-rose-100/80 leading-snug">
-                  Permanently removes your online account, cloud profile, match statistics, friends list, blocked list, pending requests, and privacy settings.
+                  Permanently removes your online account, Firestore profile, match statistics, leaderboard ranking, and saved progress.
                 </p>
 
                 {!showDeleteConfirm ? (
@@ -889,6 +912,7 @@ export function PrivacySafetyPanel({
                       setShowDeleteConfirm(true);
                       setDeleteAckChecked(false);
                       setDeleteConfirmText('');
+                      setDeletePassword('');
                       setDeleteError(null);
                     }}
                     className="w-full inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-xl border border-rose-400/45 bg-rose-950/60 hover:bg-rose-900/75 px-3 py-1.5 text-[11px] font-bold text-rose-100 transition-colors cursor-pointer"
@@ -904,7 +928,9 @@ export function PrivacySafetyPanel({
                         aria-hidden="true"
                       />
                       <span>
-                        Confirm permanent account deletion. You may be asked to verify your Google sign-in.
+                        {isFirestoreOnlyAccount
+                          ? 'Confirm permanent deletion with your Firestore account password.'
+                          : 'Confirm permanent account deletion. You may be asked to verify your Google sign-in.'}
                       </span>
                     </div>
 
@@ -919,6 +945,26 @@ export function PrivacySafetyPanel({
                         I understand this permanently deletes my account and all cloud progress.
                       </span>
                     </label>
+
+                    {isFirestoreOnlyAccount && (
+                      <div>
+                        <label
+                          htmlFor="delete-account-password-input"
+                          className="block text-[10px] font-semibold text-rose-200/90 mb-1"
+                        >
+                          Enter your account password
+                        </label>
+                        <input
+                          id="delete-account-password-input"
+                          type="password"
+                          value={deletePassword}
+                          onChange={(e) => setDeletePassword(e.target.value.slice(0, 72))}
+                          placeholder="Account password"
+                          autoComplete="current-password"
+                          className="w-full min-h-[34px] rounded-lg border border-rose-400/40 bg-[#0d0606] px-2.5 py-1 text-xs font-semibold text-rose-50 placeholder:text-rose-200/30 focus:border-rose-300 focus:outline-none select-text"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label
@@ -952,6 +998,7 @@ export function PrivacySafetyPanel({
                           setShowDeleteConfirm(false);
                           setDeleteAckChecked(false);
                           setDeleteConfirmText('');
+                          setDeletePassword('');
                           setDeleteError(null);
                         }}
                         className="flex-1 min-h-[34px] rounded-lg border border-amber-100/20 bg-[#231710] hover:bg-[#312016] px-2.5 py-1 text-[11px] font-semibold text-amber-100 cursor-pointer"

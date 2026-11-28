@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { FirestoreAccountSessionUser } from '../game/firestoreAccountClient';
 import {
   BlockedRecord,
   DirectoryPlayer,
@@ -22,6 +23,7 @@ import {
   RoomInviteRecord,
 } from '../game/friendsService';
 import { getLevelConfig } from '../game/levels';
+import { AccountAuthForm } from './AccountAuthForm';
 import { ProfileAvatar } from './ProfileAvatar';
 import { WhatsAppInviteButton } from './WhatsAppInviteButton';
 
@@ -29,6 +31,7 @@ export type FriendsTab = 'friends' | 'requests' | 'search' | 'blocked';
 
 interface FriendsPanelProps {
   firebaseUser: FirebaseUser | null;
+  firestoreAccount: FirestoreAccountSessionUser | null;
   authBusy: boolean;
   syncError?: string | null;
   friends: FriendRecord[];
@@ -38,7 +41,10 @@ interface FriendsPanelProps {
   incomingInvites: RoomInviteRecord[];
   activeRoomCode: string | null;
   friendsNotice: string | null;
+  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
+  onSignInGoogleRedirect?: () => void;
   onSearchPlayers: (queryText: string) => Promise<DirectoryPlayer[]>;
   onSendRequest: (target: DirectoryPlayer) => Promise<void>;
   onCancelRequest: (targetUid: string) => Promise<void>;
@@ -58,6 +64,7 @@ interface FriendsPanelProps {
 
 export function FriendsPanel({
   firebaseUser,
+  firestoreAccount,
   authBusy,
   syncError,
   friends,
@@ -67,7 +74,10 @@ export function FriendsPanel({
   incomingInvites,
   activeRoomCode,
   friendsNotice,
+  onCreateFirestoreAccount,
+  onSignInFirestoreAccount,
   onSignInGoogle,
+  onSignInGoogleRedirect,
   onSearchPlayers,
   onSendRequest,
   onCancelRequest,
@@ -116,42 +126,78 @@ export function FriendsPanel({
   if (!firebaseUser) {
     return (
       <div className="mt-3 space-y-3 text-xs">
-        <div className="rounded-xl border border-amber-200/20 bg-[#150e0a]/90 p-4 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-amber-300/30 bg-amber-500/15">
+        <div className="rounded-xl border border-amber-200/20 bg-[#150e0a]/90 p-3.5 text-center space-y-2.5">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/30 bg-amber-500/15">
             <Users className="w-5 h-5 text-amber-300" aria-hidden="true" />
           </div>
-          <h3 className="font-display mt-2.5 text-sm font-bold text-amber-50">
-            Play with Village Friends
-          </h3>
-          <p className="mt-1.5 text-[11px] text-amber-100/75 leading-relaxed">
-            Sign in with Google to search players by username, add friends, see who is online, and invite them directly into your multiplayer rooms.
-          </p>
-          <button
-            type="button"
-            onClick={onSignInGoogle}
-            disabled={authBusy}
-            className="mt-3 w-full inline-flex items-center justify-center gap-2 min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-4 py-2 text-xs font-bold text-[#1d140e] transition-colors cursor-pointer disabled:opacity-60"
-          >
-            <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>
-              {authBusy ? 'Connecting...' : 'Sign in with Google'}
-            </span>
-          </button>
-          {syncError && (
-            <div className="mt-2 rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-left text-[10.5px] font-medium text-rose-100 leading-snug">
-              {syncError}
-            </div>
-          )}
-          <div className="mt-2">
-            <WhatsAppInviteButton
-              roomCode={activeRoomCode}
-              label={
-                activeRoomCode
-                  ? `Invite via WhatsApp (${activeRoomCode})`
-                  : 'Invite Friends via WhatsApp'
-              }
-            />
+          <div>
+            <h3 className="font-display text-sm font-bold text-amber-50">
+              Play with Village Friends
+            </h3>
+            {firestoreAccount ? (
+              <p className="mt-1 text-[11px] text-amber-100/75 leading-relaxed">
+                Signed in as{' '}
+                <span className="font-bold text-emerald-300">
+                  @{firestoreAccount.usernameLower}
+                </span>{' '}
+                (Firestore Account). Share a room code via WhatsApp right away, or optionally connect Google for live in-app friend requests.
+              </p>
+            ) : (
+              <p className="mt-1 text-[11px] text-amber-100/75 leading-relaxed">
+                Invite friends instantly via WhatsApp, create a Firestore account, or connect Google for live in-app friend requests.
+              </p>
+            )}
           </div>
+
+          <WhatsAppInviteButton
+            roomCode={activeRoomCode}
+            label={
+              activeRoomCode
+                ? `Invite via WhatsApp (${activeRoomCode})`
+                : 'Invite Friends via WhatsApp'
+            }
+          />
+
+          {firestoreAccount ? (
+            <div className="pt-1 border-t border-amber-100/10 space-y-2">
+              <button
+                type="button"
+                onClick={onSignInGoogle}
+                disabled={authBusy}
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[36px] rounded-xl border border-amber-200/25 bg-[#231710] hover:bg-[#312016] px-3 py-1.5 text-[11px] font-bold text-amber-100 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Cloud className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>
+                  {authBusy ? 'Connecting...' : 'Connect Google for Live Friend Requests'}
+                </span>
+              </button>
+              {syncError && (
+                <div className="rounded-lg border border-rose-400/35 bg-rose-950/60 px-2.5 py-1.5 text-left text-[10.5px] font-medium text-rose-100 leading-snug space-y-1.5">
+                  <div>{syncError}</div>
+                  {onSignInGoogleRedirect && (
+                    <button
+                      type="button"
+                      onClick={onSignInGoogleRedirect}
+                      disabled={authBusy}
+                      className="w-full inline-flex items-center justify-center min-h-[30px] rounded-md border border-amber-300/40 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 py-1 text-[10.5px] font-bold text-amber-100 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      Sign in without popup (Full Page)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <AccountAuthForm
+              compact
+              authBusy={authBusy}
+              errorMessage={syncError}
+              onCreateFirestoreAccount={onCreateFirestoreAccount}
+              onSignInFirestoreAccount={onSignInFirestoreAccount}
+              onSignInGoogle={onSignInGoogle}
+              onSignInGoogleRedirect={onSignInGoogleRedirect}
+            />
+          )}
         </div>
       </div>
     );

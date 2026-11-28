@@ -13,6 +13,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { FirestoreAccountSessionUser } from '../game/firestoreAccountClient';
 import { LEVEL_CONFIGS, TOTAL_LEVELS } from '../game/levels';
 import {
   clampUsername,
@@ -20,6 +21,7 @@ import {
   PlayerStatsProfile,
   PROFILE_USERNAME_MAX_LENGTH,
 } from '../game/playerProfile';
+import { AccountAuthForm } from './AccountAuthForm';
 import { PROFILE_AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
 
 export type ProfileSyncState = 'offline' | 'syncing' | 'synced' | 'error';
@@ -27,11 +29,15 @@ export type ProfileSyncState = 'offline' | 'syncing' | 'synced' | 'error';
 interface PlayerProfilePanelProps {
   profile: PlayerStatsProfile;
   firebaseUser: FirebaseUser | null;
+  firestoreAccount: FirestoreAccountSessionUser | null;
   syncState: ProfileSyncState;
   syncError: string | null;
   authBusy: boolean;
   onUpdateIdentity: (username: string, avatarId: string) => void;
+  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
+  onSignInGoogleRedirect?: () => void;
   onSignOutGoogle: () => void;
   onManualSync: () => void;
 }
@@ -39,14 +45,19 @@ interface PlayerProfilePanelProps {
 export function PlayerProfilePanel({
   profile,
   firebaseUser,
+  firestoreAccount,
   syncState,
   syncError,
   authBusy,
   onUpdateIdentity,
+  onCreateFirestoreAccount,
+  onSignInFirestoreAccount,
   onSignInGoogle,
+  onSignInGoogleRedirect,
   onSignOutGoogle,
   onManualSync,
 }: PlayerProfilePanelProps) {
+  const hasCloudAccount = Boolean(firebaseUser || firestoreAccount);
   const [draftName, setDraftName] = useState(profile.username);
   const [savedToast, setSavedToast] = useState(false);
 
@@ -90,7 +101,7 @@ export function PlayerProfilePanel({
               <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
                 Player Profile
               </span>
-              {firebaseUser ? (
+              {hasCloudAccount ? (
                 <span
                   className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
                     syncState === 'syncing'
@@ -105,7 +116,7 @@ export function PlayerProfilePanel({
                     ? 'Syncing...'
                     : syncState === 'error'
                       ? 'Sync Issue'
-                      : 'Cloud Synced'}
+                      : 'Firestore Synced'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-100/60">
@@ -185,7 +196,7 @@ export function PlayerProfilePanel({
         </div>
       </div>
 
-      {/* 2. Online Cross-Device Cloud Sync (Google Account) */}
+      {/* 2. Online Cross-Device Cloud Sync (Firestore Account / Google) */}
       <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/90 p-2.5 sm:p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -194,31 +205,35 @@ export function PlayerProfilePanel({
               aria-hidden="true"
             />
             <span className="text-[11px] font-bold text-amber-50 truncate">
-              Cross-Device Account Sync
+              Firestore Account &amp; Cloud Sync
             </span>
           </div>
-          {firebaseUser && (
+          {hasCloudAccount && (
             <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
               Online Active
             </span>
           )}
         </div>
 
-        {syncError && (
+        {hasCloudAccount && syncError && (
           <div className="mt-1.5 rounded-lg border border-rose-400/40 bg-rose-950/75 px-2.5 py-1.5 text-[10.5px] text-rose-100">
             {syncError}
           </div>
         )}
 
-        {firebaseUser ? (
+        {hasCloudAccount ? (
           <div className="mt-2 space-y-2">
             <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0f0906] border border-amber-100/10 px-2.5 py-1.5">
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-amber-50 truncate">
-                  {firebaseUser.displayName || profile.username}
+                  {firebaseUser
+                    ? firebaseUser.displayName || profile.username
+                    : profile.username}
                 </div>
                 <div className="text-[10px] text-amber-100/60 truncate">
-                  {firebaseUser.email || 'Google Account Connected'}
+                  {firebaseUser
+                    ? firebaseUser.email || 'Google Account Connected'
+                    : `@${firestoreAccount?.usernameLower} · Firestore Account`}
                 </div>
               </div>
               <button
@@ -249,19 +264,17 @@ export function PlayerProfilePanel({
         ) : (
           <div className="mt-1.5">
             <p className="text-[10.5px] text-amber-100/70 leading-snug">
-              Progress saves automatically on this device. Sign in with Google to sync your profile, stats, unlocked maps, and stars across devices.
+              Create a free Firestore account with a username and password to save your profile, stats, unlocked maps, stars, and global leaderboard rank across devices.
             </p>
-            <button
-              type="button"
-              onClick={onSignInGoogle}
-              disabled={authBusy}
-              className="mt-2 w-full inline-flex items-center justify-center gap-2 min-h-[38px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-3 py-1.5 text-xs font-bold text-[#1d140e] transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>
-                {authBusy ? 'Connecting Google Account...' : 'Sign in with Google to Sync'}
-              </span>
-            </button>
+            <AccountAuthForm
+              authBusy={authBusy}
+              errorMessage={syncError}
+              defaultUsername={profile.username}
+              onCreateFirestoreAccount={onCreateFirestoreAccount}
+              onSignInFirestoreAccount={onSignInFirestoreAccount}
+              onSignInGoogle={onSignInGoogle}
+              onSignInGoogleRedirect={onSignInGoogleRedirect}
+            />
           </div>
         )}
       </div>
