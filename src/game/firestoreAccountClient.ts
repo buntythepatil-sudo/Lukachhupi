@@ -39,7 +39,7 @@ const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
 const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,32}$/;
 const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
 const HEX64_PATTERN = /^[a-f0-9]{64}$/;
-const TOTAL_LEVELS = 15;
+const TOTAL_LEVELS = 25;
 const MAX_STAT_VALUE = 1_000_000;
 const PBKDF2_ITERATIONS = 210_000;
 

@@ -3,8 +3,10 @@ import { VillageTextureSet } from './textures';
 import {
   BoxCollider,
   CircleCollider,
+  EscalatorZone,
   HidingSpot,
   HouseInterior,
+  InteractiveDoor,
   LevelSpawnPoints,
   SeatSpot,
   TempleBellInteractive,
@@ -39,6 +41,8 @@ export interface VillageBuildResult {
   spawnPoints?: LevelSpawnPoints;
   templeBells?: TempleBellInteractive[];
   seats?: SeatSpot[];
+  escalators?: EscalatorZone[];
+  interactiveDoors?: InteractiveDoor[];
   animate?: (elapsed: number, dt: number) => void;
 }
 

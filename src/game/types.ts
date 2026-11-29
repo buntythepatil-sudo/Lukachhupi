@@ -161,6 +161,13 @@ export interface LevelSpawnPoints {
   seeker: [number, number, number];
 }
 
+export interface MapPreviewMeta {
+  gradient: [string, string];
+  accent: string;
+  badge: string;
+  landmark: string;
+}
+
 export interface LevelConfig {
   id: number;
   name: string;
@@ -174,6 +181,7 @@ export interface LevelConfig {
   aiHiderSpeedMultiplier: number;
   atmosphere: LevelAtmosphere;
   alwaysUnlocked?: boolean;
+  mapPreview?: MapPreviewMeta;
 }
 
 export interface HudMatchResult {
@@ -301,9 +309,43 @@ export interface SeatSpot {
   x: number;
   z: number;
   seatY: number;
+  floorY?: number;
   rotY: number;
   label: string;
-  kind: 'charpai' | 'bench';
+  kind: 'charpai' | 'bench' | 'chair' | 'sofa' | 'swing';
+  swingPivot?: THREE.Object3D;
+  swingRadius?: number;
+  swingPhase?: number;
+}
+
+export interface EscalatorZone {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  startX: number;
+  startZ: number;
+  startY: number;
+  endX: number;
+  endZ: number;
+  endY: number;
+  speed: number;
+  direction: 'up' | 'down';
+  label: string;
+}
+
+export interface InteractiveDoor {
+  id: string;
+  pivot: THREE.Group;
+  hingeX: number;
+  hingeZ: number;
+  floorY: number;
+  closedRotY: number;
+  openRotY: number;
+  currentAngle: number;
+  triggerRadius: number;
+  label: string;
 }
 
 export interface TempleBellInteractive {

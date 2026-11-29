@@ -58,16 +58,23 @@ import {
 } from './multiplayerTypes';
 import { RemotePlayerInterpolator } from './remoteInterpolation';
 import {
+  computeEscalatorTransport,
+  stepSwingSeatMotion,
+  updateInteractiveDoors,
+} from './interactivePhysics';
+import {
   AudioSettings,
   CameraSettings,
   CharacterAnimState,
   CharacterCustomization,
+  EscalatorZone,
   FacialExpression,
   GamePhase,
   GraphicsQuality,
   HidingSpot,
   HouseInterior,
   HudSnapshot,
+  InteractiveDoor,
   LevelConfig,
   LevelSpawnPoints,
   MatchWinner,
@@ -311,6 +318,16 @@ export class ChhupanChhupaiEngine {
   private skeletonVampire: SkeletonVampireController | null = null;
   private templeBells: TempleBellInteractive[] = [];
   private mapSeats: SeatSpot[] = [];
+  private mapEscalators: EscalatorZone[] = [];
+  private mapInteractiveDoors: InteractiveDoor[] = [];
+  private doorWasOpen = new Map<string, boolean>();
+  private mapLodNodes: Array<{
+    obj: THREE.Object3D;
+    maxDistSq: number;
+    cx: number;
+    cz: number;
+  }> = [];
+  private lodUpdateTimer = 0;
   private currentLevelId = 1;
   private loadedWorldLevelId = 0;
   private pendingWorldLoadFrame: number | null = null;
@@ -506,21 +523,91 @@ export class ChhupanChhupaiEngine {
 
   private buildSkyGradientTexture(config: LevelConfig): THREE.CanvasTexture {
     const atm = config.atmosphere;
+    const w = 512;
+    const h = 256;
     const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 16;
-    skyCanvas.height = 256;
+    skyCanvas.width = w;
+    skyCanvas.height = h;
     const sctx = skyCanvas.getContext('2d');
     if (sctx) {
-      const grad = sctx.createLinearGradient(0, 0, 0, 256);
+      const grad = sctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0.0, atm.skyTop);
-      grad.addColorStop(0.36, atm.skyMid);
-      grad.addColorStop(0.6, atm.skyHorizon);
+      grad.addColorStop(0.32, atm.skyMid);
+      grad.addColorStop(0.54, atm.skyHorizon);
+      grad.addColorStop(0.68, atm.skyHorizon);
       grad.addColorStop(1.0, atm.skyBottom);
       sctx.fillStyle = grad;
-      sctx.fillRect(0, 0, 16, 256);
+      sctx.fillRect(0, 0, w, h);
+
+      // Natural atmospheric Rayleigh scattering horizon glow
+      const glow = sctx.createRadialGradient(
+        w * 0.62,
+        h * 0.48,
+        4,
+        w * 0.62,
+        h * 0.48,
+        w * 0.34,
+      );
+      const isNight = atm.exposure < 0.96;
+      glow.addColorStop(
+        0,
+        isNight ? 'rgba(130, 155, 225, 0.24)' : 'rgba(255, 244, 214, 0.38)',
+      );
+      glow.addColorStop(
+        0.45,
+        isNight ? 'rgba(85, 110, 175, 0.12)' : 'rgba(255, 236, 198, 0.16)',
+      );
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      sctx.fillStyle = glow;
+      sctx.fillRect(0, 0, w, h);
+
+      // Subtle high-altitude wispy cirrus cloud bands for realistic daylight & twilight skies
+      let seed = (config.id * 9301 + 49297) % 233280;
+      const rand = () => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+      for (let i = 0; i < 24; i++) {
+        const cx = rand() * w;
+        const cy = h * (0.14 + rand() * 0.34);
+        const rx = 26 + rand() * 68;
+        const ry = 4 + rand() * 11;
+        const cloudGrad = sctx.createRadialGradient(cx, cy, 1, cx, cy, rx);
+        const alpha = isNight ? 0.05 + rand() * 0.06 : 0.12 + rand() * 0.16;
+        cloudGrad.addColorStop(
+          0,
+          isNight
+            ? `rgba(148, 166, 210, ${alpha.toFixed(3)})`
+            : `rgba(255, 252, 246, ${alpha.toFixed(3)})`,
+        );
+        cloudGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        sctx.save();
+        sctx.translate(cx, cy);
+        sctx.scale(1, ry / rx);
+        sctx.fillStyle = cloudGrad;
+        sctx.beginPath();
+        sctx.arc(0, 0, rx, 0, Math.PI * 2);
+        sctx.fill();
+        sctx.restore();
+      }
+
+      // Crisp twilight / night starfield for evening stadiums, weddings, and night maps
+      if (isNight) {
+        for (let s = 0; s < 95; s++) {
+          const sx = rand() * w;
+          const sy = rand() * h * 0.42;
+          const r = 0.55 + rand() * 1.15;
+          const a = 0.32 + rand() * 0.6;
+          sctx.fillStyle = `rgba(235, 244, 255, ${a.toFixed(2)})`;
+          sctx.beginPath();
+          sctx.arc(sx, sy, r, 0, Math.PI * 2);
+          sctx.fill();
+        }
+      }
     }
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
+    skyTex.wrapS = THREE.RepeatWrapping;
     return skyTex;
   }
 
@@ -692,6 +779,14 @@ export class ChhupanChhupaiEngine {
     if (this.sunLight) {
       this.sunLight.color.setHex(atm.sunColor);
       this.sunLight.intensity = atm.sunIntensity;
+      const d = config.id >= 16 ? 34 : 26;
+      if (this.sunLight.shadow.camera.right !== d) {
+        this.sunLight.shadow.camera.left = -d;
+        this.sunLight.shadow.camera.right = d;
+        this.sunLight.shadow.camera.top = d;
+        this.sunLight.shadow.camera.bottom = -d;
+        this.sunLight.shadow.camera.updateProjectionMatrix();
+      }
     }
     if (this.rimLight) {
       this.rimLight.color.setHex(atm.rimColor);
@@ -699,6 +794,10 @@ export class ChhupanChhupaiEngine {
     }
     if (this.faceFillLight) {
       this.faceFillLight.intensity = atm.exposure < 0.98 ? 0.45 : 0.34;
+    }
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+        config.id >= 16 ? 1.18 : 1.0;
     }
     if (this.renderer) {
       this.renderer.toneMappingExposure = atm.exposure;
@@ -780,6 +879,8 @@ export class ChhupanChhupaiEngine {
     this.templeBellCooldown = 0;
     this.npcSlapCooldown = 0;
     this.activeMapAnimate = null;
+    this.mapLodNodes = [];
+    this.doorWasOpen.clear();
     if (!this.worldGroup) return;
     this.updateHouseRoofVisibility(null);
     this.scene.remove(this.worldGroup);
@@ -858,9 +959,39 @@ export class ChhupanChhupaiEngine {
     this.pondWater = built.pondWater;
     this.templeBells = built.templeBells ?? [];
     this.mapSeats = built.seats ?? [];
+    this.mapEscalators = built.escalators ?? [];
+    this.mapInteractiveDoors = built.interactiveDoors ?? [];
+    this.doorWasOpen.clear();
     this.activeMapAnimate = built.animate ?? null;
     this.activeMinimapLayout = built.minimapLayout;
     this.activeSpawnPoints = built.spawnPoints ?? null;
+
+    // Collect distance-based LOD detail nodes so distant decorative detail culls cleanly on Android
+    built.group.updateMatrixWorld(true);
+    const lodNodes: Array<{
+      obj: THREE.Object3D;
+      maxDistSq: number;
+      cx: number;
+      cz: number;
+    }> = [];
+    const lodWorldPos = new THREE.Vector3();
+    built.group.traverse((obj) => {
+      if (obj.userData.lodDetail === true) {
+        const baseDist =
+          typeof obj.userData.lodDistance === 'number' && obj.userData.lodDistance > 4
+            ? obj.userData.lodDistance
+            : 46;
+        obj.getWorldPosition(lodWorldPos);
+        lodNodes.push({
+          obj,
+          maxDistSq: baseDist * baseDist,
+          cx: lodWorldPos.x,
+          cz: lodWorldPos.z,
+        });
+      }
+    });
+    this.mapLodNodes = lodNodes;
+    this.lodUpdateTimer = 0;
 
     // Attach ambient village NPCs & animals outside built.group so they never
     // interfere with gameplay colliders, hiding spots, or camera wall raycasts.
@@ -2141,8 +2272,16 @@ export class ChhupanChhupaiEngine {
       actor.lastMoveSpeed = pos.moveSpeed;
       actor.isHiding = pos.isHiding;
       if (actor.remoteAnimState !== pos.animState) {
+        const prevRemoteState = actor.remoteAnimState;
         actor.remoteAnimState = pos.animState;
         actor.remoteAnimElapsed = 0;
+        if (pos.animState === 'sitting' || prevRemoteState === 'sitting') {
+          const refPos = this.playerActor?.rig.root.position ?? this.camera.position;
+          const dist = Math.hypot(pos.x - refPos.x, pos.z - refPos.z);
+          if (dist < 16) {
+            this.audio.playRemoteInteractionCue('sit', dist);
+          }
+        }
       }
       actor.remoteExpression = pos.expression;
 
@@ -3155,13 +3294,14 @@ export class ChhupanChhupaiEngine {
 
     for (let i = 0; i < seats.length; i++) {
       const seat = seats[i];
-      if (Math.abs(pPos.y) > SEAT_MAX_DY) continue;
+      const seatFloorY = seat.floorY ?? 0;
+      if (Math.abs(pPos.y - seatFloorY) > SEAT_MAX_DY) continue;
       const dx = seat.x - pPos.x;
       const dz = seat.z - pPos.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > bestDistSq) continue;
       if (this.isSeatOccupied(seat, this.playerActor.id)) continue;
-      if (!this.hasClearPhysicalReach(pPos, { x: seat.x, y: pPos.y, z: seat.z })) {
+      if (!this.hasClearPhysicalReach(pPos, { x: seat.x, y: seatFloorY, z: seat.z })) {
         continue;
       }
       bestDistSq = dSq;
@@ -3174,6 +3314,7 @@ export class ChhupanChhupaiEngine {
     if (!actor.sitPhase || actor.sitPhase === 'none') return;
     const seat = actor.activeSeat;
     const pre = actor.preSitPos;
+    const seatFloorY = seat?.floorY ?? 0;
     actor.sitPhase = 'none';
     actor.sitTimer = 0;
     actor.activeSeat = null;
@@ -3187,7 +3328,7 @@ export class ChhupanChhupaiEngine {
       pos.x = seat.x + Math.sin(seat.rotY) * 0.85;
       pos.z = seat.z + Math.cos(seat.rotY) * 0.85;
     }
-    pos.y = 0;
+    pos.y = seatFloorY;
     this.resolveCollisions(pos, CHAR_RADIUS);
   }
 
@@ -4293,9 +4434,10 @@ export class ChhupanChhupaiEngine {
     this.lastForwardInput = forwardInput;
     this.lastRightInput = rightInput;
 
-    // Handle smooth sitting-down / seated / getting-up states on charpais & benches
+    // Handle smooth sitting-down / seated / getting-up states on charpais, benches, chairs, sofas & swings
     if (actor.sitPhase && actor.sitPhase !== 'none' && actor.activeSeat) {
       const seat = actor.activeSeat;
+      const seatFloorY = seat.floorY ?? 0;
       const pos = actor.rig.root.position;
 
       // Moving joystick or WASD while seated smoothly triggers standing up!
@@ -4310,7 +4452,7 @@ export class ChhupanChhupaiEngine {
         const progress = Math.min(1, actor.sitTimer / SIT_DOWN_DURATION);
         pos.x = THREE.MathUtils.damp(pos.x, seat.x, 12, dt);
         pos.z = THREE.MathUtils.damp(pos.z, seat.z, 12, dt);
-        pos.y = THREE.MathUtils.damp(pos.y, 0, 14, dt);
+        pos.y = THREE.MathUtils.damp(pos.y, seatFloorY, 14, dt);
         let diff = seat.rotY - actor.rig.root.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
@@ -4320,6 +4462,7 @@ export class ChhupanChhupaiEngine {
           actor.sitPhase = 'sitting';
           actor.sitTimer = 0;
           pos.x = seat.x;
+          pos.y = seatFloorY;
           pos.z = seat.z;
           actor.rig.root.rotation.y = seat.rotY;
         }
@@ -4347,9 +4490,16 @@ export class ChhupanChhupaiEngine {
       }
 
       if (actor.sitPhase === 'sitting') {
-        pos.x = THREE.MathUtils.damp(pos.x, seat.x, 14, dt);
-        pos.z = THREE.MathUtils.damp(pos.z, seat.z, 14, dt);
-        pos.y = 0;
+        if (seat.kind === 'swing') {
+          const swingPose = stepSwingSeatMotion(seat, dt, true);
+          pos.x = THREE.MathUtils.damp(pos.x, swingPose.x, 18, dt);
+          pos.y = THREE.MathUtils.damp(pos.y, swingPose.y, 18, dt);
+          pos.z = THREE.MathUtils.damp(pos.z, swingPose.z, 18, dt);
+        } else {
+          pos.x = THREE.MathUtils.damp(pos.x, seat.x, 14, dt);
+          pos.z = THREE.MathUtils.damp(pos.z, seat.z, 14, dt);
+          pos.y = seatFloorY;
+        }
         let diff = seat.rotY - actor.rig.root.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
@@ -4396,7 +4546,7 @@ export class ChhupanChhupaiEngine {
           actor.preSitPos?.z ?? seat.z + Math.cos(seat.rotY) * 0.85;
         pos.x = THREE.MathUtils.damp(pos.x, standTargetX, 10, dt);
         pos.z = THREE.MathUtils.damp(pos.z, standTargetZ, 10, dt);
-        pos.y = 0;
+        pos.y = seatFloorY;
 
         if (progress >= 1 || (inputMag > 0.25 && progress >= 0.45)) {
           actor.sitPhase = 'none';
@@ -4480,6 +4630,17 @@ export class ChhupanChhupaiEngine {
       actor.rig.root.rotation.y = currentYaw + diff * (1 - Math.exp(-15 * dt));
     }
 
+    // Apply working upward/downward escalator transport when standing on a mall escalator
+    let escalatorLiftY: number | null = null;
+    if (this.mapEscalators.length > 0 && actor.grounded) {
+      const escStep = computeEscalatorTransport(pos, this.mapEscalators, dt);
+      if (escStep.onEscalator) {
+        moveDeltaX += escStep.deltaX;
+        moveDeltaZ += escStep.deltaZ;
+        escalatorLiftY = escStep.targetY;
+      }
+    }
+
     const col = this.moveWithCollisions(
       pos,
       moveDeltaX,
@@ -4488,6 +4649,12 @@ export class ChhupanChhupaiEngine {
       _collisionResult,
     );
     let supportY = col.supportY;
+    if (escalatorLiftY !== null) {
+      supportY = Math.max(supportY, escalatorLiftY);
+      pos.y = THREE.MathUtils.damp(pos.y, escalatorLiftY, 26, dt);
+      actor.grounded = true;
+      actor.vy = 0;
+    }
     // Trigger subtle wall/object/animal body recoil when running or walking into a solid collider
     if ((col.hitStatic || col.hitAnimal) && col.pushMag > 0.015) {
       const impactScale = actualSpeed > 2.5 ? 1.05 : 0.72;
@@ -5440,6 +5607,31 @@ export class ChhupanChhupaiEngine {
     if (this.activeMapAnimate) {
       this.activeMapAnimate(this.elapsed, dt);
     }
+
+    if (this.mapLodNodes.length > 0) {
+      this.lodUpdateTimer -= dt;
+      if (this.lodUpdateTimer <= 0) {
+        this.lodUpdateTimer = 0.18;
+        const qualityMul =
+          this.graphicsQuality === 'low'
+            ? 0.56
+            : this.graphicsQuality === 'medium'
+              ? 0.84
+              : 1.3;
+        const refX = this.playerActor
+          ? this.playerActor.rig.root.position.x
+          : this.camera.position.x;
+        const refZ = this.playerActor
+          ? this.playerActor.rig.root.position.z
+          : this.camera.position.z;
+        for (let i = 0; i < this.mapLodNodes.length; i++) {
+          const node = this.mapLodNodes[i];
+          const dx = node.cx - refX;
+          const dz = node.cz - refZ;
+          node.obj.visible = dx * dx + dz * dz <= node.maxDistSq * qualityMul;
+        }
+      }
+    }
   }
 
   private emitHud(webglError: string | null = null): void {
@@ -6235,6 +6427,44 @@ export class ChhupanChhupaiEngine {
         this.nearbyAudioActors,
         this.resolveAudioSurface,
       );
+
+      // Update interactive hinged doors & idle/remote swings across all maps
+      if (this.mapInteractiveDoors.length > 0 && this.actors.length > 0) {
+        const doorActorPos = this.actors
+          .filter((a) => !a.caught)
+          .map((a) => a.rig.root.position);
+        updateInteractiveDoors(this.mapInteractiveDoors, doorActorPos, dt);
+        const listenerPos = this.playerActor?.rig.root.position ?? this.camera.position;
+        for (let i = 0; i < this.mapInteractiveDoors.length; i++) {
+          const door = this.mapInteractiveDoors[i];
+          const nowOpen = Math.abs(door.pivot.rotation.y - door.closedRotY) > 0.28;
+          const prevOpen = this.doorWasOpen.get(door.id);
+          if (prevOpen !== undefined && prevOpen !== nowOpen) {
+            const dDist = Math.hypot(door.hingeX - listenerPos.x, door.hingeZ - listenerPos.z);
+            if (dDist < 16) {
+              this.audio.playRemoteInteractionCue('door', dDist);
+            }
+          }
+          this.doorWasOpen.set(door.id, nowOpen);
+        }
+      }
+      if (this.mapSeats.length > 0) {
+        for (let i = 0; i < this.mapSeats.length; i++) {
+          const s = this.mapSeats[i];
+          if (s.kind !== 'swing' || !s.swingPivot) continue;
+          const localUsing = this.playerActor?.activeSeat?.id === s.id && this.playerActor?.sitPhase === 'sitting';
+          if (localUsing) continue;
+          // If a remote multiplayer player is seated near this swing, animate the swing naturally!
+          const remoteSeated = this.actors.some(
+            (a) =>
+              a.isRemote &&
+              !a.caught &&
+              a.remoteAnimState === 'sitting' &&
+              Math.hypot(a.rig.root.position.x - s.x, a.rig.root.position.z - s.z) < 1.6,
+          );
+          stepSwingSeatMotion(s, dt, remoteSeated);
+        }
+      }
 
       this.updateCamera(dt);
       if (this.phase === 'playing') {

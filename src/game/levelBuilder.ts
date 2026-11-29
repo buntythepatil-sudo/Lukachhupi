@@ -16,12 +16,28 @@ import {
   buildPalaceGardensMap,
   buildSnowHamletMap,
 } from './pixarMapsPart2';
+import {
+  buildCricketStadiumMap,
+  buildModernShoppingMallMap,
+  buildStatueOfUnityMap,
+} from './modernMapsPart1';
+import {
+  buildIndianWeddingMap,
+  buildInternationalAirportMap,
+  buildUniversityCampusMap,
+} from './modernMapsPart2';
+import {
+  buildHypermarketMap,
+  buildLuxuryMegaMallMap,
+  buildRioDeJaneiroMap,
+  buildStatueOfLibertyMap,
+} from './modernMapsPart3';
 import { VillageTextureSet } from './textures';
 import { buildIndianVillage, VillageBuildResult } from './village';
 
 /**
  * Builds the 3D environment, colliders, hiding spots, patrol points,
- * minimap layout, and optional Pixar animation rig for any of the 15 playable levels.
+ * minimap layout, and optional animation/interactive rigs for all 25 playable levels.
  */
 export function buildLevelMap(
   levelId: number,
@@ -56,6 +72,26 @@ export function buildLevelMap(
       return buildGrandMelaMap(textures);
     case 15:
       return buildSnowHamletMap(textures);
+    case 16:
+      return buildStatueOfUnityMap(textures);
+    case 17:
+      return buildCricketStadiumMap(textures);
+    case 18:
+      return buildModernShoppingMallMap(textures);
+    case 19:
+      return buildInternationalAirportMap(textures);
+    case 20:
+      return buildUniversityCampusMap(textures);
+    case 21:
+      return buildIndianWeddingMap(textures);
+    case 22:
+      return buildHypermarketMap(textures);
+    case 23:
+      return buildLuxuryMegaMallMap(textures);
+    case 24:
+      return buildStatueOfLibertyMap(textures);
+    case 25:
+      return buildRioDeJaneiroMap(textures);
     case 1:
     default:
       return buildIndianVillage(textures);

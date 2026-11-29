@@ -1499,6 +1499,579 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
               ],
       };
 
+    // LEVEL 16: Statue of Unity – Gujarat (Tourists, guides, security guards, vendors)
+    case 16:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.25,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: 12 },
+              { x: 12, z: 12 },
+              { x: 12, z: -4 },
+              { x: -12, z: -4 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.32,
+            minQuality: 'low',
+            waypoints: [
+              { x: -20, z: -4 },
+              { x: 20, z: -4 },
+              { x: 20, z: 16 },
+              { x: -20, z: 16 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            speed: 1.18,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -22, z: 14 },
+              { x: 0, z: 32 },
+              { x: 22, z: 14 },
+              { x: 0, z: 22 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          { sellerX: -17.5, sellerZ: 24.5, sellerRotY: Math.PI / 2, buyerX: -15.6, buyerZ: 24.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'low' },
+          { sellerX: 17.5, sellerZ: 24.5, sellerRotY: -Math.PI / 2, buyerX: 15.6, buyerZ: 24.5, buyerRotY: Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'medium' },
+        ],
+        chatGroups: [
+          { x: -6.5, z: 4.0, archetypes: ['professor', 'tourist'], minQuality: 'low' },
+          { x: 7.0, z: 16.5, archetypes: ['tourist', 'child_boy'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'dog', x: -16, z: 28, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: 16, z: 28, roamRadius: 4.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: -30, z: 12, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 30, z: 12, roamRadius: 4, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 17: International Cricket Stadium (Spectators, ground staff, security guards, commentators)
+    case 17:
+      return {
+        walkers: [
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.35,
+            minQuality: 'low',
+            waypoints: [
+              { x: -34, z: -18 },
+              { x: 34, z: -18 },
+              { x: 34, z: 18 },
+              { x: -34, z: 18 },
+            ],
+          },
+          {
+            archetype: 'cashier',
+            prop: 'jhola',
+            speed: 1.25,
+            minQuality: 'low',
+            waypoints: [
+              { x: -22, z: -22 },
+              { x: 22, z: -22 },
+              { x: 22, z: 22 },
+              { x: -22, z: 22 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            speed: 1.2,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -36, z: 12 },
+              { x: -16, z: 36 },
+              { x: 16, z: 36 },
+              { x: 36, z: 12 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [],
+        chatGroups: [
+          { x: -10, z: 34, archetypes: ['professor', 'tourist'], minQuality: 'low' },
+          { x: 10, z: -34, archetypes: ['security', 'man'], minQuality: 'low' },
+          { x: -30, z: 0, archetypes: ['tourist', 'student'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -32, z: -28, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'cat', x: 32, z: -28, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'chicken', x: -26, z: 28, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 26, z: 28, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 18: Modern Shopping Mall (Shoppers, shopkeepers, cleaners, security guards)
+    case 18:
+      return {
+        walkers: [
+          {
+            archetype: 'shopper',
+            prop: 'jhola',
+            speed: 1.25,
+            minQuality: 'low',
+            waypoints: [
+              { x: -18, z: -12 },
+              { x: 18, z: -12 },
+              { x: 18, z: 12 },
+              { x: -18, z: 12 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.32,
+            minQuality: 'low',
+            waypoints: [
+              { x: -20, z: -22 },
+              { x: 20, z: -22 },
+              { x: 20, z: 22 },
+              { x: -20, z: 22 },
+            ],
+          },
+          {
+            archetype: 'cashier',
+            prop: 'basket',
+            speed: 1.12,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -22, z: -8 },
+              { x: -22, z: 8 },
+              { x: 22, z: 8 },
+              { x: 22, z: -8 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          { sellerX: -22.5, sellerZ: -11.5, sellerRotY: Math.PI / 2, buyerX: -20.6, buyerZ: -11.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'low' },
+          { sellerX: 22.5, sellerZ: 11.5, sellerRotY: -Math.PI / 2, buyerX: 20.6, buyerZ: 11.5, buyerRotY: Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'medium' },
+        ],
+        chatGroups: [
+          { x: -11, z: 18, archetypes: ['shopper', 'woman'], minQuality: 'low' },
+          { x: 11, z: -18, archetypes: ['shopper', 'student'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'cat', x: -14, z: 28, roamRadius: 4, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: 14, z: 28, roamRadius: 4, minQuality: 'low' },
+          { species: 'cat', x: -14, z: -28, roamRadius: 4, initialState: 'idle', minQuality: 'low' },
+          { species: 'dog', x: 14, z: -28, roamRadius: 4, minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 19: International Airport (Passengers, pilots, airport staff, security personnel)
+    case 19:
+      return {
+        walkers: [
+          {
+            archetype: 'pilot',
+            prop: 'jhola',
+            speed: 1.4,
+            minQuality: 'low',
+            waypoints: [
+              { x: -22, z: -10 },
+              { x: 22, z: -10 },
+              { x: 22, z: 0 },
+              { x: -22, z: 0 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.28,
+            minQuality: 'low',
+            waypoints: [
+              { x: -18, z: 16 },
+              { x: 18, z: 16 },
+              { x: 18, z: -6 },
+              { x: -18, z: -6 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.3,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -24, z: 4 },
+              { x: 24, z: 4 },
+              { x: 24, z: 14 },
+              { x: -24, z: 14 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [],
+        chatGroups: [
+          { x: -10, z: 21, archetypes: ['cashier', 'tourist'], minQuality: 'low' },
+          { x: 10, z: -13, archetypes: ['pilot', 'tourist'], minQuality: 'low' },
+          { x: 22, z: 12, archetypes: ['tourist', 'security'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -10, z: 31, roamRadius: 4, minQuality: 'low' },
+          { species: 'dog', x: 10, z: 31, roamRadius: 4, minQuality: 'low' },
+          { species: 'cat', x: -24, z: 31, roamRadius: 3.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'cat', x: 24, z: 31, roamRadius: 3.5, initialState: 'groom', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 20: Modern University Campus (Students, professors, security guards, campus staff)
+    case 20:
+      return {
+        walkers: [
+          {
+            archetype: 'student',
+            prop: 'jhola',
+            speed: 1.38,
+            minQuality: 'low',
+            waypoints: [
+              { x: -16, z: -20 },
+              { x: 16, z: -20 },
+              { x: 16, z: 20 },
+              { x: -16, z: 20 },
+            ],
+          },
+          {
+            archetype: 'professor',
+            prop: 'stick',
+            speed: 1.05,
+            minQuality: 'low',
+            waypoints: [
+              { x: 0, z: -22 },
+              { x: 0, z: 22 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -18, z: 0 },
+              { x: 18, z: 0 },
+              { x: 18, z: 24 },
+              { x: -18, z: 24 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [],
+        chatGroups: [
+          { x: -4, z: -16, archetypes: ['professor', 'student'], minQuality: 'low' },
+          { x: 12, z: 14, archetypes: ['student', 'child_girl'], minQuality: 'low' },
+          { x: -14, z: 22, archetypes: ['student', 'cashier'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -24, z: 18, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: 22, z: -18, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'chicken', x: -10, z: 30, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'dog', x: 10, z: 30, roamRadius: 4.5, minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 21: Indian Marriage Celebration (Wedding guests, bride & groom, photographers, musicians, caterers)
+    case 21:
+      return {
+        walkers: [
+          {
+            archetype: 'woman',
+            speed: 1.15,
+            minQuality: 'low',
+            waypoints: [
+              { x: -14, z: -8 },
+              { x: 14, z: -8 },
+              { x: 14, z: 14 },
+              { x: -14, z: 14 },
+            ],
+          },
+          {
+            archetype: 'cashier',
+            prop: 'basket',
+            speed: 1.3,
+            minQuality: 'low',
+            waypoints: [
+              { x: 18, z: -12 },
+              { x: 18, z: 16 },
+              { x: 25, z: 16 },
+              { x: 25, z: -12 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -10, z: -12 },
+              { x: 10, z: -12 },
+              { x: 10, z: 12 },
+              { x: -10, z: 12 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [],
+        chatGroups: [
+          // Bride & Groom greeting guests by the wedding stage!
+          { x: 0, z: -12.5, archetypes: ['bride', 'groom'], minQuality: 'low' },
+          // Musicians & festive wedding guests near the Mandap
+          { x: -14, z: 10, archetypes: ['man', 'elder'], minQuality: 'low' },
+          { x: 14, z: 10, archetypes: ['woman', 'child_girl'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -18, z: 28, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'cat', x: 18, z: 28, roamRadius: 4.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: -24, z: -24, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 24, z: -24, roamRadius: 4, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 22: ValueMart Hypermarket (Shoppers, cashiers, stock workers, security guards)
+    case 22:
+      return {
+        walkers: [
+          {
+            archetype: 'shopper',
+            prop: 'basket',
+            speed: 1.2,
+            minQuality: 'low',
+            waypoints: [
+              { x: -19.5, z: -15 },
+              { x: 19.5, z: -15 },
+              { x: 19.5, z: 15 },
+              { x: -19.5, z: 15 },
+            ],
+          },
+          {
+            archetype: 'cashier',
+            prop: 'jhola',
+            speed: 1.3,
+            minQuality: 'low',
+            waypoints: [
+              { x: -10.5, z: -15 },
+              { x: -10.5, z: 15 },
+              { x: 10.5, z: 15 },
+              { x: 10.5, z: -15 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -24, z: 26 },
+              { x: 24, z: 26 },
+              { x: 24, z: 16 },
+              { x: -24, z: 16 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          { sellerX: -12, sellerZ: 25.5, sellerRotY: Math.PI / 2, buyerX: -10.2, buyerZ: 25.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'low' },
+          { sellerX: 12, sellerZ: 25.5, sellerRotY: -Math.PI / 2, buyerX: 10.2, buyerZ: 25.5, buyerRotY: Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'medium' },
+        ],
+        chatGroups: [
+          { x: 0, z: 0, archetypes: ['shopper', 'cashier'], minQuality: 'low' },
+          { x: -19.5, z: 0, archetypes: ['shopper', 'woman'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'cat', x: -28, z: -18, roamRadius: 3.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'dog', x: 28, z: -18, roamRadius: 3.5, minQuality: 'low' },
+          { species: 'cat', x: -28, z: 26, roamRadius: 3.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: 28, z: 26, roamRadius: 3.5, minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 23: Luxury Mega Shopping Mall (Upscale shoppers, employees, security guards)
+    case 23:
+      return {
+        walkers: [
+          {
+            archetype: 'shopper',
+            prop: 'jhola',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: -14 },
+              { x: 12, z: -14 },
+              { x: 12, z: 14 },
+              { x: -12, z: 14 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.32,
+            minQuality: 'low',
+            waypoints: [
+              { x: -20, z: -20 },
+              { x: 20, z: -20 },
+              { x: 20, z: 20 },
+              { x: -20, z: 20 },
+            ],
+          },
+          {
+            archetype: 'professor',
+            speed: 1.15,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -22, z: -8 },
+              { x: -22, z: 8 },
+              { x: 22, z: 8 },
+              { x: 22, z: -8 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [],
+        chatGroups: [
+          { x: -9, z: 9, archetypes: ['shopper', 'woman'], minQuality: 'low' },
+          { x: 9, z: -9, archetypes: ['shopper', 'cashier'], minQuality: 'low' },
+          { x: 0, z: 20, archetypes: ['tourist', 'student'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -14, z: 28, roamRadius: 4, minQuality: 'low' },
+          { species: 'cat', x: 14, z: 28, roamRadius: 4, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: -14, z: -28, roamRadius: 4, minQuality: 'low' },
+          { species: 'cat', x: 14, z: -28, roamRadius: 4, initialState: 'idle', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 24: Statue of Liberty – New York (Tourists, guides, vendors, harbor security)
+    case 24:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.24,
+            minQuality: 'low',
+            waypoints: [
+              { x: -18, z: 6 },
+              { x: 18, z: 6 },
+              { x: 18, z: 28 },
+              { x: -18, z: 28 },
+            ],
+          },
+          {
+            archetype: 'security',
+            prop: 'stick',
+            speed: 1.32,
+            minQuality: 'low',
+            waypoints: [
+              { x: -28, z: 4 },
+              { x: 28, z: 4 },
+              { x: 28, z: -10 },
+              { x: -28, z: -10 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            speed: 1.18,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -10, z: 12 },
+              { x: 10, z: 12 },
+              { x: 10, z: 34 },
+              { x: -10, z: 34 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          { sellerX: -12, sellerZ: 28, sellerRotY: Math.PI / 2, buyerX: -10.2, buyerZ: 28, buyerRotY: -Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'low' },
+        ],
+        chatGroups: [
+          { x: 6, z: 12, archetypes: ['professor', 'tourist'], minQuality: 'low' },
+          { x: -8, z: 22, archetypes: ['tourist', 'child_boy'], minQuality: 'medium' },
+        ],
+        animals: [
+          { species: 'dog', x: -26, z: 28, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'cat', x: 26, z: 28, roamRadius: 4.5, initialState: 'idle', minQuality: 'low' },
+          { species: 'chicken', x: -30, z: -4, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 30, z: -4, roamRadius: 4, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 25: Rio de Janeiro – Brazil (Tourists, beach visitors, vendors, local residents)
+    case 25:
+      return {
+        walkers: [
+          {
+            archetype: 'beachgoer',
+            speed: 1.28,
+            minQuality: 'low',
+            waypoints: [
+              { x: -24, z: 21 },
+              { x: 24, z: 21 },
+              { x: 24, z: 28 },
+              { x: -24, z: 28 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -20, z: 8 },
+              { x: 20, z: 8 },
+              { x: 20, z: -6 },
+              { x: -20, z: -6 },
+            ],
+          },
+          {
+            archetype: 'beachgoer',
+            prop: 'basket',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -18, z: 26 },
+              { x: 18, z: 26 },
+              { x: 18, z: 18 },
+              { x: -18, z: 18 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          { sellerX: -20, sellerZ: 21.5, sellerRotY: Math.PI / 2, buyerX: -18.2, buyerZ: 21.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'beachgoer', minQuality: 'low' },
+          { sellerX: 20, sellerZ: 21.5, sellerRotY: -Math.PI / 2, buyerX: 18.2, buyerZ: 21.5, buyerRotY: Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'medium' },
+        ],
+        chatGroups: [
+          { x: -6, z: 22, archetypes: ['beachgoer', 'tourist'], minQuality: 'low' },
+          { x: 10, z: 8, archetypes: ['man', 'student'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'dog', x: -14, z: 28, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: 14, z: 12, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'chicken', x: -22, z: -6, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 22, z: -6, roamRadius: 4, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
     // LEVEL 8: Festival Village (Diwali & Mela)
     case 8:
     default:
@@ -2647,8 +3220,39 @@ export class VillageNpcSystem {
         if (pDistSq < 2.2 * 2.2 && pDistSq > 0.01) {
           const pDist = Math.sqrt(pDistSq);
           const push = (2.2 - pDist) / 2.2;
-          dirX += (fromPx / pDist) * push * 0.9;
-          dirZ += (fromPz / pDist) * push * 0.9;
+          dirX += (fromPx / pDist) * push * 0.95;
+          dirZ += (fromPz / pDist) * push * 0.95;
+        }
+      }
+
+      // Natural person-to-person personal space avoidance (prevents walking through other NPCs)
+      for (let j = 0; j < this.walkers.length; j++) {
+        if (j === i) continue;
+        const other = this.walkers[j];
+        if (!other.rig.root.visible) continue;
+        const ox = w.x - other.x;
+        const oz = w.z - other.z;
+        const sep = w.radius + other.radius + 0.55;
+        const oDistSq = ox * ox + oz * oz;
+        if (oDistSq < sep * sep && oDistSq > 1e-4) {
+          const oDist = Math.sqrt(oDistSq);
+          const repel = (sep - oDist) / sep;
+          dirX += (ox / oDist) * repel * 1.15;
+          dirZ += (oz / oDist) * repel * 1.15;
+        }
+      }
+      for (let j = 0; j < this.stationary.length; j++) {
+        const st = this.stationary[j];
+        if (!st.rig.root.visible) continue;
+        const ox = w.x - st.x;
+        const oz = w.z - st.z;
+        const sep = w.radius + 0.95;
+        const oDistSq = ox * ox + oz * oz;
+        if (oDistSq < sep * sep && oDistSq > 1e-4) {
+          const oDist = Math.sqrt(oDistSq);
+          const repel = (sep - oDist) / sep;
+          dirX += (ox / oDist) * repel * 1.25;
+          dirZ += (oz / oDist) * repel * 1.25;
         }
       }
 
@@ -2673,6 +3277,21 @@ export class VillageNpcSystem {
       const nextX = w.x + Math.sin(w.rotY) * w.currentSpeed * stepDt;
       const nextZ = w.z + Math.cos(w.rotY) * w.currentSpeed * stepDt;
       this.resolveMovementObstacles(nextX, nextZ, w.radius, _avoidOut);
+
+      // Hard personal-space enforcement against stationary NPCs & other walkers after wall resolution
+      for (let j = 0; j < this.stationary.length; j++) {
+        const st = this.stationary[j];
+        if (!st.rig.root.visible) continue;
+        const ox = _avoidOut.x - st.x;
+        const oz = _avoidOut.z - st.z;
+        const minD = w.radius + 0.45;
+        const dSq = ox * ox + oz * oz;
+        if (dSq < minD * minD && dSq > 1e-5) {
+          const d = Math.sqrt(dSq);
+          _avoidOut.x = st.x + (ox / d) * minD;
+          _avoidOut.z = st.z + (oz / d) * minD;
+        }
+      }
 
       // If stuck against an obstacle, advance to next waypoint cleanly
       const movedSq =

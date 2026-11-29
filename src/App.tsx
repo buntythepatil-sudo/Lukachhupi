@@ -3070,25 +3070,38 @@ export default function App() {
                 </button>
               )}
 
-              {(hud.canSit || hud.isSitting) && (
-                <button
-                  type="button"
-                  onClick={handleToggleSit}
-                  aria-label={
-                    hud.isSitting
-                      ? `Stand up from ${hud.seatLabel ?? 'seat'}`
-                      : `Sit on ${hud.seatLabel ?? 'seat'}`
-                  }
-                  className={`inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide shadow-lg transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200 ${
-                    hud.isSitting
-                      ? 'border-amber-200/90 bg-amber-500 hover:bg-amber-400 text-[#1d140e]'
-                      : 'border-amber-200/55 bg-[#2a1d14]/92 hover:bg-[#3a291c] text-amber-50'
-                  }`}
-                >
-                  <Armchair className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{hud.isSitting ? 'STAND' : 'SIT'}</span>
-                </button>
-              )}
+              {(hud.canSit || hud.isSitting) && (() => {
+                const isSwingSeat = Boolean(
+                  hud.seatLabel?.toLowerCase().includes('swing'),
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={handleToggleSit}
+                    aria-label={
+                      hud.isSitting
+                        ? `${isSwingSeat ? 'Get off' : 'Stand up from'} ${hud.seatLabel ?? 'seat'}`
+                        : `${isSwingSeat ? 'Swing on' : 'Sit on'} ${hud.seatLabel ?? 'seat'}`
+                    }
+                    className={`inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide shadow-lg transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200 ${
+                      hud.isSitting
+                        ? 'border-amber-200/90 bg-amber-500 hover:bg-amber-400 text-[#1d140e]'
+                        : 'border-amber-200/55 bg-[#2a1d14]/92 hover:bg-[#3a291c] text-amber-50'
+                    }`}
+                  >
+                    <Armchair className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {hud.isSitting
+                        ? isSwingSeat
+                          ? 'GET OFF'
+                          : 'STAND'
+                        : isSwingSeat
+                          ? 'SWING'
+                          : 'SIT'}
+                    </span>
+                  </button>
+                );
+              })()}
 
               {hud.canRingTempleBell && (
                 <button
@@ -3926,6 +3939,11 @@ export default function App() {
                       const isSelected = lvl.id === selectedLevelId;
                       const lvlStars =
                         playerProfile.levelStars[String(lvl.id)] ?? 0;
+                      const badgeText = lvl.alwaysUnlocked
+                        ? lvl.id >= 16
+                          ? 'Modern 3D'
+                          : 'Pixar 3D'
+                        : null;
                       return (
                         <button
                           key={lvl.id}
@@ -3950,14 +3968,14 @@ export default function App() {
                                 />
                               )}
                               <span>L{lvl.id}</span>
-                              {lvl.alwaysUnlocked && (
+                              {badgeText && (
                                 <span className="rounded bg-amber-400/20 px-1 py-0.5 text-[8px] font-bold uppercase tracking-wider text-amber-200">
-                                  Pixar 3D
+                                  {badgeText}
                                 </span>
                               )}
                             </span>
                             {isUnlocked ? (
-                              <span className="inline-flex items-center gap-0.5">
+                              <span className="inline-flex items-center gap-0.5 shrink-0">
                                 {[1, 2, 3].map((idx) => (
                                   <Star
                                     key={idx}
@@ -3971,7 +3989,7 @@ export default function App() {
                                 ))}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-semibold text-amber-100/50 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-semibold text-amber-100/50 whitespace-nowrap shrink-0">
                                 <Lock className="w-2.5 h-2.5 sm:w-3 sm:h-3" aria-hidden="true" />
                                 Locked
                               </span>
@@ -3991,7 +4009,22 @@ export default function App() {
                   </div>
 
                   {/* Compact Selected Map Brief */}
-                  <div className="mt-2 rounded-lg bg-[#150e0a]/85 border border-amber-100/12 px-2.5 py-1.5 text-[10px] sm:text-[11px] text-amber-100/80 leading-snug">
+                  <div className="mt-2 rounded-lg bg-[#150e0a]/85 border border-amber-100/12 px-2.5 py-1.5 text-[10px] sm:text-[11px] text-amber-100/80 leading-snug space-y-1.5">
+                    {activeLevel.mapPreview && (
+                      <div
+                        className="w-full h-7 rounded-md border border-white/15 px-2 flex items-center justify-between text-[10px] font-bold text-white"
+                        style={{
+                          background: `linear-gradient(135deg, ${activeLevel.mapPreview.gradient[0]} 0%, ${activeLevel.mapPreview.gradient[1]} 70%, ${activeLevel.mapPreview.accent} 100%)`,
+                        }}
+                      >
+                        <span className="truncate drop-shadow">
+                          {activeLevel.mapPreview.landmark}
+                        </span>
+                        <span className="text-[8.5px] uppercase tracking-wider bg-black/35 px-1.5 py-0.5 rounded shrink-0">
+                          {activeLevel.mapPreview.badge}
+                        </span>
+                      </div>
+                    )}
                     <div className="line-clamp-2">
                       <span className="font-semibold text-amber-200">
                         {activeLevel.name}:
@@ -4684,7 +4717,7 @@ export default function App() {
                         </div>
 
                         {isOnlineHost ? (
-                          <div className="grid grid-cols-2 gap-1 max-h-[82px] sm:max-h-[116px] overflow-y-auto pr-0.5 touch-pan-y overscroll-contain">
+                          <div className="grid grid-cols-2 gap-1 max-h-[96px] sm:max-h-[136px] overflow-y-auto pr-0.5 touch-pan-y overscroll-contain">
                             {LEVEL_CONFIGS.map((lvl) => {
                               const unlocked = isLevelUnlocked(lvl.id, hud.unlockedLevel);
                               const selected = lvl.id === onlineRoom.levelId;
@@ -4718,14 +4751,35 @@ export default function App() {
                               );
                             })}
                           </div>
-                        ) : (
-                          <div className="text-[11px] text-amber-100/80 truncate">
-                            {getLevelConfig(onlineRoom.levelId).name} —{' '}
-                            <span className="text-amber-100/60">
-                              {getLevelConfig(onlineRoom.levelId).description}
-                            </span>
-                          </div>
-                        )}
+                        ) : (() => {
+                          const onlineLvl = getLevelConfig(onlineRoom.levelId);
+                          const preview = onlineLvl.mapPreview;
+                          return (
+                            <div className="space-y-1">
+                              {preview && (
+                                <div
+                                  className="w-full h-8 rounded-md border border-white/15 px-2 flex items-center justify-between text-[10px] font-bold text-white"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${preview.gradient[0]} 0%, ${preview.gradient[1]} 70%, ${preview.accent} 100%)`,
+                                  }}
+                                >
+                                  <span className="truncate drop-shadow">
+                                    {preview.landmark}
+                                  </span>
+                                  <span className="text-[9px] uppercase tracking-wider bg-black/35 px-1.5 py-0.5 rounded shrink-0">
+                                    {preview.badge}
+                                  </span>
+                                </div>
+                              )}
+                              <div className="text-[11px] text-amber-100/80 truncate">
+                                {onlineLvl.name} —{' '}
+                                <span className="text-amber-100/60">
+                                  {onlineLvl.description}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Waiting Lobby Live Chat, Quick Chat & Emotes */}

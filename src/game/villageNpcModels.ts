@@ -7,7 +7,17 @@ export type VillagerArchetype =
   | 'man'
   | 'vendor'
   | 'child_boy'
-  | 'child_girl';
+  | 'child_girl'
+  | 'tourist'
+  | 'security'
+  | 'pilot'
+  | 'student'
+  | 'professor'
+  | 'bride'
+  | 'groom'
+  | 'shopper'
+  | 'cashier'
+  | 'beachgoer';
 
 export type VillagerAnimMode =
   | 'walk'
@@ -140,6 +150,7 @@ export interface NpcAssetPool {
   bikeTireMat: THREE.MeshStandardMaterial;
   bikeChromeMat: THREE.MeshStandardMaterial;
   bikeLeatherMat: THREE.MeshStandardMaterial;
+  fabricWeaveTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -172,6 +183,31 @@ const CHILD_TOP_PALETTE = [
   0x2e8286,
 ];
 
+function createFabricWeaveTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#e8e8e8';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(0, y, 128, 2);
+    }
+    for (let x = 0; x < 128; x += 4) {
+      ctx.fillStyle = x % 8 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.09)';
+      ctx.fillRect(x, 0, 2, 128);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  return tex;
+}
+
 function createVillagerFaceTexture(
   skinHex: number,
   options: {
@@ -182,8 +218,8 @@ function createVillagerFaceTexture(
   },
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
   const c = new THREE.Color(skinHex);
@@ -191,97 +227,153 @@ function createVillagerFaceTexture(
   const g = Math.round(c.g * 255);
   const b = Math.round(c.b * 255);
 
-  // Soft warm gradient base skin tone
-  const grad = ctx.createRadialGradient(64, 58, 12, 64, 64, 72);
-  grad.addColorStop(0, `rgb(${Math.min(255, r + 14)}, ${Math.min(255, g + 11)}, ${Math.min(255, b + 8)})`);
-  grad.addColorStop(1, `rgb(${Math.max(0, r - 18)}, ${Math.max(0, g - 16)}, ${Math.max(0, b - 14)})`);
+  // Soft warm subsurface-like facial skin gradient (lit forehead/cheeks, gently shaded temples/jaw)
+  const grad = ctx.createRadialGradient(128, 112, 22, 128, 128, 148);
+  grad.addColorStop(0, `rgb(${Math.min(255, r + 18)}, ${Math.min(255, g + 14)}, ${Math.min(255, b + 10)})`);
+  grad.addColorStop(0.65, `rgb(${r}, ${g}, ${b})`);
+  grad.addColorStop(1, `rgb(${Math.max(0, r - 26)}, ${Math.max(0, g - 22)}, ${Math.max(0, b - 19)})`);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle rosy cheeks
-  ctx.fillStyle = 'rgba(216, 118, 96, 0.22)';
+  // Subtle natural skin micro-tone & cheek warmth
+  ctx.fillStyle = 'rgba(212, 114, 92, 0.19)';
   ctx.beginPath();
-  ctx.ellipse(38, 72, 11, 7, 0, 0, Math.PI * 2);
-  ctx.ellipse(90, 72, 11, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(76, 144, 24, 15, -0.1, 0, Math.PI * 2);
+  ctx.ellipse(180, 144, 24, 15, 0.1, 0, Math.PI * 2);
   ctx.fill();
 
-  // Eyebrows
-  ctx.strokeStyle = options.mustache === 'white' ? '#6c6864' : '#251812';
-  ctx.lineWidth = options.child ? 3.2 : 3.8;
+  // Gentle orbital eye-socket & under-brow depth shading
+  ctx.fillStyle = `rgba(${Math.max(0, r - 42)}, ${Math.max(0, g - 36)}, ${Math.max(0, b - 32)}, 0.22)`;
+  ctx.beginPath();
+  ctx.ellipse(92, 114, 22, 13, 0, 0, Math.PI * 2);
+  ctx.ellipse(164, 114, 22, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Natural sculpted eyebrows
+  ctx.strokeStyle = options.mustache === 'white' ? '#706b66' : '#261812';
+  ctx.lineWidth = options.child ? 5.5 : 6.8;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(35, 48);
-  ctx.quadraticCurveTo(46, 44, 55, 48);
-  ctx.moveTo(73, 48);
-  ctx.quadraticCurveTo(82, 44, 93, 48);
+  ctx.moveTo(68, 97);
+  ctx.quadraticCurveTo(92, 88, 112, 95);
+  ctx.moveTo(144, 95);
+  ctx.quadraticCurveTo(164, 88, 188, 97);
   ctx.stroke();
 
-  // Clear realistic eyes (sclera + dark iris + bright catchlight)
-  const drawEye = (ex: number, ey: number) => {
-    ctx.fillStyle = '#fbf7f2';
+  // Lifelike human eyes (almond sclera, shaded iris + dark limbal ring, pupil, dual catchlights, lid crease)
+  const irisColors = ['#351f12', '#472a18', '#29170e', '#52341d', '#3a2b1d'];
+  const irisHex = irisColors[options.seed % irisColors.length];
+  const drawEye = (ex: number, ey: number, flip: number) => {
+    // Upper eyelid crease
+    ctx.strokeStyle = `rgba(${Math.max(0, r - 52)}, ${Math.max(0, g - 45)}, ${Math.max(0, b - 40)}, 0.45)`;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(ex, ey, 8.5, options.child ? 6.2 : 5.4, 0, 0, Math.PI * 2);
+    ctx.arc(ex, ey + 6, 19, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+
+    // Almond sclera
+    ctx.fillStyle = '#f8f3ee';
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 16.5, options.child ? 11.8 : 10.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#2d1a10';
+    // Subtle top sclera shadow from upper lid
+    ctx.fillStyle = 'rgba(55, 42, 38, 0.14)';
     ctx.beginPath();
-    ctx.arc(ex, ey, options.child ? 4.3 : 3.9, 0, Math.PI * 2);
+    ctx.ellipse(ex, ey - 5, 15.5, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#140c08';
+    // Limbal ring & detailed iris
+    const irisR = options.child ? 8.8 : 7.8;
+    ctx.fillStyle = '#190e09';
     ctx.beginPath();
-    ctx.arc(ex, ey, 2.0, 0, Math.PI * 2);
+    ctx.arc(ex + flip * 0.4, ey, irisR + 0.8, 0, Math.PI * 2);
     ctx.fill();
 
+    ctx.fillStyle = irisHex;
+    ctx.beginPath();
+    ctx.arc(ex + flip * 0.4, ey, irisR - 0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pupil
+    ctx.fillStyle = '#0d0806';
+    ctx.beginPath();
+    ctx.arc(ex + flip * 0.4, ey, irisR * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp primary + secondary corneal catchlights
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(ex - 1.5, ey - 1.5, 1.3, 0, Math.PI * 2);
+    ctx.arc(ex - 2.6, ey - 2.6, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.beginPath();
+    ctx.arc(ex + 2.4, ey + 2.0, 1.1, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle upper lash line
-    ctx.strokeStyle = '#241710';
-    ctx.lineWidth = 1.6;
+    // Natural upper lash line
+    ctx.strokeStyle = '#1f130d';
+    ctx.lineWidth = 3.0;
     ctx.beginPath();
-    ctx.arc(ex, ey + 1.5, 8.2, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.arc(ex, ey + 3.2, 16.5, Math.PI * 1.14, Math.PI * 1.86);
     ctx.stroke();
   };
-  drawEye(46, 58);
-  drawEye(82, 58);
+  drawEye(92, 116, 1);
+  drawEye(164, 116, -1);
 
-  // Nose bridge & soft tip shadow
-  ctx.strokeStyle = `rgba(${Math.max(0, r - 45)}, ${Math.max(0, g - 42)}, ${Math.max(0, b - 38)}, 0.55)`;
-  ctx.lineWidth = 2.4;
+  // Sculpted nose bridge highlight + tip shadow + subtle nostrils
+  ctx.fillStyle = `rgba(${Math.min(255, r + 24)}, ${Math.min(255, g + 20)}, ${Math.min(255, b + 16)}, 0.35)`;
   ctx.beginPath();
-  ctx.moveTo(64, 56);
-  ctx.lineTo(62, 71);
-  ctx.quadraticCurveTo(64, 74, 67, 71);
+  ctx.ellipse(128, 128, 4.5, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(${Math.max(0, r - 48)}, ${Math.max(0, g - 44)}, ${Math.max(0, b - 40)}, 0.52)`;
+  ctx.lineWidth = 3.8;
+  ctx.beginPath();
+  ctx.moveTo(126, 110);
+  ctx.lineTo(123, 141);
+  ctx.quadraticCurveTo(128, 147, 134, 141);
   ctx.stroke();
 
-  // Traditional bindi for village women
+  ctx.fillStyle = `rgba(${Math.max(0, r - 64)}, ${Math.max(0, g - 58)}, ${Math.max(0, b - 52)}, 0.45)`;
+  ctx.beginPath();
+  ctx.ellipse(121, 143, 3.2, 2.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(135, 143, 3.2, 2.0, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Traditional bindi for village women & brides
   if (options.bindi) {
     ctx.fillStyle = options.seed % 2 === 0 ? '#b81f24' : '#8f1722';
     ctx.beginPath();
-    ctx.arc(64, 44, 3.3, 0, Math.PI * 2);
+    ctx.arc(128, 88, 6.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Friendly natural mouth / smile
-  ctx.strokeStyle = options.bindi ? '#9e433d' : '#8f4f42';
-  ctx.lineWidth = 2.8;
+  // Sculpted natural lips with subtle expression variation (warm smile / calm expression)
+  const smileCurve = options.seed % 3 === 0 ? 182 : 178;
+  ctx.fillStyle = options.bindi ? 'rgba(176, 62, 64, 0.78)' : 'rgba(154, 86, 76, 0.65)';
   ctx.beginPath();
-  ctx.moveTo(52, 85);
-  ctx.quadraticCurveTo(64, 92, 76, 85);
+  ctx.moveTo(104, 170);
+  ctx.quadraticCurveTo(128, 164, 152, 170);
+  ctx.quadraticCurveTo(128, smileCurve + 4, 104, 170);
+  ctx.fill();
+
+  ctx.strokeStyle = options.bindi ? '#8f2d32' : '#7b4137';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(104, 170);
+  ctx.quadraticCurveTo(128, smileCurve - 2, 152, 170);
   ctx.stroke();
 
-  // Classic Indian village mustache
+  // Classic trimmed mustache for elders/men/vendors
   if (options.mustache && options.mustache !== 'none') {
     ctx.fillStyle = options.mustache === 'white' ? '#dcd8d2' : '#241a15';
     ctx.beginPath();
-    ctx.moveTo(64, 77);
-    ctx.quadraticCurveTo(54, 75, 45, 81);
-    ctx.quadraticCurveTo(54, 83, 64, 80);
-    ctx.quadraticCurveTo(74, 83, 83, 81);
-    ctx.quadraticCurveTo(74, 75, 64, 77);
+    ctx.moveTo(128, 153);
+    ctx.quadraticCurveTo(108, 150, 90, 162);
+    ctx.quadraticCurveTo(108, 167, 128, 160);
+    ctx.quadraticCurveTo(148, 167, 166, 162);
+    ctx.quadraticCurveTo(148, 150, 128, 153);
     ctx.fill();
   }
 
@@ -386,6 +478,9 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     new THREE.MeshStandardMaterial({ color: 0x57331d, roughness: 0.68 }),
   );
 
+  const fabricWeaveTex = createFabricWeaveTexture();
+  createdTextures.push(fabricWeaveTex);
+
   const faceMats = new Map<string, THREE.MeshStandardMaterial>();
   const animalCoatMats = new Map<string, THREE.MeshStandardMaterial>();
 
@@ -427,6 +522,7 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     bikeTireMat,
     bikeChromeMat,
     bikeLeatherMat,
+    fabricWeaveTex,
     dispose() {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
@@ -632,6 +728,41 @@ export function createVillagerNpc(
     topColor = sp.main;
     bottomColor = sp.main;
     accentColor = sp.border;
+  } else if (archetype === 'bride') {
+    topColor = 0xb91c1c; // Rich crimson bridal lehenga
+    bottomColor = 0x991b1b;
+    accentColor = 0xfacc15; // Gold zari embroidery
+  } else if (archetype === 'groom') {
+    topColor = 0xfdf4e3; // Royal ivory sherwani
+    bottomColor = 0xf5e8cc;
+    accentColor = 0xb91c1c; // Crimson royal safa & stole
+  } else if (archetype === 'security') {
+    topColor = 0x1e3a5f; // Crisp navy security uniform
+    bottomColor = 0x172554;
+    accentColor = 0xeab308; // Gold badge & belt
+  } else if (archetype === 'pilot') {
+    topColor = 0xf8fafc; // Airline captain crisp white shirt
+    bottomColor = 0x1e293b;
+    accentColor = 0xeab308; // Gold captain stripes
+  } else if (archetype === 'cashier') {
+    topColor = 0x166534; // ValueMart staff polo/apron
+    bottomColor = 0x262f3b;
+    accentColor = 0xfacc15;
+  } else if (archetype === 'professor') {
+    topColor = seed % 2 === 0 ? 0x475569 : 0x5c4a3e; // Smart blazer
+    bottomColor = 0x2c3440;
+    accentColor = 0xe2e8f0;
+  } else if (archetype === 'student' || archetype === 'tourist' || archetype === 'shopper') {
+    const modernTops = [0x2563eb, 0xdc2626, 0x059669, 0xd97706, 0x7c3aed, 0x0891b2, 0xe11d48];
+    const modernBottoms = [0x1e3a5f, 0x334155, 0x44403c, 0x292524];
+    topColor = modernTops[seed % modernTops.length];
+    bottomColor = modernBottoms[seed % modernBottoms.length];
+    accentColor = 0xf8fafc;
+  } else if (archetype === 'beachgoer') {
+    const resortTops = [0x06b6d4, 0xf97316, 0xfacc15, 0xec4899, 0x10b981];
+    topColor = resortTops[seed % resortTops.length];
+    bottomColor = 0x1e40af;
+    accentColor = 0xffffff;
   } else if (isChild) {
     topColor = CHILD_TOP_PALETTE[seed % CHILD_TOP_PALETTE.length];
     bottomColor = archetype === 'child_girl' ? topColor : 0x2e3f58;
@@ -651,15 +782,19 @@ export function createVillagerNpc(
 
   const topMat = new THREE.MeshStandardMaterial({
     color: topColor,
-    roughness: 0.85,
+    map: pool.fabricWeaveTex,
+    roughness: 0.82,
+    metalness: archetype === 'bride' || archetype === 'groom' ? 0.14 : 0.02,
   });
   const bottomMat = new THREE.MeshStandardMaterial({
     color: bottomColor,
-    roughness: 0.88,
+    map: pool.fabricWeaveTex,
+    roughness: 0.86,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
-    roughness: 0.78,
+    roughness: archetype === 'bride' || archetype === 'security' || archetype === 'pilot' ? 0.42 : 0.74,
+    metalness: archetype === 'bride' || archetype === 'security' || archetype === 'pilot' ? 0.35 : 0.04,
   });
   pool.materials.push(topMat, bottomMat, accentMat);
 
@@ -760,6 +895,48 @@ export function createVillagerNpc(
     const gamcha = new THREE.Mesh(gamchaGeo, accentMat);
     gamcha.position.set(-0.14, 0.37, 0.01);
     torso.add(gamcha);
+  } else if (archetype === 'bride') {
+    // Rich flared bridal lehenga + gold zari border & sheer dupatta drape
+    const lehenga = new THREE.Mesh(pool.sareeSkirtGeo, topMat);
+    lehenga.scale.set(1.14, 1.04, 0.92);
+    lehenga.position.y = -0.16;
+    torso.add(lehenga);
+    const zariGeo = new THREE.CylinderGeometry(0.34, 0.36, 0.09, 10);
+    pool.geometries.push(zariGeo);
+    const zari = new THREE.Mesh(zariGeo, accentMat);
+    zari.position.y = -0.44;
+    torso.add(zari);
+  } else if (archetype === 'groom') {
+    const sherwani = new THREE.Mesh(pool.kurtaHemGeo, topMat);
+    sherwani.scale.set(1.04, 1.15, 0.72);
+    sherwani.position.y = -0.05;
+    torso.add(sherwani);
+    const stoleGeo = new THREE.BoxGeometry(0.11, 0.52, 0.27);
+    pool.geometries.push(stoleGeo);
+    const stole = new THREE.Mesh(stoleGeo, accentMat);
+    stole.position.set(0.14, 0.34, 0.02);
+    torso.add(stole);
+  } else if (archetype === 'security' || archetype === 'pilot') {
+    // Uniform chest badge / tie & shoulder epaulets
+    const tieGeo = new THREE.BoxGeometry(0.06, 0.32, 0.03);
+    pool.geometries.push(tieGeo);
+    const tie = new THREE.Mesh(tieGeo, archetype === 'pilot' ? bottomMat : accentMat);
+    tie.position.set(0, 0.32, 0.13);
+    torso.add(tie);
+    for (const sx of [-0.18, 0.18]) {
+      const epGeo = new THREE.BoxGeometry(0.1, 0.03, 0.12);
+      pool.geometries.push(epGeo);
+      const ep = new THREE.Mesh(epGeo, accentMat);
+      ep.position.set(sx, 0.57, 0);
+      torso.add(ep);
+    }
+  } else if (archetype === 'student' || archetype === 'tourist') {
+    // Modern backpack on back
+    const packGeo = new THREE.BoxGeometry(0.32, 0.38, 0.14);
+    pool.geometries.push(packGeo);
+    const pack = new THREE.Mesh(packGeo, bottomMat);
+    pack.position.set(0, 0.34, -0.18);
+    torso.add(pack);
   } else if (archetype === 'child_girl') {
     const frockGeo = new THREE.CylinderGeometry(0.19, 0.34, 0.42, 10);
     pool.geometries.push(frockGeo);
@@ -827,10 +1004,19 @@ export function createVillagerNpc(
   facePatch.rotation.y = Math.PI * 0.5;
   head.add(facePatch);
 
-  // Hair / Pagri Turban / Bun
-  const hairMat = isElder ? pool.hairGreyMat : pool.hairDarkMat;
-  if (isElder) {
-    // Traditional Indian village pagri (turban)
+  // Natural blinking eyelid strip (ultra-lightweight 1-mesh blink animation in updatePose)
+  const lidGeo = new THREE.BoxGeometry(0.165, 0.024, 0.015);
+  pool.geometries.push(lidGeo);
+  const eyelidStrip = new THREE.Mesh(lidGeo, skinMat);
+  eyelidStrip.position.set(0, 0.184, 0.186);
+  eyelidStrip.scale.y = 0.01;
+  eyelidStrip.visible = false;
+  head.add(eyelidStrip);
+
+  // Hair / Pagri Turban / Uniform Cap / Bridal Dupatta
+  const hairMat = isElder || archetype === 'professor' ? pool.hairGreyMat : pool.hairDarkMat;
+  if (isElder || archetype === 'groom') {
+    // Traditional Indian pagri / royal wedding safa turban
     const turbanRing = new THREE.Mesh(pool.turbanGeo, accentMat);
     turbanRing.rotation.x = Math.PI / 2 - 0.12;
     turbanRing.position.set(0, 0.25, -0.01);
@@ -839,23 +1025,32 @@ export function createVillagerNpc(
     const turbanCrown = new THREE.Mesh(pool.turbanTopGeo, accentMat);
     turbanCrown.position.set(0, 0.22, -0.01);
     head.add(turbanCrown);
+  } else if (archetype === 'security' || archetype === 'pilot') {
+    const capTopGeo = new THREE.CylinderGeometry(0.2, 0.18, 0.1, 12);
+    const visorGeo = new THREE.BoxGeometry(0.24, 0.03, 0.16);
+    pool.geometries.push(capTopGeo, visorGeo);
+    const capTop = new THREE.Mesh(capTopGeo, bottomMat);
+    capTop.position.set(0, 0.31, 0);
+    const visor = new THREE.Mesh(visorGeo, pool.hairDarkMat);
+    visor.position.set(0, 0.26, 0.15);
+    head.add(capTop, visor);
   } else {
     const cap = new THREE.Mesh(pool.hairCapGeo, hairMat);
     cap.position.set(0, 0.175, -0.015);
     cap.rotation.x = -0.18;
     head.add(cap);
 
-    if (isWoman || archetype === 'child_girl') {
+    if (isWoman || archetype === 'child_girl' || archetype === 'bride') {
       const bun = new THREE.Mesh(pool.bunGeo, hairMat);
       bun.position.set(0, 0.21, -0.17);
       head.add(bun);
 
-      if (isWoman) {
+      if (isWoman || archetype === 'bride') {
         const gajraGeo = new THREE.TorusGeometry(0.072, 0.016, 5, 10);
         pool.geometries.push(gajraGeo);
         const gajraMat = new THREE.MeshStandardMaterial({
-          color: 0xfbf4e4,
-          roughness: 0.72,
+          color: archetype === 'bride' ? 0xfacc15 : 0xfbf4e4,
+          roughness: 0.52,
         });
         pool.materials.push(gajraMat);
         const gajra = new THREE.Mesh(gajraGeo, gajraMat);
@@ -1004,6 +1199,15 @@ export function createVillagerNpc(
       rig.idlePhase += dt;
       const t = rig.idlePhase;
       const k = 10;
+
+      // Natural human periodic blinking every ~3.6–5.2s
+      const blinkCycle = (t + (seed % 7) * 0.63) % (3.8 + (seed % 4) * 0.45);
+      if (blinkCycle < 0.14) {
+        eyelidStrip.visible = true;
+        eyelidStrip.scale.y = Math.sin((blinkCycle / 0.14) * Math.PI);
+      } else if (eyelidStrip.visible) {
+        eyelidStrip.visible = false;
+      }
 
       if (mode === 'slapped' || mode === 'slapped_seated') {
         // actionPhase runs 0 -> 1 across the ~1.2s comical slap recoil & indignant reaction

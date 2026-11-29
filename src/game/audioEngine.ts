@@ -181,6 +181,29 @@ export class VillageAudioEngine {
     } else if (levelId === 15) {
       this.orchardWindTimer = 2.0 + Math.random() * 2.4;
       this.birdTimer = 3.2 + Math.random() * 3.5;
+    } else if (levelId === 16 || levelId === 24 || levelId === 25) {
+      // Waterfront monuments & Rio coast: waves/river breeze, coastal birds & tourist chatter
+      this.riverFlowTimer = 1.0 + Math.random() * 1.4;
+      this.birdTimer = 1.4 + Math.random() * 2.0;
+      this.marketChatterTimer = 2.8 + Math.random() * 3.0;
+    } else if (levelId === 17) {
+      // Cricket Stadium: crowd swell, cheers & stadium PA chime announcements
+      this.marketChatterTimer = 1.2 + Math.random() * 1.8;
+      this.stationChimeTimer = 6.5 + Math.random() * 5.0;
+    } else if (levelId === 18 || levelId === 19 || levelId === 22 || levelId === 23) {
+      // Shopping Malls, International Airport & Hypermarket: concourse buzz & soft PA/scanner chimes
+      this.marketChatterTimer = 2.0 + Math.random() * 2.4;
+      this.stationChimeTimer = 8.0 + Math.random() * 7.0;
+      this.marketClinkTimer = 3.2 + Math.random() * 3.6;
+    } else if (levelId === 20) {
+      // University Campus: student chatter, outdoor breeze & campus bell
+      this.schoolChatterTimer = 2.4 + Math.random() * 2.6;
+      this.schoolBellTimer = 14.0 + Math.random() * 10.0;
+      this.birdTimer = 2.0 + Math.random() * 2.6;
+    } else if (levelId === 21) {
+      // Indian Marriage Celebration: festive wedding music, dholak rhythm & celebration chatter
+      this.marketChatterTimer = 1.8 + Math.random() * 2.2;
+      this.stationChimeTimer = 2.2 + Math.random() * 2.0;
     }
   }
 
@@ -505,17 +528,32 @@ export class VillageAudioEngine {
     this.updateVillageAmbience(dt, listenerX, listenerZ);
 
     if (phase === 'playing') {
+      const isModernIndoor =
+        this.activeLevelId === 18 ||
+        this.activeLevelId === 19 ||
+        this.activeLevelId === 22 ||
+        this.activeLevelId === 23;
       const fallbackEnv: FootstepEnvironment = localSurfaceEnv ?? {
         surface:
           this.activeLevelId === 6
             ? listenerY >= 2.1 && listenerY < 5.3
               ? 'wood'
               : 'haveli_interior'
-            : this.activeLevelId === 2
+            : this.activeLevelId === 2 || isModernIndoor
               ? 'school_corridor'
               : 'dirt',
-        indoors: this.activeLevelId === 6 || this.activeLevelId === 2,
-        echoLevel: this.activeLevelId === 6 ? 0.5 : this.activeLevelId === 2 ? 0.4 : 0,
+        indoors:
+          this.activeLevelId === 6 ||
+          this.activeLevelId === 2 ||
+          isModernIndoor,
+        echoLevel:
+          this.activeLevelId === 6
+            ? 0.5
+            : this.activeLevelId === 2
+              ? 0.4
+              : isModernIndoor
+                ? 0.44
+                : 0,
       };
       this.updateFootsteps(dt, playerAnimState, playerMoveSpeed, fallbackEnv);
 
@@ -1040,6 +1078,202 @@ export class VillageAudioEngine {
         this.playBazaarClink(0.08 * presence);
       }
     }
+
+    // Level 17: International Cricket Stadium — crowd ambience & stadium PA announcements
+    if (this.activeLevelId === 17) {
+      this.marketChatterTimer -= dt;
+      if (this.marketChatterTimer <= 0) {
+        this.marketChatterTimer = 2.6 + Math.random() * 2.8;
+        this.playStadiumCrowdSwell(0.14 + Math.random() * 0.08);
+      }
+      this.stationChimeTimer -= dt;
+      if (this.stationChimeTimer <= 0) {
+        this.stationChimeTimer = 14.0 + Math.random() * 11.0;
+        this.playStadiumAnnouncementChime(0.13);
+      }
+    }
+
+    // Level 21: Indian Marriage Celebration — festive shehnai & dholak music + guest ambience
+    if (this.activeLevelId === 21) {
+      this.stationChimeTimer -= dt;
+      if (this.stationChimeTimer <= 0) {
+        this.stationChimeTimer = 4.6 + Math.random() * 3.2;
+        this.playWeddingCelebrationPhrase(0.12);
+      }
+      this.marketChatterTimer -= dt;
+      if (this.marketChatterTimer <= 0) {
+        this.marketChatterTimer = 3.8 + Math.random() * 3.5;
+        this.playMarketChatter(0.1);
+      }
+    }
+
+    // Levels 16, 24, 25: Waterfront monuments & Rio de Janeiro coast — ocean/river waves, birds & lively city buzz
+    if (this.activeLevelId === 16 || this.activeLevelId === 24 || this.activeLevelId === 25) {
+      this.riverFlowTimer -= dt;
+      if (this.riverFlowTimer <= 0) {
+        this.riverFlowTimer = 3.2 + Math.random() * 2.4;
+        this.playOrchardWindRustle(this.activeLevelId === 25 ? 0.13 : 0.09);
+      }
+      this.marketChatterTimer -= dt;
+      if (this.marketChatterTimer <= 0) {
+        this.marketChatterTimer = 4.5 + Math.random() * 4.2;
+        this.playMarketChatter(this.activeLevelId === 25 ? 0.11 : 0.075);
+      }
+    }
+
+    // Levels 18, 19, 22, 23: Shopping Malls, Airport & ValueMart Hypermarket — indoor concourse & PA/checkout chimes
+    if (
+      this.activeLevelId === 18 ||
+      this.activeLevelId === 19 ||
+      this.activeLevelId === 22 ||
+      this.activeLevelId === 23
+    ) {
+      this.marketChatterTimer -= dt;
+      if (this.marketChatterTimer <= 0) {
+        this.marketChatterTimer = 3.6 + Math.random() * 3.4;
+        this.playMarketChatter(0.085);
+      }
+      this.stationChimeTimer -= dt;
+      if (this.stationChimeTimer <= 0) {
+        this.stationChimeTimer = this.activeLevelId === 19 ? 11.0 + Math.random() * 9.0 : 16.0 + Math.random() * 12.0;
+        this.playStadiumAnnouncementChime(this.activeLevelId === 19 ? 0.12 : 0.08);
+      }
+      if (this.activeLevelId === 22) {
+        this.marketClinkTimer -= dt;
+        if (this.marketClinkTimer <= 0) {
+          this.marketClinkTimer = 4.2 + Math.random() * 4.5;
+          this.playCheckoutBeep(0.065);
+        }
+      }
+    }
+
+    // Level 20: Modern University Campus — lively student chatter & periodic campus lecture chime
+    if (this.activeLevelId === 20) {
+      this.schoolChatterTimer -= dt;
+      if (this.schoolChatterTimer <= 0) {
+        this.schoolChatterTimer = 5.0 + Math.random() * 4.8;
+        this.playSchoolChildrenTalking(0.095);
+      }
+      this.schoolBellTimer -= dt;
+      if (this.schoolBellTimer <= 0) {
+        this.schoolBellTimer = 22.0 + Math.random() * 16.0;
+        this.playStadiumAnnouncementChime(0.09);
+      }
+    }
+  }
+
+  /** Layered stadium crowd cheer & murmur swell for Level 17 */
+  private playStadiumCrowdSwell(volume: number): void {
+    if (!this.ctx || !this.ambienceGain || !this.pinkNoise) return;
+    const now = this.ctx.currentTime;
+    const dur = 2.8 + Math.random() * 1.8;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkNoise;
+    src.loop = true;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640, now);
+    bp.frequency.linearRampToValueAtTime(1180 + Math.random() * 360, now + dur * 0.42);
+    bp.frequency.exponentialRampToValueAtTime(580, now + dur);
+    bp.Q.value = 1.15;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + dur * 0.35);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(this.ambienceGain);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+  }
+
+  /** Clean 3-tone stadium / international airport / mall PA announcement chime */
+  private playStadiumAnnouncementChime(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.ambienceGain) return;
+      const t0 = now + idx * 0.22;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(volume, t0 + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
+      osc.connect(env);
+      env.connect(this.ambienceGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.6);
+    });
+  }
+
+  /** Celebratory Indian wedding shehnai + dholak rhythm phrase for Level 21 */
+  private playWeddingCelebrationPhrase(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    // Joyful Bhupali / Kalyan pentatonic wedding melody
+    const melody = [587.33, 659.25, 783.99, 880.0, 783.99, 659.25];
+    melody.forEach((freq, idx) => {
+      if (!this.ctx || !this.ambienceGain) return;
+      const t0 = now + idx * 0.28;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t0);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'bandpass';
+      lp.frequency.setValueAtTime(freq * 1.8, t0);
+      lp.Q.value = 3.2;
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(volume * 0.55, t0 + 0.03);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.26);
+
+      osc.connect(lp);
+      lp.connect(env);
+      env.connect(this.ambienceGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.28);
+
+      // Accompanying soft dholak pulse on alternating beats
+      if (idx % 2 === 0) {
+        const drum = this.ctx.createOscillator();
+        drum.type = 'sine';
+        drum.frequency.setValueAtTime(145, t0);
+        drum.frequency.exponentialRampToValueAtTime(76, t0 + 0.14);
+        const dEnv = this.ctx.createGain();
+        dEnv.gain.setValueAtTime(0.0001, t0);
+        dEnv.gain.linearRampToValueAtTime(volume * 0.75, t0 + 0.01);
+        dEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+        drum.connect(dEnv);
+        dEnv.connect(this.ambienceGain);
+        drum.start(t0);
+        drum.stop(t0 + 0.2);
+      }
+    });
+  }
+
+  /** Subtle supermarket barcode checkout beep for Level 22 ValueMart */
+  private playCheckoutBeep(volume: number): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2150, now);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.006);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    osc.connect(env);
+    env.connect(this.ambienceGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
   }
 
   /** Gentle warm afternoon wind rustling through mango tree leaves */
@@ -3356,6 +3590,60 @@ export class VillageAudioEngine {
         osc.start(t);
         osc.stop(t + dur + 0.05);
       }
+    }
+  }
+
+  /**
+   * Lightweight spatialized audio cue for synchronized multiplayer seat/swing
+   * and interactive hinged door transitions heard by nearby players.
+   */
+  public playRemoteInteractionCue(kind: 'sit' | 'door', distance: number): void {
+    if (this.disposed || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') {
+      return;
+    }
+    if (this.settings.sfxVolume <= 0.001 || !Number.isFinite(distance) || distance >= 16) {
+      return;
+    }
+    const atten = Math.pow(Math.max(0, 1 - distance / 16), 1.6);
+    const vol = (kind === 'door' ? 0.14 : 0.11) * atten;
+    if (vol < 0.004) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const env = this.ctx.createGain();
+
+    if (kind === 'door') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(175, now);
+      osc.frequency.exponentialRampToValueAtTime(118, now + 0.12);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420, now);
+      filter.Q.setValueAtTime(2.4, now);
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol, now + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      osc.connect(filter);
+      filter.connect(env);
+      env.connect(this.sfxGain);
+      if (this.indoorDelayNode) env.connect(this.indoorDelayNode);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.085);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(520, now);
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol, now + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      osc.connect(filter);
+      filter.connect(env);
+      env.connect(this.sfxGain);
+      if (this.indoorDelayNode) env.connect(this.indoorDelayNode);
+      osc.start(now);
+      osc.stop(now + 0.13);
     }
   }
 

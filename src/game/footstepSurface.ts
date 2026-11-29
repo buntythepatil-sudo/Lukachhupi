@@ -139,9 +139,10 @@ function isOnRoad(
   return false;
 }
 
-const STONE_ROAD_LEVELS = new Set([4, 5, 6, 8, 9, 10, 13]);
+const STONE_ROAD_LEVELS = new Set([4, 5, 6, 8, 9, 10, 13, 16, 18, 19, 20, 21, 22, 23, 24, 25]);
 const WOOD_INTERIOR_LEVELS = new Set([3, 7, 9, 11, 12, 15]);
-const GRASS_DEFAULT_LEVELS = new Set([1, 2, 3, 6, 7, 9, 11, 13]);
+const GRASS_DEFAULT_LEVELS = new Set([1, 2, 3, 6, 7, 9, 11, 13, 16, 17, 20, 21, 24]);
+const MODERN_INDOOR_CORRIDOR_LEVELS = new Set([18, 19, 22, 23]);
 
 /**
  * Zero-allocation environment & surface classifier for all 15 maps in
@@ -228,6 +229,19 @@ export function detectFootstepEnvironment(
     }
   }
 
+  // 4b. Modern Indoor Terminals, Malls & Hypermarket (Levels 18, 19, 22, 23)
+  if (MODERN_INDOOR_CORRIDOR_LEVELS.has(levelId)) {
+    // Luxury Mall Rooftop Sky-Garden on Floor 2 (north terrace)
+    if (levelId === 23 && y >= 4.0 && z <= -14) {
+      return { surface: 'grass', indoors: false, echoLevel: 0.14 };
+    }
+    return {
+      surface: 'school_corridor',
+      indoors: true,
+      echoLevel: levelId === 19 || levelId === 23 ? 0.5 : 0.42,
+    };
+  }
+
   // 5. Shallow water margins (ponds, rivers, streams, lotus pools, cove shore, orchard irrigation channels)
   if (y < 0.85) {
     for (let i = 0; i < layout.landmarks.length; i++) {
@@ -289,6 +303,25 @@ export function detectFootstepEnvironment(
       idLower.includes('shed')
     ) {
       return { surface: 'wood', indoors: true, echoLevel: 0.26 };
+    }
+    if (levelId >= 16) {
+      return {
+        surface:
+          idLower.includes('library') ||
+          idLower.includes('hall') ||
+          idLower.includes('gallery') ||
+          idLower.includes('pavilion')
+            ? 'school_corridor'
+            : 'stone',
+        indoors: true,
+        echoLevel:
+          idLower.includes('gallery') ||
+          idLower.includes('library') ||
+          idLower.includes('auditorium') ||
+          idLower.includes('pavilion')
+            ? 0.44
+            : 0.36,
+      };
     }
     if (levelId === 4 || levelId === 5 || levelId === 8 || levelId === 10 || levelId === 13) {
       return { surface: 'stone', indoors: true, echoLevel: 0.3 };
