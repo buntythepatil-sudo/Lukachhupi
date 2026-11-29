@@ -22,6 +22,7 @@ import {
   PROFILE_USERNAME_MAX_LENGTH,
 } from '../game/playerProfile';
 import { AccountAuthForm } from './AccountAuthForm';
+import { PerformanceRadarChart } from './PerformanceRadarChart';
 import { PROFILE_AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
 
 export type ProfileSyncState = 'offline' | 'syncing' | 'synced' | 'error';
@@ -353,6 +354,9 @@ export function PlayerProfilePanel({
           </div>
         </div>
       </div>
+
+      {/* 3b. Performance Distribution Radar Chart */}
+      <PerformanceRadarChart profile={profile} />
 
       {/* 4. Unlocked Maps, Completed Levels & Earned Stars */}
       <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/90 p-2.5 sm:p-3">
