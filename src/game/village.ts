@@ -4,6 +4,7 @@ import {
   BoxCollider,
   CircleCollider,
   EscalatorZone,
+  HandPumpInteractive,
   HidingSpot,
   HouseInterior,
   InteractiveDoor,
@@ -40,6 +41,7 @@ export interface VillageBuildResult {
   minimapLayout: VillageMinimapLayout;
   spawnPoints?: LevelSpawnPoints;
   templeBells?: TempleBellInteractive[];
+  handPumps?: HandPumpInteractive[];
   seats?: SeatSpot[];
   escalators?: EscalatorZone[];
   interactiveDoors?: InteractiveDoor[];
@@ -907,7 +909,8 @@ export function buildHandPump(
   x: number,
   z: number,
   rotationY = 0,
-): { group: THREE.Group; collider: CircleCollider } {
+  label = 'Village Hand Pump',
+): { group: THREE.Group; collider: CircleCollider; interactive: HandPumpInteractive } {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
   group.rotation.y = rotationY;
@@ -917,7 +920,7 @@ export function buildHandPump(
     roughness: 0.92,
   });
   const wetPuddleMat = new THREE.MeshPhysicalMaterial({
-    color: 0x3b4f52,
+    color: 0x3b636e,
     roughness: 0.12,
     metalness: 0.08,
     clearcoat: 0.85,
@@ -941,6 +944,23 @@ export function buildHandPump(
     color: 0xc2492d,
     roughness: 0.52,
     metalness: 0.05,
+  });
+  const flowingWaterMat = new THREE.MeshPhysicalMaterial({
+    color: 0x8be2ff,
+    emissive: 0x2ca8e0,
+    emissiveIntensity: 0.28,
+    roughness: 0.08,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.86,
+  });
+  const splashFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xe6f8ff,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
 
   const pad = new THREE.Mesh(
@@ -1000,30 +1020,118 @@ export function buildHandPump(
   spout.castShadow = true;
   group.add(spout);
 
-  const handleArm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.038, 1.25, 8),
+  // Hinged fulcrum bracket & articulated pumping lever handle pivot
+  const fulcrumPin = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.048, 0.048, 0.16, 8),
     rawSteelMat,
   );
-  handleArm.rotation.z = Math.PI / 2.8;
-  handleArm.position.set(-0.56, 1.22, 0);
-  handleArm.castShadow = true;
-  group.add(handleArm);
+  fulcrumPin.rotation.x = Math.PI / 2;
+  fulcrumPin.position.set(-0.14, 1.4, 0);
+  group.add(fulcrumPin);
 
+  const handlePivot = new THREE.Group();
+  handlePivot.position.set(-0.14, 1.4, 0);
+  const handleArm = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.038, 1.18, 8),
+    rawSteelMat,
+  );
+  handleArm.rotation.z = Math.PI / 2.65;
+  handleArm.position.set(-0.5, -0.2, 0);
+  handleArm.castShadow = true;
   const handleGrip = new THREE.Mesh(
-    new THREE.SphereGeometry(0.068, 10, 8),
+    new THREE.SphereGeometry(0.072, 10, 8),
     pumpIronMat,
   );
-  handleGrip.position.set(-1.08, 0.94, 0);
+  handleGrip.position.set(-1.02, -0.42, 0);
   handleGrip.castShadow = true;
-  group.add(handleGrip);
+  handlePivot.add(handleArm, handleGrip);
+  group.add(handlePivot);
 
+  // Open-top metal bucket sitting directly under the spout
   const bucket = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.18, 0.36, 12),
+    new THREE.CylinderGeometry(0.24, 0.18, 0.36, 12, 1, true),
     bucketMat,
   );
-  bucket.position.set(0.56, 0.34, 0);
+  bucket.material.side = THREE.DoubleSide;
+  bucket.position.set(0.58, 0.34, 0);
   bucket.castShadow = true;
-  group.add(bucket);
+  const bucketBottom = new THREE.Mesh(
+    new THREE.CircleGeometry(0.18, 12),
+    bucketMat,
+  );
+  bucketBottom.rotation.x = -Math.PI / 2;
+  bucketBottom.position.set(0.58, 0.168, 0);
+  const bucketRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.014, 6, 14),
+    rawSteelMat,
+  );
+  bucketRim.rotation.x = Math.PI / 2;
+  bucketRim.position.set(0.58, 0.52, 0);
+  group.add(bucket, bucketBottom, bucketRim);
+
+  // Rising shimmering water surface inside the bucket
+  const bucketWater = new THREE.Mesh(
+    new THREE.CircleGeometry(0.21, 12),
+    flowingWaterMat,
+  );
+  bucketWater.rotation.x = -Math.PI / 2;
+  bucketWater.position.set(0.58, 0.24, 0);
+  bucketWater.visible = false;
+  group.add(bucketWater);
+
+  // Parabolic arching water stream gushing out of the spout into the bucket
+  const streamCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.54, 1.01, 0),
+    new THREE.Vector3(0.62, 0.88, 0),
+    new THREE.Vector3(0.61, 0.62, 0),
+    new THREE.Vector3(0.58, 0.28, 0),
+  ]);
+  const waterStream = new THREE.Mesh(
+    new THREE.TubeGeometry(streamCurve, 12, 0.054, 8, false),
+    flowingWaterMat,
+  );
+  waterStream.visible = false;
+  group.add(waterStream);
+
+  // Animated water splash droplets hopping out of the bucket when water gushes
+  const splashDrops = new THREE.Group();
+  splashDrops.position.set(0.58, 0.44, 0);
+  splashDrops.visible = false;
+  const dropGeo = new THREE.SphereGeometry(0.038, 6, 5);
+  for (let i = 0; i < 6; i++) {
+    const drop = new THREE.Mesh(dropGeo, flowingWaterMat);
+    drop.userData.phase = (i / 6) * Math.PI * 2;
+    drop.userData.angle = (i / 6) * Math.PI * 2 + 0.35;
+    splashDrops.add(drop);
+  }
+  group.add(splashDrops);
+
+  // Expanding splash foam ripple ring at bucket water surface
+  const splashRipple = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.21, 14),
+    splashFoamMat,
+  );
+  splashRipple.rotation.x = -Math.PI / 2;
+  splashRipple.position.set(0.58, 0.48, 0);
+  splashRipple.visible = false;
+  group.add(splashRipple);
+
+  const interactive: HandPumpInteractive = {
+    id: `pump_${x.toFixed(1)}_${z.toFixed(1)}`,
+    handlePivot,
+    waterStream,
+    splashDrops,
+    splashRipple,
+    bucketWater,
+    worldX: x,
+    worldY: 1.05,
+    worldZ: z,
+    handleAngle: 0,
+    pumpCycle: 0,
+    flowTimer: 0,
+    fillLevel: 0,
+    label,
+  };
 
   return {
     group,
@@ -1033,6 +1141,7 @@ export function buildHandPump(
       radius: 1.05,
       blocksSight: true,
     },
+    interactive,
   };
 }
 
@@ -1396,14 +1505,17 @@ export function buildIndianVillage(
   });
 
   const pumpSpecs = [
-    { x: -5.8, z: 3.0, rot: 0, hideX: -7.6, hideZ: 3.4, label: 'Behind the Courtyard Hand Pump' },
-    { x: -16.2, z: -17.8, rot: Math.PI / 2, hideX: -17.6, hideZ: -18.5, label: 'Behind the School Lane Hand Pump' },
-    { x: 19.2, z: 14.5, rot: -Math.PI / 2, hideX: 18.0, hideZ: 15.8, label: 'Behind the Market Hand Pump' },
+    { x: -5.8, z: 3.0, rot: 0, hideX: -7.6, hideZ: 3.4, label: 'Behind the Courtyard Hand Pump', pumpLabel: 'Courtyard Hand Pump' },
+    { x: -16.2, z: -17.8, rot: Math.PI / 2, hideX: -17.6, hideZ: -18.5, label: 'Behind the School Lane Hand Pump', pumpLabel: 'School Lane Hand Pump' },
+    { x: 19.2, z: 14.5, rot: -Math.PI / 2, hideX: 18.0, hideZ: 15.8, label: 'Behind the Market Hand Pump', pumpLabel: 'Market Hand Pump' },
+    { x: -30.5, z: -15.5, rot: 0, hideX: -32.1, hideZ: -15.0, label: 'Near West Lane Hand Pump', pumpLabel: 'West Lane Hand Pump' },
   ];
+  const handPumps: HandPumpInteractive[] = [];
   for (const p of pumpSpecs) {
-    const pump = buildHandPump(p.x, p.z, p.rot);
+    const pump = buildHandPump(p.x, p.z, p.rot, p.pumpLabel);
     group.add(pump.group);
     circles.push(pump.collider);
+    handPumps.push(pump.interactive);
     hidingSpots.push({ x: p.hideX, z: p.hideZ, label: p.label, kind: 'pump' });
   }
 
@@ -1556,6 +1668,7 @@ export function buildIndianVillage(
     pondWater: pond.waterMesh ?? null,
     minimapLayout,
     templeBells: temple.templeBells ?? [],
+    handPumps,
     seats,
   };
 }

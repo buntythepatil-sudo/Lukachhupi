@@ -34,19 +34,28 @@ export function TouchJoystick({ onMove }: TouchJoystickProps) {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      e.preventDefault();
+    }
     if (pointerIdRef.current !== null) return;
     pointerIdRef.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
     setActive(true);
     updateFromClientPoint(e.clientX, e.clientY);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (pointerIdRef.current !== e.pointerId) return;
     updateFromClientPoint(e.clientX, e.clientY);
   };
 
   const releaseStick = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
     if (pointerIdRef.current !== e.pointerId) return;
     pointerIdRef.current = null;
     setActive(false);
@@ -63,7 +72,8 @@ export function TouchJoystick({ onMove }: TouchJoystickProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={releaseStick}
       onPointerCancel={releaseStick}
-      className="relative flex items-center justify-center w-[96px] h-[96px] sm:w-[116px] sm:h-[116px] rounded-full bg-[#1f1610]/72 border border-amber-100/25 shadow-lg touch-none cursor-grab active:cursor-grabbing"
+      onLostPointerCapture={releaseStick}
+      className="relative flex items-center justify-center w-[96px] h-[96px] sm:w-[116px] sm:h-[116px] rounded-full bg-[#1f1610]/72 border border-amber-100/25 shadow-lg touch-none select-none cursor-grab active:cursor-grabbing"
     >
       {/* Subtle directional guides */}
       <span className="pointer-events-none absolute top-2 text-[9px] sm:text-[10px] font-semibold text-amber-100/45">

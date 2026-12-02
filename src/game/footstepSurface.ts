@@ -141,8 +141,8 @@ function isOnRoad(
 
 const STONE_ROAD_LEVELS = new Set([4, 5, 6, 8, 9, 10, 13, 16, 18, 19, 20, 21, 22, 23, 24, 25]);
 const WOOD_INTERIOR_LEVELS = new Set([3, 7, 9, 11, 12, 15]);
-const GRASS_DEFAULT_LEVELS = new Set([1, 2, 3, 6, 7, 9, 11, 13, 16, 17, 20, 21, 24]);
-const MODERN_INDOOR_CORRIDOR_LEVELS = new Set([18, 19, 22, 23]);
+const GRASS_DEFAULT_LEVELS = new Set([1, 2, 3, 6, 7, 9, 11, 13, 16, 17, 18, 20, 21, 24]);
+const MODERN_INDOOR_CORRIDOR_LEVELS = new Set([19, 22, 23]);
 
 /**
  * Zero-allocation environment & surface classifier for all 15 maps in

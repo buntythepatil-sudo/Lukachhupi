@@ -8,7 +8,7 @@ import {
   MapBuildContext,
 } from './mapHelpers';
 import { VillageTextureSet } from './textures';
-import { VillageBuildResult } from './village';
+import { buildHandPump, VillageBuildResult } from './village';
 
 // ---------------------------------------------------------------------------
 // Deterministic pseudo-random helper for organic orchard rows & props
@@ -677,93 +677,20 @@ function addVillageHandPump(
   stoneMat: THREE.Material,
   waterMat: THREE.Material,
 ): void {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-
-  const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x2f6c56, // Classic 1990s Indian cast-iron green hand pump
-    roughness: 0.52,
-    metalness: 0.45,
-  });
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3638,
-    roughness: 0.5,
-    metalness: 0.55,
-  });
-  const bucketMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa4a8,
-    roughness: 0.42,
-    metalness: 0.55,
-  });
-
-  // Raised concrete/brick plinth with wet drain apron
-  addVisualBox(g, 0, 0.09, 0, 2.3, 0.18, 2.1, stoneMat);
-  const puddle = new THREE.Mesh(new THREE.CircleGeometry(0.68, 12), waterMat);
-  puddle.rotation.x = -Math.PI / 2;
-  puddle.position.set(0.52, 0.19, 0.12);
-  g.add(puddle);
-
-  // Cast-iron vertical column & flared base
-  const base = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.22, 0.24, 8),
-    ironMat,
-  );
-  base.position.set(-0.22, 0.3, 0);
-  base.castShadow = true;
-  g.add(base);
-
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11, 0.12, 0.92, 8),
-    ironMat,
-  );
-  body.position.set(-0.22, 0.86, 0);
-  body.castShadow = true;
-  g.add(body);
-
-  // Top head cap
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), ironMat);
-  cap.position.set(-0.22, 1.34, 0);
-  g.add(cap);
-
-  // Water spout
-  const spout = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.045, 0.055, 0.42, 7),
-    ironMat,
-  );
-  spout.rotation.z = -Math.PI / 2.4;
-  spout.position.set(0.02, 0.98, 0);
-  g.add(spout);
-
-  // Long lever handle
-  const lever = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.028, 0.032, 0.86, 6),
-    handleMat,
-  );
-  lever.rotation.z = Math.PI / 2.8;
-  lever.position.set(-0.56, 1.15, 0);
-  g.add(lever);
-
-  // Galvanized water bucket sitting under spout
-  const bucket = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.17, 0.36, 10),
-    bucketMat,
-  );
-  bucket.position.set(0.32, 0.36, 0.04);
-  bucket.castShadow = true;
-  g.add(bucket);
-
-  // Stone water trough feeding the irrigation ditch
-  addVisualBox(g, 0.98, 0.24, 0, 0.56, 0.32, 1.25, stoneMat);
+  const pump = buildHandPump(x, z, 0, 'Courtyard Hand Pump');
+  // Preserve adjacent stone water trough feeding the orchard irrigation ditch
+  addVisualBox(pump.group, 1.12, 0.24, 0, 0.56, 0.32, 1.25, stoneMat);
   const troughWater = new THREE.Mesh(
     new THREE.PlaneGeometry(0.42, 1.08),
     waterMat,
   );
   troughWater.rotation.x = -Math.PI / 2;
-  troughWater.position.set(0.98, 0.39, 0);
-  g.add(troughWater);
+  troughWater.position.set(1.12, 0.41, 0);
+  pump.group.add(troughWater);
 
-  ctx.group.add(g);
+  ctx.group.add(pump.group);
   ctx.circles.push({ x, z, radius: 1.05, blocksSight: false });
+  ctx.handPumps.push(pump.interactive);
   ctx.hidingSpots.push({
     x: x - 1.5,
     z: z + 0.6,
@@ -2186,6 +2113,7 @@ export function buildMangoFarmMap(
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: ctx.pondWater,
+    handPumps: ctx.handPumps,
     seats: ctx.seats,
     minimapLayout: {
       worldRadius: 58.5,

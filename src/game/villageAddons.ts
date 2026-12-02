@@ -1795,60 +1795,6 @@ export function applyTraditionalVillageAddons(
       label: 'Behind North Village Well',
       kind: 'well',
     });
-
-    // Extra Vintage Cast-Iron Hand Pump at (-30.5, -15.5) near West Terrace & School Lane
-    const hpx = -30.5;
-    const hpz = -15.5;
-    const hpG = new THREE.Group();
-    hpG.position.set(hpx, 0, hpz);
-
-    const hpPad = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.88, 0.95, 0.14, 12),
-      stoneMat,
-    );
-    hpPad.position.y = 0.07;
-    hpPad.receiveShadow = true;
-    hpG.add(hpPad);
-
-    const hpBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.12, 0.16, 1.15, 10),
-      ironMat,
-    );
-    hpBody.position.y = 0.68;
-    hpBody.castShadow = true;
-    hpG.add(hpBody);
-
-    const hpSpout = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.055, 0.36, 8),
-      ironMat,
-    );
-    hpSpout.rotation.z = Math.PI / 2.4;
-    hpSpout.position.set(0.2, 0.84, 0);
-    hpG.add(hpSpout);
-
-    const hpHandle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 0.72, 6),
-      ironMat,
-    );
-    hpHandle.rotation.z = -Math.PI / 3.2;
-    hpHandle.position.set(-0.24, 1.24, 0);
-    hpG.add(hpHandle);
-
-    const hpPot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.2, 10, 8),
-      terracottaMat,
-    );
-    hpPot.position.set(0.42, 0.32, 0.18);
-    hpG.add(hpPot);
-
-    addonsGroup.add(hpG);
-    circles.push({ x: hpx, z: hpz, radius: 0.65, blocksSight: false });
-    hidingSpots.push({
-      x: hpx - 0.95,
-      z: hpz + 0.5,
-      label: 'Near West Lane Hand Pump',
-      kind: 'pump',
-    });
   }
 
   // ============================================================================

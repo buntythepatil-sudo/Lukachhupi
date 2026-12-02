@@ -18,7 +18,7 @@ import {
 } from './pixarMapsPart2';
 import {
   buildCricketStadiumMap,
-  buildModernShoppingMallMap,
+  buildIndiaGateMap,
   buildStatueOfUnityMap,
 } from './modernMapsPart1';
 import {
@@ -77,7 +77,7 @@ export function buildLevelMap(
     case 17:
       return buildCricketStadiumMap(textures);
     case 18:
-      return buildModernShoppingMallMap(textures);
+      return buildIndiaGateMap(textures);
     case 19:
       return buildInternationalAirportMap(textures);
     case 20:

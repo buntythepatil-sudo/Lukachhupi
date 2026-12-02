@@ -230,6 +230,8 @@ export interface HudSnapshot {
   slapNpcLabel: string | null;
   canRingTempleBell: boolean;
   templeBellLabel: string | null;
+  canPumpWater: boolean;
+  handPumpLabel: string | null;
   canHandshake: boolean;
   handshakeTargetName: string | null;
   canSit: boolean;
@@ -359,6 +361,23 @@ export interface TempleBellInteractive {
   swingVel: number;
   swingDir: number;
   waveProgress: number;
+  label: string;
+}
+
+export interface HandPumpInteractive {
+  id: string;
+  handlePivot: THREE.Group;
+  waterStream: THREE.Mesh;
+  splashDrops: THREE.Group;
+  splashRipple: THREE.Mesh;
+  bucketWater: THREE.Mesh;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  handleAngle: number;
+  pumpCycle: number;
+  flowTimer: number;
+  fillLevel: number;
   label: string;
 }
 

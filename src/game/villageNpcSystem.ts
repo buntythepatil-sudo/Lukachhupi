@@ -18,6 +18,7 @@ import {
   createAmbientCharpaiMesh,
   createAmbientVendorDisplay,
   createCricketSetProps,
+  createMatchCricketBall,
   createNpcAssetPool,
   createVillageAnimal,
   createVillagerNpc,
@@ -61,6 +62,11 @@ function getHumanNpcLabel(archetype: VillagerArchetype, context?: string): strin
   if (context === 'cyclist') return 'Cyclist Kid';
   if (context === 'seller') return 'Shopkeeper';
   if (context === 'cricket') return 'Cricket Kid';
+  if (context === 'stadium_batter') return 'Batsman';
+  if (context === 'stadium_bowler') return 'Fast Bowler';
+  if (context === 'stadium_keeper') return 'Wicketkeeper';
+  if (context === 'stadium_umpire') return 'Match Umpire';
+  if (context === 'stadium_fielder') return 'Fielder';
   switch (archetype) {
     case 'elder':
       return 'Village Elder';
@@ -71,6 +77,11 @@ function getHumanNpcLabel(archetype: VillagerArchetype, context?: string): strin
     case 'child_boy':
     case 'child_girl':
       return 'Village Kid';
+    case 'cricketer_blue':
+    case 'cricketer_gold':
+      return 'Cricketer';
+    case 'umpire':
+      return 'Umpire';
     case 'man':
     default:
       return 'Villager';
@@ -181,6 +192,37 @@ interface CricketScene {
   accumDt: number;
 }
 
+interface StadiumFielderNpc {
+  rig: VillagerRig;
+  slap: SlappableHumanEntry;
+  homeX: number;
+  homeZ: number;
+  baseRotY: number;
+  minQuality: QualityTier;
+}
+
+interface StadiumCricketMatch {
+  group: THREE.Group;
+  striker: VillagerRig;
+  strikerSlap: SlappableHumanEntry;
+  nonStriker: VillagerRig;
+  nonStrikerSlap: SlappableHumanEntry;
+  bowler: VillagerRig;
+  bowlerSlap: SlappableHumanEntry;
+  keeper: VillagerRig;
+  keeperSlap: SlappableHumanEntry;
+  mainUmpire: VillagerRig;
+  mainUmpireSlap: SlappableHumanEntry;
+  squareUmpire: VillagerRig;
+  squareUmpireSlap: SlappableHumanEntry;
+  fielders: StadiumFielderNpc[];
+  ball: THREE.Group;
+  deliveryIndex: number;
+  phase: number;
+  lodOffset: number;
+  accumDt: number;
+}
+
 interface AnimalNpc {
   rig: AnimalRig;
   species: AnimalSpecies;
@@ -251,6 +293,7 @@ interface MapNpcBlueprint {
     pitchLen?: number;
     minQuality: QualityTier;
   };
+  stadiumCricketMatch?: boolean;
   classroomSessions?: Array<{
     teacher?: {
       x: number;
@@ -1557,7 +1600,7 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
         ],
       };
 
-    // LEVEL 17: International Cricket Stadium (Spectators, ground staff, security guards, commentators)
+    // LEVEL 17: International Cricket Stadium (Live NPC Cricket Match + Spectators, ground staff, security guards, commentators)
     case 17:
       return {
         walkers: [
@@ -1579,10 +1622,10 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
             speed: 1.25,
             minQuality: 'low',
             waypoints: [
-              { x: -22, z: -22 },
-              { x: 22, z: -22 },
-              { x: 22, z: 22 },
-              { x: -22, z: 22 },
+              { x: -30, z: -24 },
+              { x: 30, z: -24 },
+              { x: 30, z: 24 },
+              { x: -30, z: 24 },
             ],
           },
           {
@@ -1605,6 +1648,7 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
           { x: 10, z: -34, archetypes: ['security', 'man'], minQuality: 'low' },
           { x: -30, z: 0, archetypes: ['tourist', 'student'], minQuality: 'medium' },
         ],
+        stadiumCricketMatch: true,
         animals: [
           { species: 'dog', x: -32, z: -28, roamRadius: 4.5, minQuality: 'low' },
           { species: 'cat', x: 32, z: -28, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
@@ -1613,62 +1657,63 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
         ],
       };
 
-    // LEVEL 18: Modern Shopping Mall (Shoppers, shopkeepers, cleaners, security guards)
+    // LEVEL 18: India Gate – New Delhi (Security guards, sightseeing tourists, chaat/kulfi vendors, families, park animals)
     case 18:
       return {
         walkers: [
           {
-            archetype: 'shopper',
-            prop: 'jhola',
-            speed: 1.25,
-            minQuality: 'low',
-            waypoints: [
-              { x: -18, z: -12 },
-              { x: 18, z: -12 },
-              { x: 18, z: 12 },
-              { x: -18, z: 12 },
-            ],
-          },
-          {
             archetype: 'security',
             prop: 'stick',
-            speed: 1.32,
+            speed: 1.28,
             minQuality: 'low',
             waypoints: [
-              { x: -20, z: -22 },
-              { x: 20, z: -22 },
-              { x: 20, z: 22 },
-              { x: -20, z: 22 },
+              { x: -12, z: -20 },
+              { x: 12, z: -20 },
+              { x: 12, z: 0 },
+              { x: -12, z: 0 },
             ],
           },
           {
-            archetype: 'cashier',
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -4.5, z: 26 },
+              { x: 4.5, z: 26 },
+              { x: 4.5, z: 2 },
+              { x: -4.5, z: 2 },
+            ],
+          },
+          {
+            archetype: 'student',
             prop: 'basket',
-            speed: 1.12,
+            speed: 1.18,
             minQuality: 'medium',
             waypoints: [
-              { x: -22, z: -8 },
-              { x: -22, z: 8 },
-              { x: 22, z: 8 },
-              { x: 22, z: -8 },
+              { x: -21, z: -18 },
+              { x: -21, z: 14 },
+              { x: -21, z: 26 },
+              { x: 0, z: 26 },
             ],
           },
         ],
         cyclists: [],
         charpaiSitters: [],
         marketPairs: [
-          { sellerX: -22.5, sellerZ: -11.5, sellerRotY: Math.PI / 2, buyerX: -20.6, buyerZ: -11.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'low' },
-          { sellerX: 22.5, sellerZ: 11.5, sellerRotY: -Math.PI / 2, buyerX: 20.6, buyerZ: 11.5, buyerRotY: Math.PI / 2, buyerArchetype: 'shopper', minQuality: 'medium' },
+          { sellerX: -10.4, sellerZ: 21.5, sellerRotY: -Math.PI / 2, buyerX: -11.9, buyerZ: 21.5, buyerRotY: Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'low' },
+          { sellerX: 10.4, sellerZ: 21.5, sellerRotY: Math.PI / 2, buyerX: 11.9, buyerZ: 21.5, buyerRotY: -Math.PI / 2, buyerArchetype: 'tourist', minQuality: 'medium' },
         ],
         chatGroups: [
-          { x: -11, z: 18, archetypes: ['shopper', 'woman'], minQuality: 'low' },
-          { x: 11, z: -18, archetypes: ['shopper', 'student'], minQuality: 'low' },
+          { x: -11, z: -24, archetypes: ['tourist', 'woman'], minQuality: 'low' },
+          { x: 11, z: -24, archetypes: ['tourist', 'student'], minQuality: 'low' },
+          { x: 0, z: 31, archetypes: ['man', 'tourist'], minQuality: 'medium' },
         ],
         animals: [
-          { species: 'cat', x: -14, z: 28, roamRadius: 4, initialState: 'groom', minQuality: 'low' },
-          { species: 'dog', x: 14, z: 28, roamRadius: 4, minQuality: 'low' },
-          { species: 'cat', x: -14, z: -28, roamRadius: 4, initialState: 'idle', minQuality: 'low' },
-          { species: 'dog', x: 14, z: -28, roamRadius: 4, minQuality: 'low' },
+          { species: 'dog', x: -22, z: 31, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'dog', x: 22, z: 31, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'chicken', x: -24, z: -22, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
+          { species: 'chicken', x: 24, z: -22, roamRadius: 4, initialState: 'peck', minQuality: 'low' },
         ],
       };
 
@@ -2233,6 +2278,7 @@ export class VillageNpcSystem {
   private stationary: StationaryNpc[] = [];
   private slappableHumans: SlappableHumanEntry[] = [];
   private cricket: CricketScene | null = null;
+  private stadiumMatch: StadiumCricketMatch | null = null;
   private animals: AnimalNpc[] = [];
   private extraProps: Array<{ obj: THREE.Object3D; minQuality: QualityTier }> = [];
   private ambientSeats: Array<{ seat: SeatSpot; minQuality: QualityTier }> = [];
@@ -2969,6 +3015,191 @@ export class VillageNpcSystem {
       };
     }
 
+    // 6b. Live International Stadium Cricket Match (Level 17: 2 Batsmen, Fast Bowler, Wicketkeeper, 2 Umpires & 5 Chasing Fielders!)
+    if (bp.stadiumCricketMatch) {
+      const mGroup = new THREE.Group();
+      this.group.add(mGroup);
+
+      const ball = createMatchCricketBall(this.pool);
+      ball.position.set(0.65, 1.0, -16.0);
+      mGroup.add(ball);
+
+      // Team Blue Striker Batsman at South popping crease facing North bowler
+      const striker = createVillagerNpc(this.pool, {
+        archetype: 'cricketer_blue',
+        seed: seed++,
+        withCricketBat: true,
+        withCricketHelmet: true,
+        withCricketPads: true,
+      });
+      striker.root.position.set(0.0, 0, 8.0);
+      striker.root.rotation.y = Math.PI;
+      mGroup.add(striker.root);
+
+      // Team Blue Non-Striker Batsman at North popping crease facing South
+      const nonStriker = createVillagerNpc(this.pool, {
+        archetype: 'cricketer_blue',
+        seed: seed++,
+        withCricketBat: true,
+        withCricketHelmet: true,
+        withCricketPads: true,
+      });
+      nonStriker.root.position.set(-1.35, 0, -7.8);
+      nonStriker.root.rotation.y = 0;
+      mGroup.add(nonStriker.root);
+
+      // Team Gold Fast Bowler at North run-up mark facing South
+      const bowler = createVillagerNpc(this.pool, {
+        archetype: 'cricketer_gold',
+        seed: seed++,
+        withCricketCap: true,
+      });
+      bowler.root.position.set(0.65, 0, -16.8);
+      bowler.root.rotation.y = 0;
+      mGroup.add(bowler.root);
+
+      // Team Gold Wicketkeeper crouched behind South stumps facing North
+      const keeper = createVillagerNpc(this.pool, {
+        archetype: 'cricketer_gold',
+        seed: seed++,
+        withCricketHelmet: true,
+        withCricketPads: true,
+        withKeeperGloves: true,
+      });
+      keeper.root.position.set(0.0, 0, 12.2);
+      keeper.root.rotation.y = Math.PI;
+      mGroup.add(keeper.root);
+
+      // Main Umpire behind North stumps (signals FOUR & SIX!)
+      const mainUmpire = createVillagerNpc(this.pool, {
+        archetype: 'umpire',
+        seed: seed++,
+        withUmpireHat: true,
+      });
+      mainUmpire.root.position.set(0.0, 0, -11.4);
+      mainUmpire.root.rotation.y = 0;
+      mGroup.add(mainUmpire.root);
+
+      // Square-Leg Umpire watching striker's crease
+      const squareUmpire = createVillagerNpc(this.pool, {
+        archetype: 'umpire',
+        seed: seed++,
+        withUmpireHat: true,
+      });
+      squareUmpire.root.position.set(-11.8, 0, 8.2);
+      squareUmpire.root.rotation.y = Math.PI / 2;
+      mGroup.add(squareUmpire.root);
+
+      const strikerSlap = this.registerSlappableHuman(
+        `npc_stad_striker_${this.levelId}`,
+        getHumanNpcLabel('cricketer_blue', 'stadium_batter'),
+        striker,
+        'low',
+        false,
+        Math.PI,
+      );
+      const nonStrikerSlap = this.registerSlappableHuman(
+        `npc_stad_nonstriker_${this.levelId}`,
+        getHumanNpcLabel('cricketer_blue', 'stadium_batter'),
+        nonStriker,
+        'low',
+        false,
+        0,
+      );
+      const bowlerSlap = this.registerSlappableHuman(
+        `npc_stad_bowler_${this.levelId}`,
+        getHumanNpcLabel('cricketer_gold', 'stadium_bowler'),
+        bowler,
+        'low',
+        false,
+        0,
+      );
+      const keeperSlap = this.registerSlappableHuman(
+        `npc_stad_keeper_${this.levelId}`,
+        getHumanNpcLabel('cricketer_gold', 'stadium_keeper'),
+        keeper,
+        'low',
+        false,
+        Math.PI,
+      );
+      const mainUmpireSlap = this.registerSlappableHuman(
+        `npc_stad_umpire1_${this.levelId}`,
+        getHumanNpcLabel('umpire', 'stadium_umpire'),
+        mainUmpire,
+        'low',
+        false,
+        0,
+      );
+      const squareUmpireSlap = this.registerSlappableHuman(
+        `npc_stad_umpire2_${this.levelId}`,
+        getHumanNpcLabel('umpire', 'stadium_umpire'),
+        squareUmpire,
+        'medium',
+        false,
+        Math.PI / 2,
+      );
+
+      // 5 Active Outfield & Ring Fielders (Cover, Long-On, Mid-Wicket, Mid-Off, Fine Leg)
+      const fielderSpecs: Array<{ x: number; z: number; minQuality: QualityTier }> = [
+        { x: -14.5, z: 1.5, minQuality: 'low' },    // [0] Cover
+        { x: 11.5, z: -15.5, minQuality: 'low' },   // [1] Long-On
+        { x: 15.0, z: 2.5, minQuality: 'low' },     // [2] Mid-Wicket
+        { x: -10.5, z: -16.5, minQuality: 'low' },  // [3] Mid-Off
+        { x: 9.5, z: 17.2, minQuality: 'medium' },  // [4] Fine Leg
+      ];
+      const fielders: StadiumFielderNpc[] = [];
+      for (let fi = 0; fi < fielderSpecs.length; fi++) {
+        const fs = fielderSpecs[fi];
+        const rig = createVillagerNpc(this.pool, {
+          archetype: 'cricketer_gold',
+          seed: seed++,
+          withCricketCap: true,
+        });
+        const faceRot = Math.atan2(0.0 - fs.x, 8.0 - fs.z);
+        rig.root.position.set(fs.x, 0, fs.z);
+        rig.root.rotation.y = faceRot;
+        mGroup.add(rig.root);
+        const slap = this.registerSlappableHuman(
+          `npc_stad_fld_${this.levelId}_${fi}`,
+          getHumanNpcLabel('cricketer_gold', 'stadium_fielder'),
+          rig,
+          fs.minQuality,
+          false,
+          faceRot,
+        );
+        fielders.push({
+          rig,
+          slap,
+          homeX: fs.x,
+          homeZ: fs.z,
+          baseRotY: faceRot,
+          minQuality: fs.minQuality,
+        });
+      }
+
+      this.stadiumMatch = {
+        group: mGroup,
+        striker,
+        strikerSlap,
+        nonStriker,
+        nonStrikerSlap,
+        bowler,
+        bowlerSlap,
+        keeper,
+        keeperSlap,
+        mainUmpire,
+        mainUmpireSlap,
+        squareUmpire,
+        squareUmpireSlap,
+        fielders,
+        ball,
+        deliveryIndex: 0,
+        phase: 0,
+        lodOffset: lodCounter++,
+        accumDt: 0,
+      };
+    }
+
     // 7. Village Animals: Cows, Buffaloes, Goats, Indie Dogs, Cats & Chickens
     for (const an of bp.animals) {
       const anSeed = seed++;
@@ -3125,6 +3356,15 @@ export class VillageNpcSystem {
       const enabled = QUALITY_RANK[this.cricket.minQuality] <= rank;
       this.cricket.group.visible = enabled;
       applyShadow(this.cricket.group, allowShadows && enabled);
+    }
+    if (this.stadiumMatch) {
+      this.stadiumMatch.group.visible = true;
+      this.stadiumMatch.squareUmpire.root.visible = QUALITY_RANK['medium'] <= rank;
+      applyShadow(this.stadiumMatch.group, allowShadows);
+      for (const f of this.stadiumMatch.fielders) {
+        const enabled = QUALITY_RANK[f.minQuality] <= rank;
+        f.rig.root.visible = enabled;
+      }
     }
     for (const a of this.animals) {
       const enabled = QUALITY_RANK[a.minQuality] <= rank;
@@ -3462,6 +3702,271 @@ export class VillageNpcSystem {
           updateCricketer(cr.fielder, cr.fielderSlap, 'cricket_field');
           if (anyCricketSlapped) {
             cr.ball.visible = true;
+          }
+        }
+      }
+    }
+
+    // 3b. Update Live International Stadium Cricket Match (Level 17: 4 rotating deliveries!)
+    if (this.stadiumMatch) {
+      const sm = this.stadiumMatch;
+      const dCamSq = camX * camX + camZ * camZ;
+      const inRange = dCamSq < cullSq * 1.45;
+      sm.group.visible = inRange;
+      if (inRange) {
+        const stride = dCamSq < nearSq * 1.6 ? 1 : dCamSq < midSq * 1.5 ? 2 : 4;
+        sm.accumDt += safeDt;
+        if ((this.frameCounter + sm.lodOffset) % stride === 0) {
+          const stepDt = sm.accumDt;
+          sm.accumDt = 0;
+
+          // 6.2-second delivery cycle rotating through Cover Drive (2 runs), Lofted SIX, Mid-Wicket FOUR, and Wicketkeeper Catch
+          const nextPhase = sm.phase + stepDt / 6.2;
+          if (nextPhase >= 1) {
+            sm.deliveryIndex = (sm.deliveryIndex + 1) % 4;
+          }
+          sm.phase = nextPhase % 1;
+          const p = sm.phase;
+          const del = sm.deliveryIndex;
+
+          // Helper to update any match NPC while preserving slap reactions
+          const updateMatchNpc = (
+            rig: VillagerRig,
+            slap: SlappableHumanEntry,
+            mode: VillagerAnimMode,
+            targetYaw: number,
+            moveSpeed: number,
+            actionPhase: number,
+          ) => {
+            if (slap.slapTimer > 0) {
+              slap.slapTimer = Math.max(0, slap.slapTimer - stepDt);
+              const prog = 1 - slap.slapTimer / slap.slapDuration;
+              rig.updatePose('slapped', stepDt, 0, prog);
+            } else {
+              rig.root.rotation.y = dampAngle(rig.root.rotation.y, targetYaw, 8, stepDt);
+              rig.updatePose(mode, stepDt, moveSpeed, actionPhase);
+            }
+          };
+
+          // ---- 1. FAST BOWLER RUN-UP, FOLLOW-THROUGH & WALK-BACK ----
+          let bowlerZ = -16.8;
+          let bowlerYaw = 0;
+          let bowlerMode: VillagerAnimMode = 'cricket_bowl';
+          let bowlerSpeed = 0;
+          let bowlerPhase = 0.5;
+          if (p < 0.28) {
+            const u = p / 0.28;
+            bowlerZ = THREE.MathUtils.lerp(-16.8, -8.8, u);
+            bowlerMode = 'cricket_bowl';
+            bowlerPhase = u * 0.36; // Drives windmill overarm release right at u=1
+          } else if (p < 0.36) {
+            const u = (p - 0.28) / 0.08;
+            bowlerZ = THREE.MathUtils.lerp(-8.8, -6.9, u);
+            bowlerMode = 'walk';
+            bowlerSpeed = 4.2;
+          } else if (p < 0.78) {
+            bowlerZ = -6.9;
+            bowlerMode = 'cricket_bowl';
+            bowlerPhase = 0.65;
+          } else {
+            const u = (p - 0.78) / 0.22;
+            bowlerZ = THREE.MathUtils.lerp(-6.9, -16.8, u);
+            bowlerYaw = Math.PI;
+            bowlerMode = 'walk';
+            bowlerSpeed = 3.2;
+          }
+          sm.bowler.root.position.set(0.65, 0, bowlerZ);
+          updateMatchNpc(sm.bowler, sm.bowlerSlap, bowlerMode, bowlerYaw, bowlerSpeed, bowlerPhase);
+
+          // ---- 2. BATSMEN (STRIKER SHOT + RUNNING BETWEEN THE WICKETS!) ----
+          let strikerX = 0.0;
+          let strikerZ = 8.0;
+          let strikerYaw = Math.PI;
+          let strikerMode: VillagerAnimMode = 'cricket_bat';
+          let strikerSpeed = 0;
+          let strikerAction = 0.1;
+
+          let nonStrikerX = -1.35;
+          let nonStrikerZ = -7.8;
+          let nonStrikerYaw = 0;
+          let nonStrikerMode: VillagerAnimMode = 'idle';
+          let nonStrikerSpeed = 0;
+
+          if (p >= 0.34 && p < 0.54) {
+            // Crisp front-foot drive / lofted swing timed to ball arrival at p = 0.44
+            strikerAction = 0.42 + ((p - 0.34) / 0.2) * 0.24;
+            // Non-striker backs up cleanly out of the crease
+            nonStrikerZ = THREE.MathUtils.lerp(-7.8, -6.2, (p - 0.34) / 0.2);
+            nonStrikerMode = 'walk';
+            nonStrikerSpeed = 2.0;
+          } else if ((del === 0 || del === 2) && p >= 0.54 && p < 0.90) {
+            // Running a crisp 2 runs between the wickets (out & back on opposite sides of pitch!)
+            const u = (p - 0.54) / 0.36;
+            const goingOut = u < 0.5;
+            const legT = goingOut ? u * 2 : (u - 0.5) * 2;
+            strikerX = 1.05;
+            nonStrikerX = -1.25;
+            if (goingOut) {
+              strikerZ = THREE.MathUtils.lerp(8.0, -7.8, legT);
+              strikerYaw = Math.PI;
+              nonStrikerZ = THREE.MathUtils.lerp(-6.2, 8.0, legT);
+              nonStrikerYaw = 0;
+            } else {
+              strikerZ = THREE.MathUtils.lerp(-7.8, 8.0, legT);
+              strikerYaw = 0;
+              nonStrikerZ = THREE.MathUtils.lerp(8.0, -7.8, legT);
+              nonStrikerYaw = Math.PI;
+            }
+            strikerMode = 'walk';
+            strikerSpeed = 4.6;
+            nonStrikerMode = 'walk';
+            nonStrikerSpeed = 4.6;
+          } else if (del === 1 && p >= 0.54 && p < 0.78) {
+            // Watching the massive SIX sail over long-on!
+            strikerAction = 0.56;
+            nonStrikerZ = -6.2;
+            nonStrikerMode = 'cricket_field';
+          }
+          sm.striker.root.position.set(strikerX, 0, strikerZ);
+          sm.nonStriker.root.position.set(nonStrikerX, 0, nonStrikerZ);
+          updateMatchNpc(sm.striker, sm.strikerSlap, strikerMode, strikerYaw, strikerSpeed, strikerAction);
+          updateMatchNpc(sm.nonStriker, sm.nonStrikerSlap, nonStrikerMode, nonStrikerYaw, nonStrikerSpeed, 0.7);
+
+          // ---- 3. ACTIVE FIELDER CHASE & BALL TRAJECTORY ----
+          const activeFielderIdx = del === 0 ? 0 : del === 1 ? 1 : del === 2 ? 2 : -1;
+          const shotTargets: Array<[number, number]> = [
+            [-19.2, -0.8],  // Del 0: Cover drive
+            [15.2, -26.5],  // Del 1: Lofted straight SIX toward Long-On rope
+            [24.8, 3.7],    // Del 2: Racing Mid-Wicket FOUR
+            [0.0, 12.0],    // Del 3: Straight to Wicketkeeper
+          ];
+          const [tx, tz] = shotTargets[del];
+
+          // Ball spin for realistic seam rotation
+          sm.ball.rotation.x += stepDt * 22;
+          sm.ball.rotation.z += stepDt * 8;
+
+          if (p < 0.28) {
+            // In fast bowler's hand during run-up
+            sm.ball.position.set(0.4, 1.05 + Math.sin(p * 26) * 0.14, bowlerZ + 0.18);
+          } else if (p < 0.44) {
+            // Bowled down the 22-yard pitch with a crisp bounce at 68% length
+            const u = (p - 0.28) / 0.16;
+            const bx = THREE.MathUtils.lerp(0.45, del === 3 ? -0.25 : 0.0, u);
+            const bz = THREE.MathUtils.lerp(-8.8, 8.0, u);
+            const by =
+              u < 0.68
+                ? Math.max(0.11, (1 - (u / 0.68) * (u / 0.68)) * 1.85)
+                : 0.11 + Math.sin(((u - 0.68) / 0.32) * Math.PI * 0.8) * 0.75;
+            sm.ball.position.set(bx, by, bz);
+          } else if (del === 3) {
+            // Dot ball: carries cleanly into Wicketkeeper's gloves, then lobbed back to bowler
+            if (p < 0.54) {
+              const u = (p - 0.44) / 0.1;
+              sm.ball.position.set(
+                THREE.MathUtils.lerp(-0.25, 0.0, u),
+                THREE.MathUtils.lerp(0.75, 1.08, u),
+                THREE.MathUtils.lerp(8.0, 12.0, u),
+              );
+            } else if (p < 0.72) {
+              sm.ball.position.set(0.0, 1.12, 11.95);
+            } else {
+              const u = (p - 0.72) / 0.28;
+              sm.ball.position.set(
+                THREE.MathUtils.lerp(0.0, 0.65, u),
+                1.05 + Math.sin(u * Math.PI) * 3.1,
+                THREE.MathUtils.lerp(11.95, bowlerZ, u),
+              );
+            }
+          } else if (p < 0.72) {
+            // Struck off the willow bat!
+            const u = (p - 0.44) / 0.28;
+            const bx = THREE.MathUtils.lerp(0.0, tx, u);
+            const bz = THREE.MathUtils.lerp(8.0, tz, u);
+            let by = 0.25;
+            if (del === 1) {
+              // Towering 11.2m soaring SIX arc!
+              by = 0.6 + Math.sin(u * Math.PI) * 11.2;
+            } else if (del === 2) {
+              // Fast skimming turf FOUR with 3 crisp bounces
+              by = 0.12 + Math.abs(Math.sin(u * Math.PI * 3)) * (1.25 * (1 - u * 0.65));
+            } else {
+              // Cover drive with 2 clean bounces along the lush outfield
+              by = 0.12 + Math.abs(Math.sin(u * Math.PI * 2)) * (1.4 * (1 - u * 0.55));
+            }
+            sm.ball.position.set(bx, by, bz);
+          } else if (p < 0.90) {
+            // Fielder fires a crisp throw back to Wicketkeeper (del 0) or Bowler (del 1/2)
+            const u = (p - 0.72) / 0.18;
+            const retX = del === 0 ? 0.0 : 0.65;
+            const retZ = del === 0 ? 11.9 : bowlerZ;
+            sm.ball.position.set(
+              THREE.MathUtils.lerp(tx, retX, u),
+              0.9 + Math.sin(u * Math.PI) * (del === 1 ? 4.2 : 2.6),
+              THREE.MathUtils.lerp(tz, retZ, u),
+            );
+          } else {
+            // Final toss from keeper to bowler / bowler settles at run-up mark
+            const u = (p - 0.90) / 0.10;
+            if (del === 0) {
+              sm.ball.position.set(
+                THREE.MathUtils.lerp(0.0, 0.65, u),
+                1.05 + Math.sin(u * Math.PI) * 2.2,
+                THREE.MathUtils.lerp(11.9, bowlerZ, u),
+              );
+            } else {
+              sm.ball.position.set(0.4, 1.05, bowlerZ + 0.18);
+            }
+          }
+
+          // ---- 4. WICKETKEEPER & UMPIRES (LIVE FOUR / SIX SIGNALS!) ----
+          updateMatchNpc(sm.keeper, sm.keeperSlap, 'cricket_keep', Math.PI, 0, p);
+
+          let mainUmpireMode: VillagerAnimMode = 'cricket_umpire_idle';
+          if (del === 1 && p >= 0.58 && p < 0.92) {
+            mainUmpireMode = 'cricket_umpire_six';
+          } else if (del === 2 && p >= 0.58 && p < 0.90) {
+            mainUmpireMode = 'cricket_umpire_four';
+          }
+          updateMatchNpc(sm.mainUmpire, sm.mainUmpireSlap, mainUmpireMode, 0, 0, p);
+          if (QUALITY_RANK['medium'] <= rank) {
+            updateMatchNpc(sm.squareUmpire, sm.squareUmpireSlap, 'cricket_umpire_idle', Math.PI / 2, 0, p);
+          }
+
+          // ---- 5. 5 ACTIVE FIELDERS (CHASE & RETURN TO FIELDING STATIONS!) ----
+          for (let fi = 0; fi < sm.fielders.length; fi++) {
+            const f = sm.fielders[fi];
+            if (QUALITY_RANK[f.minQuality] > rank) continue;
+            let fx = f.homeX;
+            let fz = f.homeZ;
+            let fYaw = f.baseRotY;
+            let fMode: VillagerAnimMode = 'cricket_field';
+            let fSpeed = 0;
+
+            if (fi === activeFielderIdx) {
+              if (p >= 0.45 && p < 0.72) {
+                const u = (p - 0.45) / 0.27;
+                fx = THREE.MathUtils.lerp(f.homeX, tx, u);
+                fz = THREE.MathUtils.lerp(f.homeZ, tz, u);
+                fYaw = Math.atan2(tx - f.homeX, tz - f.homeZ);
+                fMode = 'walk';
+                fSpeed = 4.8;
+              } else if (p >= 0.72 && p < 0.78) {
+                fx = tx;
+                fz = tz;
+                fYaw = Math.atan2(0 - tx, 8 - tz);
+                fMode = 'cricket_field';
+              } else if (p >= 0.78) {
+                const u = (p - 0.78) / 0.22;
+                fx = THREE.MathUtils.lerp(tx, f.homeX, u);
+                fz = THREE.MathUtils.lerp(tz, f.homeZ, u);
+                fYaw = Math.atan2(f.homeX - tx, f.homeZ - tz);
+                fMode = 'walk';
+                fSpeed = 3.2;
+              }
+            }
+            f.rig.root.position.set(fx, 0, fz);
+            updateMatchNpc(f.rig, f.slap, fMode, fYaw, fSpeed, p);
           }
         }
       }
@@ -4083,6 +4588,7 @@ export class VillageNpcSystem {
     this.extraProps.length = 0;
     this.ambientSeats.length = 0;
     this.cricket = null;
+    this.stadiumMatch = null;
     this.pool.dispose();
   }
 }

@@ -9,6 +9,11 @@ import {
 } from '../interactivePhysics';
 import { VillageNpcSystem } from '../villageNpcSystem';
 import { detectFootstepEnvironment } from '../footstepSurface';
+import {
+  hasClearPhysicalReach,
+  isPositionBlockedInWorld,
+  moveAndCollideHorizontal,
+} from '../collisionSolver';
 import { createVillageTextures, type VillageTextureSet } from '../textures';
 
 function installMinimalCanvasMock() {
@@ -167,8 +172,8 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
     }
   });
 
-  it('provides working upward and downward escalators in both Shopping Malls (L18 & L23)', () => {
-    for (const mallLevelId of [18, 23]) {
+  it('provides working upward and downward escalators in Luxury Mega Mall (L23)', () => {
+    for (const mallLevelId of [23]) {
       const world = buildLevelMap(mallLevelId, textures);
       const escalators = world.escalators ?? [];
       expect(escalators.length, `L${mallLevelId} should have >= 4 escalators`).toBeGreaterThanOrEqual(4);
@@ -243,7 +248,7 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
   });
 
   it('includes playable swings that oscillate smoothly with seated players', () => {
-    for (const swingMapId of [16, 20, 21, 23, 25]) {
+    for (const swingMapId of [16, 18, 20, 21, 23, 25]) {
       const world = buildLevelMap(swingMapId, textures);
       const swings = (world.seats ?? []).filter((s) => s.kind === 'swing');
       expect(swings.length, `L${swingMapId} missing playable swing`).toBeGreaterThanOrEqual(1);
@@ -278,7 +283,7 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
       expect(lodCount, `L${levelId} should tag decorative detail with LOD metadata`).toBeGreaterThanOrEqual(1);
 
       // Verify indoor architectural echo in large enclosed modern buildings
-      if (levelId === 18 || levelId === 19 || levelId === 22 || levelId === 23) {
+      if (levelId === 19 || levelId === 22 || levelId === 23) {
         const [sx, sz] = world.spawnPoints!.seeker;
         const env = detectFootstepEnvironment(
           levelId,
@@ -312,6 +317,184 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
       expect(elapsedMs, `L${levelId} 60-tick animation+NPC update took ${elapsedMs.toFixed(1)}ms`).toBeLessThan(250);
       npcSystem.dispose();
     }
+    // Ensure Level 17 spawns and animates the live NPC cricket match across all 4 deliveries
+    const stadiumWorld = buildLevelMap(17, textures);
+    const stadiumNpcs = new VillageNpcSystem(
+      17,
+      textures,
+      stadiumWorld.colliders,
+      stadiumWorld.minimapLayout,
+      'high',
+    );
+    const stadiumTargets = [
+      stadiumNpcs.findNearestSlappableHuman(0, 8.0, 2.5),    // Striker Batsman
+      stadiumNpcs.findNearestSlappableHuman(-1.35, -7.8, 2.5), // Non-Striker Batsman
+      stadiumNpcs.findNearestSlappableHuman(0.65, -16.8, 2.5), // Fast Bowler
+      stadiumNpcs.findNearestSlappableHuman(0, 12.2, 2.5),    // Wicketkeeper
+      stadiumNpcs.findNearestSlappableHuman(0, -11.4, 2.5),   // Match Umpire
+    ];
+    for (const target of stadiumTargets) {
+      expect(target).not.toBeNull();
+    }
+    const camPos = new THREE.Vector3(0, 6, 18);
+    const playerPos = new THREE.Vector3(5.5, 0, 0);
+    // Simulate 25 seconds (~4 full deliveries) cleanly
+    for (let f = 0; f < 250; f++) {
+      stadiumNpcs.update(0.1, camPos, playerPos);
+    }
+    stadiumNpcs.dispose();
+
+    // Ensure Level 18 (India Gate – New Delhi) has reflecting water canals, ample hiding spots, open arch passage, and active NPCs
+    const indiaGateCfg = LEVEL_CONFIGS.find((l) => l.id === 18);
+    expect(indiaGateCfg?.name).toContain('India Gate');
+    const indiaGateWorld = buildLevelMap(18, textures);
+    expect(indiaGateWorld.minimapLayout.waterRects?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(indiaGateWorld.hidingSpots.length).toBeGreaterThanOrEqual(12);
+    expect(indiaGateWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    // Archway side lanes at x = ±2.0, z = -10 must be walkable (no collider overlapping)
+    for (const laneX of [-2.0, 2.0]) {
+      const blocked = indiaGateWorld.colliders.boxes.some(
+        (b) => laneX >= b.minX && laneX <= b.maxX && -10 >= b.minZ && -10 <= b.maxZ && (b.minY ?? 0) < 2.2,
+      );
+      expect(blocked, `India Gate arch lane at x=${laneX} should stay clear`).toBe(false);
+    }
+    const indiaGateNpcs = new VillageNpcSystem(
+      18,
+      textures,
+      indiaGateWorld.colliders,
+      indiaGateWorld.minimapLayout,
+      'high',
+    );
+    for (let f = 0; f < 30; f++) {
+      indiaGateWorld.animate?.(f * 0.05, 0.05);
+      indiaGateNpcs.update(0.05, new THREE.Vector3(0, 6, 20), new THREE.Vector3(0, 0, 14.5));
+    }
+    indiaGateNpcs.dispose();
+  });
+
+  it('registers interactive hand pumps with articulated handle, water stream, splashes, and unobstructed reach on Levels 1, 2, 3, and 7', () => {
+    const expectedCounts: Array<[number, number]> = [
+      [1, 4],
+      [2, 1],
+      [3, 1],
+      [7, 2],
+    ];
+    for (const [levelId, minPumps] of expectedCounts) {
+      const world = buildLevelMap(levelId, textures);
+      const pumps = world.handPumps ?? [];
+      expect(pumps.length, `L${levelId} hand pump count`).toBeGreaterThanOrEqual(minPumps);
+      for (const pump of pumps) {
+        expect(pump.handlePivot).toBeDefined();
+        expect(pump.waterStream).toBeDefined();
+        expect(pump.splashDrops.children.length).toBeGreaterThanOrEqual(4);
+        expect(pump.splashRipple).toBeDefined();
+        expect(pump.bucketWater).toBeDefined();
+        expect(pump.waterStream.visible).toBe(false);
+
+        // Standing 2.0m beside the hand pump must have unobstructed edge reach (never self-blocked by its own 1.05m base collider)
+        const directions: Array<[number, number]> = [
+          [-2.0, 0],
+          [0, 2.0],
+          [0, -2.0],
+          [2.0, 0],
+        ];
+        const reachableFromAnySide = directions.some(([ox, oz]) => {
+          const px = pump.worldX + ox;
+          const pz = pump.worldZ + oz;
+          const dx = pump.worldX - px;
+          const dz = pump.worldZ - pz;
+          const dist = Math.hypot(dx, dz);
+          const edgeDist = Math.max(0, dist - 1.28);
+          return hasClearPhysicalReach(
+            { x: px, y: 0, z: pz },
+            { x: px + (dx / dist) * edgeDist, y: 0.48, z: pz + (dz / dist) * edgeDist },
+            world.colliders,
+          );
+        });
+        expect(reachableFromAnySide, `L${levelId} pump ${pump.label} must be reachable`).toBe(true);
+      }
+    }
+  });
+
+  it('removes the Statue of Unity banner and ensures Statue of Liberty (L24) and Rio (L25) objects are solid with colliders', () => {
+    // Level 16: zero signboard/banner meshes anywhere on the Statue of Unity map
+    const souWorld = buildLevelMap(16, textures);
+    let foundFloatingBanner = false;
+    souWorld.group.traverse((obj: THREE.Object3D) => {
+      if (
+        (obj as THREE.Mesh).isMesh &&
+        Math.abs(obj.position.x) < 0.2 &&
+        Math.abs(obj.position.y - 1.4) < 0.2 &&
+        Math.abs(obj.position.z + 1.6) < 0.2
+      ) {
+        foundFloatingBanner = true;
+      }
+    });
+    expect(foundFloatingBanner).toBe(false);
+
+    // Level 24 (Statue of Liberty): walkable pier, solid ferry, gap-free seawall, solid stairs & smooth climb
+    const libWorld = buildLevelMap(24, textures);
+    const hasWalkablePier = libWorld.colliders.boxes.some(
+      (b) => b.climbable && b.minZ <= 44 && b.maxZ >= 52 && b.topY !== undefined && b.topY > 0.3,
+    );
+    const hasSolidFerry = libWorld.colliders.boxes.some(
+      (b) => !b.climbable && b.minZ >= 53.5 && b.maxZ <= 60 && b.maxX >= 7,
+    );
+    expect(hasWalkablePier).toBe(true);
+    expect(hasSolidFerry).toBe(true);
+
+    // Seawall ring must have ZERO walkable gaps at every 5 degrees (except south pier entrance |x| < 7.2, z > 43)
+    for (let deg = 0; deg < 360; deg += 5) {
+      const rad = (deg * Math.PI) / 180;
+      const sx = Math.sin(rad) * 50.0;
+      const sz = Math.cos(rad) * 50.0;
+      if (sz > 43 && Math.abs(sx) < 7.2) continue;
+      expect(
+        isPositionBlockedInWorld(sx, sz, 0.36, libWorld.colliders, 0),
+        `L24 seawall must block at deg=${deg} (${sx.toFixed(1)}, ${sz.toFixed(1)})`,
+      ).toBe(true);
+    }
+
+    // Cannot walk underneath/inside Statue of Liberty stairs from the side at y = 0
+    expect(isPositionBlockedInWorld(0, -4.5, 0.36, libWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(3.35, -3.0, 0.36, libWorld.colliders, 0)).toBe(true);
+    // Climbing smoothly up Statue of Liberty stairs from south reaches y = 2.8m terrace
+    const libClimber = new THREE.Vector3(0, 0, 1.4);
+    for (let step = 0; step < 50; step++) {
+      const res = moveAndCollideHorizontal(libClimber, 0, -0.18, 0.36, libWorld.colliders);
+      libClimber.y = res.supportY;
+    }
+    expect(libClimber.y).toBeGreaterThanOrEqual(2.75);
+    expect(libClimber.z).toBeLessThan(-6.2);
+
+    // Level 25 (Rio de Janeiro): full-width mountain barrier, solid volleyball net, smooth viewpoint stair climb
+    const rioWorld = buildLevelMap(25, textures);
+    // Mountain foot blocks across ENTIRE width x = -46..+46 so players cannot walk into hollow slopes
+    for (let mx = -46; mx <= 46; mx += 4) {
+      expect(
+        isPositionBlockedInWorld(mx, -26.2, 0.36, rioWorld.colliders, 0),
+        `L25 mountain must block at x=${mx}`,
+      ).toBe(true);
+    }
+    // Ocean shoreline blocks across beach
+    expect(isPositionBlockedInWorld(0, 36.6, 0.36, rioWorld.colliders, 0)).toBe(true);
+    // Volleyball net blocks players from walking through it
+    expect(isPositionBlockedInWorld(33.5, 30.2, 0.36, rioWorld.colliders, 0)).toBe(true);
+    // Beach kiosks & cable-car terminal block solidly
+    expect(isPositionBlockedInWorld(-26.5, 22, 0.36, rioWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(26.5, 22, 0.36, rioWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(36, -22.5, 0.36, rioWorld.colliders, 0)).toBe(true);
+    // Cannot walk underneath/inside Rio Viewpoint stairs from ground level
+    expect(isPositionBlockedInWorld(0, -9.5, 0.36, rioWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(2.84, -8.0, 0.36, rioWorld.colliders, 0)).toBe(true);
+    // Climbing smoothly up Rio Viewpoint stairs reaches y = 3.2m terrace (was previously blocked by 0.32m risers!)
+    const rioClimber = new THREE.Vector3(0, 0, -3.4);
+    for (let step = 0; step < 55; step++) {
+      const res = moveAndCollideHorizontal(rioClimber, 0, -0.18, 0.36, rioWorld.colliders);
+      rioClimber.y = res.supportY;
+    }
+    expect(rioClimber.y).toBeGreaterThanOrEqual(3.15);
+    expect(rioClimber.z).toBeLessThan(-11.4);
   });
 });
 

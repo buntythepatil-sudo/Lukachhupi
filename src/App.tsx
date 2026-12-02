@@ -20,6 +20,7 @@ import {
   Compass,
   Copy,
   Crown,
+  Droplets,
   Eye,
   EyeOff,
   Flag,
@@ -248,6 +249,8 @@ const INITIAL_HUD: HudSnapshot = {
   slapNpcLabel: null,
   canRingTempleBell: false,
   templeBellLabel: null,
+  canPumpWater: false,
+  handPumpLabel: null,
   canHandshake: false,
   handshakeTargetName: null,
   canSit: false,
@@ -1775,6 +1778,10 @@ export default function App() {
     engineRef.current?.tryRingTempleBell();
   };
 
+  const handlePumpWater = () => {
+    engineRef.current?.tryPumpHandPump();
+  };
+
   const handleHandshake = () => {
     engineRef.current?.tryHandshake();
   };
@@ -1782,6 +1789,36 @@ export default function App() {
   const handleToggleSit = () => {
     engineRef.current?.tryToggleSit();
   };
+
+  const lastTouchActionMapRef = useRef<Map<string, number>>(new Map());
+  const makeTouchActionProps = (
+    actionKey: string,
+    action: () => void,
+    disabled = false,
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (disabled) return;
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        e.preventDefault();
+        lastTouchActionMapRef.current.set(actionKey, performance.now());
+        action();
+      }
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+    },
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (disabled) return;
+      const lastTouchAt = lastTouchActionMapRef.current.get(actionKey) ?? 0;
+      if (performance.now() - lastTouchAt < 400) return;
+      action();
+    },
+  });
 
   const handleTouchMove = (x: number, y: number) => {
     engineRef.current?.setTouchInput(x, y);
@@ -3053,17 +3090,22 @@ export default function App() {
           {/* Bottom-right role action column: HANDSHAKE, SIT/STAND, RING BELL, SLAP, JUMP, HIDE / TAG */}
           {!hud.playerCaught &&
             !(hud.countdownSeconds > 0 && hud.playerRole === 'seeker') && (
-            <div className="absolute bottom-4 right-3 sm:bottom-6 sm:right-5 z-10 flex flex-col items-end gap-1.5 sm:gap-2">
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerMove={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              className="absolute bottom-4 right-3 sm:bottom-6 sm:right-5 z-10 flex flex-col items-end gap-1.5 sm:gap-2 touch-none select-none"
+            >
               {hud.canHandshake && (
                 <button
                   type="button"
-                  onClick={handleHandshake}
+                  {...makeTouchActionProps('shake', handleHandshake)}
                   aria-label={
                     hud.handshakeTargetName
                       ? `Shake hands with ${hud.handshakeTargetName}`
                       : 'Shake hands with nearby player'
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border border-emerald-200/80 bg-[#237a57] hover:bg-[#2a8f67] active:scale-[0.97] px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-200"
+                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border border-emerald-200/80 bg-[#237a57] hover:bg-[#2a8f67] active:scale-[0.97] px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-200"
                 >
                   <Handshake className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>SHAKE</span>
@@ -3077,13 +3119,13 @@ export default function App() {
                 return (
                   <button
                     type="button"
-                    onClick={handleToggleSit}
+                    {...makeTouchActionProps('sit', handleToggleSit)}
                     aria-label={
                       hud.isSitting
                         ? `${isSwingSeat ? 'Get off' : 'Stand up from'} ${hud.seatLabel ?? 'seat'}`
                         : `${isSwingSeat ? 'Swing on' : 'Sit on'} ${hud.seatLabel ?? 'seat'}`
                     }
-                    className={`inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide shadow-lg transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200 ${
+                    className={`inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[40px] sm:min-h-[44px] rounded-xl border px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide shadow-lg transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200 ${
                       hud.isSitting
                         ? 'border-amber-200/90 bg-amber-500 hover:bg-amber-400 text-[#1d140e]'
                         : 'border-amber-200/55 bg-[#2a1d14]/92 hover:bg-[#3a291c] text-amber-50'
@@ -3106,29 +3148,45 @@ export default function App() {
               {hud.canRingTempleBell && (
                 <button
                   type="button"
-                  onClick={handleRingTempleBell}
+                  {...makeTouchActionProps('bell', handleRingTempleBell)}
                   aria-label={
                     hud.templeBellLabel
                       ? `Ring ${hud.templeBellLabel}`
                       : 'Ring Temple Bell'
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/85 bg-[#c8861e] hover:bg-[#da9527] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-[#1d140e] shadow-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
+                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/85 bg-[#c8861e] hover:bg-[#da9527] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-[#1d140e] shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
                 >
                   <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>RING BELL</span>
                 </button>
               )}
 
+              {hud.canPumpWater && (
+                <button
+                  type="button"
+                  {...makeTouchActionProps('pump', handlePumpWater)}
+                  aria-label={
+                    hud.handPumpLabel
+                      ? `Pump water at ${hud.handPumpLabel}`
+                      : 'Pump Hand Pump Water'
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-sky-200/85 bg-[#0284c7] hover:bg-[#0396e0] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-200"
+                >
+                  <Droplets className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>PUMP WATER</span>
+                </button>
+              )}
+
               {hud.playerRole === 'hider' && hud.canSlapHider ? (
                 <button
                   type="button"
-                  onClick={handleSlapHider}
+                  {...makeTouchActionProps('slap-hider', handleSlapHider)}
                   aria-label={
                     hud.slapTargetName
                       ? `Slap ${hud.slapTargetName}`
                       : 'Slap nearby hider'
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/80 bg-[#d96b27] hover:bg-[#e87933] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
+                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/80 bg-[#d96b27] hover:bg-[#e87933] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
                 >
                   <Hand className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>SLAP</span>
@@ -3136,13 +3194,13 @@ export default function App() {
               ) : hud.canSlapNpc ? (
                 <button
                   type="button"
-                  onClick={handleSlapNpc}
+                  {...makeTouchActionProps('slap-npc', handleSlapNpc)}
                   aria-label={
                     hud.slapNpcLabel
                       ? `Slap ${hud.slapNpcLabel}`
                       : 'Slap nearby villager'
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/80 bg-[#d96b27] hover:bg-[#e87933] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
+                  className="inline-flex items-center justify-center gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[44px] sm:min-h-[48px] rounded-xl border border-amber-200/80 bg-[#d96b27] hover:bg-[#e87933] active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide text-white shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
                 >
                   <Hand className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>SLAP</span>
@@ -3151,9 +3209,9 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleJump}
+                {...makeTouchActionProps('jump', handleJump)}
                 aria-label="Jump"
-                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[38px] sm:min-h-[44px] rounded-xl border border-amber-100/25 bg-[#1d140e]/88 hover:bg-[#2d2017] active:scale-[0.97] px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide text-amber-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[92px] sm:min-w-[116px] min-h-[38px] sm:min-h-[44px] rounded-xl border border-amber-100/25 bg-[#1d140e]/88 hover:bg-[#2d2017] active:scale-[0.97] px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-bold tracking-wide text-amber-50 transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
               >
                 <ArrowUp
                   className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-300"
@@ -3165,9 +3223,9 @@ export default function App() {
               {hud.playerRole === 'hider' ? (
                 <button
                   type="button"
-                  onClick={handleToggleHide}
+                  {...makeTouchActionProps('hide', handleToggleHide)}
                   aria-pressed={hud.isHiding}
-                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 min-w-[92px] sm:min-w-[116px] min-h-[46px] sm:min-h-[54px] rounded-xl border px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold tracking-wide transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 min-w-[92px] sm:min-w-[116px] min-h-[46px] sm:min-h-[54px] rounded-xl border px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold tracking-wide transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 touch-none select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
                     hud.isHiding
                       ? 'bg-amber-500 text-[#1d140e] border-amber-200 shadow-md'
                       : 'bg-[#1d140e]/88 hover:bg-[#2d2017] text-amber-50 border-amber-100/25'
@@ -3179,9 +3237,9 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  onClick={handleTag}
+                  {...makeTouchActionProps('tag', handleTag, !hud.canTag)}
                   disabled={!hud.canTag}
-                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 min-w-[92px] sm:min-w-[116px] min-h-[46px] sm:min-h-[54px] rounded-xl border px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold tracking-wide transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 min-w-[92px] sm:min-w-[116px] min-h-[46px] sm:min-h-[54px] rounded-xl border px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-bold tracking-wide transition-colors active:scale-[0.97] whitespace-nowrap shrink-0 touch-none select-none focus-visible:outline-2 focus-visible:outline-amber-300 ${
                     hud.canTag
                       ? 'bg-[#d96b27] hover:bg-[#e87933] text-white border-amber-200/80 shadow-lg cursor-pointer'
                       : 'bg-[#1d140e]/65 text-amber-100/45 border-amber-100/15 cursor-not-allowed'

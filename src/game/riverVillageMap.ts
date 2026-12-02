@@ -11,7 +11,7 @@ import {
   MapBuildContext,
 } from './mapHelpers';
 import { VillageTextureSet } from './textures';
-import { VillageBuildResult } from './village';
+import { buildHandPump, VillageBuildResult } from './village';
 
 // ---------------------------------------------------------------------------
 // Deterministic seeded RNG for organic riverside foliage & bamboo groves
@@ -385,43 +385,14 @@ function addRiversideHandPump(
   ctx: MapBuildContext,
   x: number,
   z: number,
-  stoneMat: THREE.Material,
+  _stoneMat: THREE.Material,
   label: string,
 ): void {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-  const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x2a6955,
-    roughness: 0.52,
-    metalness: 0.42,
-  });
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x3b8ea6,
-    roughness: 0.16,
-    transparent: true,
-    opacity: 0.85,
-  });
-  addVisualBox(g, 0, 0.08, 0, 2.1, 0.16, 1.9, stoneMat);
-  const puddle = new THREE.Mesh(new THREE.CircleGeometry(0.6, 10), waterMat);
-  puddle.rotation.x = -Math.PI / 2;
-  puddle.position.set(0.45, 0.17, 0);
-  g.add(puddle);
-
-  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.15, 8), ironMat);
-  col.position.set(-0.2, 0.68, 0);
-  col.castShadow = true;
-  g.add(col);
-  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.38, 6), ironMat);
-  spout.rotation.z = -Math.PI / 2.4;
-  spout.position.set(0.04, 0.94, 0);
-  g.add(spout);
-  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.82, 6), ironMat);
-  lever.rotation.z = Math.PI / 2.7;
-  lever.position.set(-0.52, 1.08, 0);
-  g.add(lever);
-
-  ctx.group.add(g);
+  const cleanLabel = label.replace(/^Beside\s+/i, '');
+  const pump = buildHandPump(x, z, x < 0 ? 0 : Math.PI, cleanLabel);
+  ctx.group.add(pump.group);
   ctx.circles.push({ x, z, radius: 0.95, blocksSight: false });
+  ctx.handPumps.push(pump.interactive);
   ctx.hidingSpots.push({ x: x + 1.35, z: z + 0.4, label, kind: 'pump' });
 }
 
@@ -1455,6 +1426,7 @@ export function buildRiverVillageMap(
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: ctx.pondWater,
+    handPumps: ctx.handPumps,
     seats: ctx.seats,
     minimapLayout: {
       worldRadius: 56.5,

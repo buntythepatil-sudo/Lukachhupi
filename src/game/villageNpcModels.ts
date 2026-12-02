@@ -17,7 +17,10 @@ export type VillagerArchetype =
   | 'groom'
   | 'shopper'
   | 'cashier'
-  | 'beachgoer';
+  | 'beachgoer'
+  | 'cricketer_blue'
+  | 'cricketer_gold'
+  | 'umpire';
 
 export type VillagerAnimMode =
   | 'walk'
@@ -30,6 +33,10 @@ export type VillagerAnimMode =
   | 'cricket_bat'
   | 'cricket_bowl'
   | 'cricket_field'
+  | 'cricket_keep'
+  | 'cricket_umpire_idle'
+  | 'cricket_umpire_four'
+  | 'cricket_umpire_six'
   | 'teach'
   | 'sit_bench'
   | 'slapped'
@@ -680,6 +687,11 @@ export interface VillagerBuildOptions {
   seed: number;
   withBike?: boolean;
   withCricketBat?: boolean;
+  withCricketHelmet?: boolean;
+  withCricketPads?: boolean;
+  withKeeperGloves?: boolean;
+  withCricketCap?: boolean;
+  withUmpireHat?: boolean;
   withBasket?: boolean;
   withMatka?: boolean;
   withWalkingStick?: boolean;
@@ -763,6 +775,18 @@ export function createVillagerNpc(
     topColor = resortTops[seed % resortTops.length];
     bottomColor = 0x1e40af;
     accentColor = 0xffffff;
+  } else if (archetype === 'cricketer_blue') {
+    topColor = 0x1b56b8; // Royal international blue ODI jersey
+    bottomColor = 0x154393; // Matching athletic track pants
+    accentColor = 0xf59e0b; // Saffron-gold collar & jersey stripe
+  } else if (archetype === 'cricketer_gold') {
+    topColor = 0xeab308; // Visiting team canary-gold ODI jersey
+    bottomColor = 0x166534; // Forest green athletic trousers
+    accentColor = 0x14532d; // Deep green collar & sleeve stripe
+  } else if (archetype === 'umpire') {
+    topColor = 0xf8fafc; // Crisp white international match umpire shirt
+    bottomColor = 0x1e242e; // Tailored black umpire trousers
+    accentColor = 0x1e293b; // Dark blazer collar/tie accent
   } else if (isChild) {
     topColor = CHILD_TOP_PALETTE[seed % CHILD_TOP_PALETTE.length];
     bottomColor = archetype === 'child_girl' ? topColor : 0x2e3f58;
@@ -822,9 +846,23 @@ export function createVillagerNpc(
     shin.position.y = -0.15;
     knee.add(shin);
 
-    const foot = new THREE.Mesh(pool.footGeo, pool.sandalMat);
+    const footMat =
+      archetype === 'cricketer_blue' || archetype === 'cricketer_gold'
+        ? accentMat
+        : pool.sandalMat;
+    const foot = new THREE.Mesh(pool.footGeo, footMat);
     foot.position.set(0, -0.31, 0.04);
     knee.add(foot);
+
+    if (opts.withCricketPads) {
+      const padGeo = new THREE.BoxGeometry(0.145, 0.36, 0.145);
+      pool.geometries.push(padGeo);
+      const padMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+      pool.materials.push(padMat);
+      const pad = new THREE.Mesh(padGeo, padMat);
+      pad.position.set(0, -0.14, 0.035);
+      knee.add(pad);
+    }
 
     return { hip, knee };
   };
@@ -937,6 +975,13 @@ export function createVillagerNpc(
     const pack = new THREE.Mesh(packGeo, bottomMat);
     pack.position.set(0, 0.34, -0.18);
     torso.add(pack);
+  } else if (archetype === 'cricketer_blue' || archetype === 'cricketer_gold') {
+    // International jersey chest V-stripe & collar accent
+    const stripeGeo = new THREE.BoxGeometry(0.41, 0.09, 0.25);
+    pool.geometries.push(stripeGeo);
+    const chestStripe = new THREE.Mesh(stripeGeo, accentMat);
+    chestStripe.position.set(0, 0.42, 0.01);
+    torso.add(chestStripe);
   } else if (archetype === 'child_girl') {
     const frockGeo = new THREE.CylinderGeometry(0.19, 0.34, 0.42, 10);
     pool.geometries.push(frockGeo);
@@ -964,7 +1009,20 @@ export function createVillagerNpc(
     fore.position.y = -0.12;
     elbow.add(fore);
 
-    const hand = new THREE.Mesh(pool.handGeo, skinMat);
+    const handMat = opts.withKeeperGloves
+      ? accentMat
+      : opts.withCricketBat
+        ? new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 })
+        : skinMat;
+    if (handMat !== accentMat && handMat !== skinMat) {
+      pool.materials.push(handMat);
+    }
+    const hand = new THREE.Mesh(pool.handGeo, handMat);
+    if (opts.withKeeperGloves) {
+      hand.scale.set(1.55, 1.45, 1.35);
+    } else if (opts.withCricketBat) {
+      hand.scale.set(1.2, 1.15, 1.15);
+    }
     hand.position.y = -0.25;
     elbow.add(hand);
 
@@ -1025,6 +1083,58 @@ export function createVillagerNpc(
     const turbanCrown = new THREE.Mesh(pool.turbanTopGeo, accentMat);
     turbanCrown.position.set(0, 0.22, -0.01);
     head.add(turbanCrown);
+  } else if (opts.withCricketHelmet) {
+    // Protective international batting/keeper helmet with peak & metallic grille
+    const helmetMat = new THREE.MeshStandardMaterial({
+      color: archetype === 'cricketer_gold' ? 0x14532d : 0x12326b,
+      roughness: 0.32,
+      metalness: 0.18,
+    });
+    const grilleMat = new THREE.MeshStandardMaterial({
+      color: 0xd1d8e0,
+      roughness: 0.3,
+      metalness: 0.78,
+    });
+    const shellGeo = new THREE.SphereGeometry(0.215, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const peakGeo = new THREE.BoxGeometry(0.22, 0.025, 0.15);
+    const grilleGeo = new THREE.BoxGeometry(0.21, 0.095, 0.03);
+    pool.geometries.push(shellGeo, peakGeo, grilleGeo);
+    pool.materials.push(helmetMat, grilleMat);
+    const shell = new THREE.Mesh(shellGeo, helmetMat);
+    shell.position.set(0, 0.19, -0.01);
+    const peak = new THREE.Mesh(peakGeo, helmetMat);
+    peak.position.set(0, 0.24, 0.17);
+    peak.rotation.x = 0.15;
+    const grille = new THREE.Mesh(grilleGeo, grilleMat);
+    grille.position.set(0, 0.145, 0.215);
+    head.add(shell, peak, grille);
+  } else if (opts.withUmpireHat) {
+    // Wide-brimmed white international cricket umpire sun hat
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xfbfaf5, roughness: 0.72 });
+    const brimGeo = new THREE.CylinderGeometry(0.32, 0.34, 0.024, 14);
+    const crownGeo = new THREE.CylinderGeometry(0.165, 0.195, 0.12, 12);
+    pool.geometries.push(brimGeo, crownGeo);
+    pool.materials.push(hatMat);
+    const brim = new THREE.Mesh(brimGeo, hatMat);
+    brim.position.set(0, 0.275, 0);
+    const crown = new THREE.Mesh(crownGeo, hatMat);
+    crown.position.set(0, 0.335, 0);
+    head.add(brim, crown);
+  } else if (opts.withCricketCap) {
+    // Sporty peaked cricket fielding cap in team colors
+    const capMat = new THREE.MeshStandardMaterial({
+      color: archetype === 'cricketer_gold' ? 0x166534 : 0x1b56b8,
+      roughness: 0.65,
+    });
+    const capDomeGeo = new THREE.SphereGeometry(0.205, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const visorGeo = new THREE.BoxGeometry(0.21, 0.024, 0.14);
+    pool.geometries.push(capDomeGeo, visorGeo);
+    pool.materials.push(capMat);
+    const dome = new THREE.Mesh(capDomeGeo, capMat);
+    dome.position.set(0, 0.21, -0.01);
+    const visor = new THREE.Mesh(visorGeo, capMat);
+    visor.position.set(0, 0.24, 0.16);
+    head.add(dome, visor);
   } else if (archetype === 'security' || archetype === 'pilot') {
     const capTopGeo = new THREE.CylinderGeometry(0.2, 0.18, 0.1, 12);
     const visorGeo = new THREE.BoxGeometry(0.24, 0.03, 0.16);
@@ -1495,6 +1605,62 @@ export function createVillagerNpc(
         leftArmParts.elbow.rotation.x = -0.45;
         rightArmParts.elbow.rotation.x = -0.45;
         head.rotation.set(cheer ? -0.1 : -0.2, Math.sin(t * 1.6) * 0.18, 0);
+        return;
+      }
+
+      if (mode === 'cricket_keep') {
+        // Wicketkeeper crouch -> rise cleanly with cupped gloves on delivery
+        const p = actionPhase % 1;
+        const rise = p > 0.42 && p < 0.72 ? Math.sin(((p - 0.42) / 0.3) * Math.PI) : 0;
+        bodyRoot.position.set(0, 0.48 + rise * 0.18, 0);
+        torso.rotation.set(0.46 - rise * 0.34, 0, 0);
+        leftLegParts.hip.rotation.set(-0.62 + rise * 0.46, 0, -0.2);
+        rightLegParts.hip.rotation.set(-0.62 + rise * 0.46, 0, 0.2);
+        leftLegParts.knee.rotation.x = 0.96 - rise * 0.7;
+        rightLegParts.knee.rotation.x = 0.96 - rise * 0.7;
+        leftArmParts.shoulder.rotation.set(-0.68 - rise * 0.48, 0, 0.22);
+        rightArmParts.shoulder.rotation.set(-0.68 - rise * 0.48, 0, -0.22);
+        leftArmParts.elbow.rotation.x = -0.62;
+        rightArmParts.elbow.rotation.x = -0.62;
+        head.rotation.set(-0.28 + rise * 0.2, 0, 0);
+        return;
+      }
+
+      if (
+        mode === 'cricket_umpire_idle' ||
+        mode === 'cricket_umpire_four' ||
+        mode === 'cricket_umpire_six'
+      ) {
+        const bob = Math.sin(t * 2.0) * 0.012;
+        bodyRoot.position.set(0, 0.66 + bob, 0);
+        torso.rotation.set(0.02, 0, 0);
+        leftLegParts.hip.rotation.set(0, 0, -0.05);
+        rightLegParts.hip.rotation.set(0, 0, 0.05);
+        leftLegParts.knee.rotation.x = 0.06;
+        rightLegParts.knee.rotation.x = 0.06;
+        if (mode === 'cricket_umpire_six') {
+          // Iconic international cricket SIX signal: both arms raised straight overhead!
+          leftArmParts.shoulder.rotation.set(-2.95, 0, 0.14);
+          rightArmParts.shoulder.rotation.set(-2.95, 0, -0.14);
+          leftArmParts.elbow.rotation.x = -0.08;
+          rightArmParts.elbow.rotation.x = -0.08;
+          head.rotation.set(-0.18, 0, 0);
+        } else if (mode === 'cricket_umpire_four') {
+          // Iconic FOUR signal: right arm sweeping horizontally across chest!
+          const sweep = Math.sin(t * 10.5) * 0.55;
+          rightArmParts.shoulder.rotation.set(-1.42, sweep, -0.45 + sweep * 0.4);
+          rightArmParts.elbow.rotation.x = -0.35;
+          leftArmParts.shoulder.rotation.set(-0.15, 0, 0.14);
+          leftArmParts.elbow.rotation.x = -0.35;
+          head.rotation.set(-0.05, sweep * 0.25, 0);
+        } else {
+          // Poised umpire stance with hands clasped behind back watching the pitch
+          leftArmParts.shoulder.rotation.set(0.26, 0, 0.14);
+          rightArmParts.shoulder.rotation.set(0.26, 0, -0.14);
+          leftArmParts.elbow.rotation.x = -0.42;
+          rightArmParts.elbow.rotation.x = -0.42;
+          head.rotation.set(0, Math.sin(t * 1.1) * 0.12, 0);
+        }
         return;
       }
 
@@ -3810,6 +3976,35 @@ export function createCricketSetProps(pool: NpcAssetPool): {
 
   const ball = new THREE.Mesh(ballGeo, ballMat);
   return { stumps, ball };
+}
+
+/**
+ * High-visibility international crimson leather cricket ball with stitched white seam band
+ */
+export function createMatchCricketBall(pool: NpcAssetPool): THREE.Group {
+  const ballGroup = new THREE.Group();
+  const sphereGeo = new THREE.SphereGeometry(0.095, 12, 10);
+  const seamGeo = new THREE.TorusGeometry(0.096, 0.011, 5, 16);
+  pool.geometries.push(sphereGeo, seamGeo);
+
+  const leatherMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.28,
+    roughness: 0.34,
+    metalness: 0.12,
+  });
+  const seamMat = new THREE.MeshStandardMaterial({
+    color: 0xfefce8,
+    roughness: 0.6,
+  });
+  pool.materials.push(leatherMat, seamMat);
+
+  const core = new THREE.Mesh(sphereGeo, leatherMat);
+  core.castShadow = true;
+  const seam = new THREE.Mesh(seamGeo, seamMat);
+  ballGroup.add(core, seam);
+  return ballGroup;
 }
 
 /**

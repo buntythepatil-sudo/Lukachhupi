@@ -9,6 +9,7 @@ import {
   REMOTE_FOOTSTEP_MAX_DISTANCE,
 } from '../footstepSurface';
 import { VillageAudioEngine } from '../audioEngine';
+import { LEVEL_MUSIC_THEMES, getLevelMusicTheme } from '../levelMusicThemes';
 import { buildLevelMap } from '../levelBuilder';
 import { createVillageTextures, type VillageTextureSet } from '../textures';
 
@@ -732,6 +733,118 @@ describe('VillageAudioEngine Realistic Footsteps, Jumps & Multiplayer Spatial Au
       expect(ctx.oscillatorsCreated + ctx.bufferSourcesCreated).toBe(0);
     } finally {
       nowSpy.mockRestore();
+      engine.dispose();
+    }
+  });
+
+  it('defines distinct, valid procedural music themes for every level 1 through 25', () => {
+    const titles = new Set<string>();
+    const melodicSignatures = new Set<string>();
+
+    for (let levelId = 1; levelId <= 25; levelId++) {
+      const theme = LEVEL_MUSIC_THEMES[levelId];
+      expect(theme, `theme exists for level ${levelId}`).toBeDefined();
+      expect(theme.levelId).toBe(levelId);
+      expect(getLevelMusicTheme(levelId).levelId).toBe(levelId);
+
+      // Unique title and musical identity per level
+      expect(titles.has(theme.title), `unique title for L${levelId}: ${theme.title}`).toBe(false);
+      titles.add(theme.title);
+
+      expect(theme.scale.length, `L${levelId} scale non-empty`).toBeGreaterThanOrEqual(5);
+      for (const hz of theme.scale) {
+        expect(hz).toBeGreaterThan(60);
+        expect(hz).toBeLessThan(4000);
+      }
+
+      expect(theme.phrases.length, `L${levelId} has 4 melodic phrases`).toBe(4);
+      for (const phrase of theme.phrases) {
+        expect(phrase.length).toBeGreaterThanOrEqual(8);
+        for (const idx of phrase) {
+          if (idx !== -1) {
+            expect(idx, `L${levelId} note index >= 0`).toBeGreaterThanOrEqual(0);
+            expect(idx, `L${levelId} note index within scale`).toBeLessThan(theme.scale.length);
+          }
+        }
+      }
+
+      expect(theme.bassPattern.length).toBeGreaterThanOrEqual(4);
+      expect(theme.playBeatSec).toBeGreaterThan(0.1);
+      expect(theme.menuBeatSec).toBeGreaterThan(theme.playBeatSec);
+      expect(theme.droneFreqs.length).toBe(3);
+
+      const sig = JSON.stringify({
+        scale: theme.scale,
+        phrases: theme.phrases,
+        lead: theme.lead,
+        accomp: theme.accomp,
+        groove: theme.groove,
+      });
+      expect(melodicSignatures.has(sig), `L${levelId} unique musical signature`).toBe(false);
+      melodicSignatures.add(sig);
+    }
+
+    // Iconic level-specific genre & instrumentation checks
+    expect(getLevelMusicTheme(25).groove).toBe('samba');
+    expect(getLevelMusicTheme(25).lead).toBe('steelpan');
+    expect(getLevelMusicTheme(25).accomp).toBe('samba_bass');
+
+    expect(getLevelMusicTheme(24).groove).toBe('jazz_swing');
+    expect(getLevelMusicTheme(24).lead).toBe('brass');
+    expect(getLevelMusicTheme(24).accomp).toBe('walking_bass');
+
+    expect(getLevelMusicTheme(6).lead).toBe('organ');
+    expect(getLevelMusicTheme(6).groove).toBe('eerie_pulse');
+
+    expect(getLevelMusicTheme(17).groove).toBe('stadium_rock');
+    expect(getLevelMusicTheme(17).lead).toBe('brass');
+
+    expect(getLevelMusicTheme(21).lead).toBe('shehnai');
+    expect(getLevelMusicTheme(21).groove).toBe('dholak');
+  });
+
+  it('synthesizes level-specific background music across all 25 levels and respects musicVolume=0', () => {
+    const { engine, ctx } = createMockedAudioEngine();
+    engine.updateSettings({
+      musicVolume: 0.55,
+      sfxVolume: 0,
+      muted: false,
+    });
+
+    const outdoorEnv: FootstepEnvironment = {
+      surface: 'dirt',
+      indoors: false,
+      echoLevel: 0,
+    };
+
+    try {
+      for (let levelId = 1; levelId <= 25; levelId++) {
+        engine.setActiveLevel(levelId);
+        expect(engine.getActiveMusicTheme().levelId).toBe(levelId);
+
+        ctx.resetCounters();
+        // Step through ~2.4 seconds of gameplay so lead, accompaniment, and percussion grooves all fire
+        for (let tick = 0; tick < 16; tick++) {
+          ctx.currentTime += 0.15;
+          engine.update(0.15, 'playing', 0, 0, 'idle', 0, 0, outdoorEnv);
+        }
+
+        expect(
+          ctx.oscillatorsCreated + ctx.bufferSourcesCreated,
+          `Level ${levelId} (${engine.getActiveMusicTheme().title}) should synthesize music`,
+        ).toBeGreaterThan(0);
+      }
+
+      // With musicVolume=0 and sfxVolume=0, no music nodes should be spawned
+      engine.setActiveLevel(25);
+      engine.updateSettings({ musicVolume: 0, sfxVolume: 0, muted: false });
+      ctx.resetCounters();
+      for (let tick = 0; tick < 12; tick++) {
+        ctx.currentTime += 0.15;
+        engine.update(0.15, 'playing', 0, 0, 'idle', 0, 0, outdoorEnv);
+      }
+      expect(ctx.oscillatorsCreated + ctx.bufferSourcesCreated).toBe(0);
+    } finally {
       engine.dispose();
     }
   });

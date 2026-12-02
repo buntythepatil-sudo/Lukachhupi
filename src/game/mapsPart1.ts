@@ -812,9 +812,10 @@ export function buildSchoolCampusMap(
   ctx.circles.push({ x: -9.5, z: -6.8, radius: 1.32, blocksSight: false });
 
   // Courtyard Cast-Iron Village Hand Pump & Clay Water Matkas (South-West Shade Area)
-  const schoolPump = buildHandPump(-11.4, 13.8, 0.35);
+  const schoolPump = buildHandPump(-11.4, 13.8, 0.35, 'School Hand Pump');
   ctx.group.add(schoolPump.group);
   ctx.circles.push(schoolPump.collider);
+  ctx.handPumps.push(schoolPump.interactive);
   ctx.hidingSpots.push({
     x: -12.8,
     z: 14.5,
@@ -987,6 +988,7 @@ export function buildSchoolCampusMap(
     houseInteriors: ctx.houseInteriors,
     pondWater: null,
     templeBells,
+    handPumps: ctx.handPumps,
     seats: ctx.seats,
     minimapLayout: {
       worldRadius: 42.5,

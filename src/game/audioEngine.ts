@@ -6,6 +6,13 @@ import {
   REMOTE_FOOTSTEP_MAX_DISTANCE,
 } from './footstepSurface';
 import { AudioSettings, CharacterAnimState, GamePhase } from './types';
+import {
+  AccompStyle,
+  getLevelMusicTheme,
+  LeadInstrument,
+  LevelMusicTheme,
+  PercussionGroove,
+} from './levelMusicThemes';
 
 export function createDefaultAudioSettings(): AudioSettings {
   return {
@@ -31,19 +38,7 @@ const BICYCLES = [
   { x: 16.8, z: 7.4 },
 ];
 
-// Nostalgic Raag Bhupali / evening village pentatonic frequencies (D major pentatonic)
-// D4, E4, F#4, A4, B4, D5, E5, F#5
-const BHUPALI_SCALE = [
-  293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99,
-];
-
-// Gentle nostalgic village bansuri phrases (scale indices, -1 = rest)
-const BANSURI_PHRASES: number[][] = [
-  [0, 1, 2, 3, -1, 4, 3, 2, 1, 0, -1, -1],
-  [2, 3, 4, 5, -1, 4, 3, 2, 3, -1, 1, 0],
-  [5, 4, 3, 2, -1, 1, 2, 3, 2, 1, 0, -1],
-  [3, 4, 5, 6, 5, -1, 4, 3, 2, 1, 0, -1],
-];
+// Per-level musical scales, melodies, instruments & percussion grooves live in levelMusicThemes.ts
 
 function nearestDist(
   px: number,
@@ -84,7 +79,11 @@ export class VillageAudioEngine {
   private pinkNoise: AudioBuffer | null = null;
 
   private droneNodes: Array<{ stop: () => void }> = [];
+  private droneOscs: OscillatorNode[] = [];
+  private droneMasterGain: GainNode | null = null;
+  private droneFilterNode: BiquadFilterNode | null = null;
   private cricketBedNodes: Array<{ stop: () => void }> = [];
+  private cricketBedGain: GainNode | null = null;
 
   private settings: AudioSettings = createDefaultAudioSettings();
   private onSettingsChanged?: (settings: AudioSettings) => void;
@@ -146,7 +145,16 @@ export class VillageAudioEngine {
   }
 
   public setActiveLevel(levelId: number): void {
+    const levelChanged = this.activeLevelId !== levelId;
     this.activeLevelId = levelId;
+    if (levelChanged) {
+      this.musicPhraseIdx = 0;
+      this.musicNoteIdx = 0;
+      this.tablaStep = 0;
+      this.musicBeatTimer = 0.08;
+    }
+    this.retuneMusicBedForLevel(levelId);
+
     if (levelId === 2) {
       this.schoolBellTimer = 8.5 + Math.random() * 6.0;
       this.schoolChatterTimer = 2.4 + Math.random() * 2.5;
@@ -181,17 +189,17 @@ export class VillageAudioEngine {
     } else if (levelId === 15) {
       this.orchardWindTimer = 2.0 + Math.random() * 2.4;
       this.birdTimer = 3.2 + Math.random() * 3.5;
-    } else if (levelId === 16 || levelId === 24 || levelId === 25) {
-      // Waterfront monuments & Rio coast: waves/river breeze, coastal birds & tourist chatter
+    } else if (levelId === 16 || levelId === 18 || levelId === 24 || levelId === 25) {
+      // Iconic outdoor monuments & waterfronts (Statue of Unity, India Gate, Liberty, Rio): breeze, birds & tourist chatter
       this.riverFlowTimer = 1.0 + Math.random() * 1.4;
       this.birdTimer = 1.4 + Math.random() * 2.0;
-      this.marketChatterTimer = 2.8 + Math.random() * 3.0;
+      this.marketChatterTimer = 2.6 + Math.random() * 2.8;
     } else if (levelId === 17) {
       // Cricket Stadium: crowd swell, cheers & stadium PA chime announcements
       this.marketChatterTimer = 1.2 + Math.random() * 1.8;
       this.stationChimeTimer = 6.5 + Math.random() * 5.0;
-    } else if (levelId === 18 || levelId === 19 || levelId === 22 || levelId === 23) {
-      // Shopping Malls, International Airport & Hypermarket: concourse buzz & soft PA/scanner chimes
+    } else if (levelId === 19 || levelId === 22 || levelId === 23) {
+      // International Airport, Hypermarket & Luxury Mall: concourse buzz & soft PA/scanner chimes
       this.marketChatterTimer = 2.0 + Math.random() * 2.4;
       this.stationChimeTimer = 8.0 + Math.random() * 7.0;
       this.marketClinkTimer = 3.2 + Math.random() * 3.6;
@@ -201,9 +209,41 @@ export class VillageAudioEngine {
       this.schoolBellTimer = 14.0 + Math.random() * 10.0;
       this.birdTimer = 2.0 + Math.random() * 2.6;
     } else if (levelId === 21) {
-      // Indian Marriage Celebration: festive wedding music, dholak rhythm & celebration chatter
+      // Indian Marriage Celebration: lively celebration chatter & baraat ambience
       this.marketChatterTimer = 1.8 + Math.random() * 2.2;
-      this.stationChimeTimer = 2.2 + Math.random() * 2.0;
+      this.stationChimeTimer = 8.0 + Math.random() * 6.0;
+    }
+  }
+
+  public getActiveMusicTheme(): LevelMusicTheme {
+    return getLevelMusicTheme(this.activeLevelId);
+  }
+
+  private retuneMusicBedForLevel(levelId: number): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const theme = getLevelMusicTheme(levelId);
+
+    if (this.droneMasterGain) {
+      this.droneMasterGain.gain.setTargetAtTime(theme.droneGain, now, 0.12);
+    }
+    if (this.droneFilterNode) {
+      this.droneFilterNode.frequency.setTargetAtTime(theme.droneCutoff, now, 0.12);
+    }
+    for (let i = 0; i < this.droneOscs.length && i < theme.droneFreqs.length; i++) {
+      this.droneOscs[i].frequency.setTargetAtTime(theme.droneFreqs[i], now, 0.12);
+    }
+    if (this.cricketBedGain) {
+      const hasRuralCrickets =
+        levelId === 1 ||
+        levelId === 3 ||
+        levelId === 6 ||
+        levelId === 7 ||
+        levelId === 8 ||
+        levelId === 10 ||
+        levelId === 11 ||
+        levelId === 14;
+      this.cricketBedGain.gain.setTargetAtTime(hasRuralCrickets ? 0.018 : 0.0001, now, 0.15);
     }
   }
 
@@ -425,22 +465,27 @@ export class VillageAudioEngine {
   }
 
   // ---------------------------------------------------------------------------
-  // Continuous Background Beds (Tanpura Drone + Gentle Late-Afternoon Crickets)
+  // Continuous Background Beds (Key-Adaptive Harmonic Drone + Rural Crickets)
   // ---------------------------------------------------------------------------
   private startTanpuraDrone(ctx: AudioContext, dest: AudioNode): void {
+    const theme = getLevelMusicTheme(this.activeLevelId);
     const droneGain = ctx.createGain();
-    droneGain.gain.value = 0.16;
+    droneGain.gain.value = theme.droneGain;
 
     const droneFilter = ctx.createBiquadFilter();
     droneFilter.type = 'lowpass';
-    droneFilter.frequency.value = 460;
+    droneFilter.frequency.value = theme.droneCutoff;
     droneFilter.Q.value = 1.1;
 
     droneFilter.connect(droneGain);
     droneGain.connect(dest);
 
-    // Classic Indian Tanpura Sa - Pa - Sa (D2, A2, D3) with slow organic breathing LFO
-    const freqs = [73.42, 110.0, 146.83];
+    this.droneMasterGain = droneGain;
+    this.droneFilterNode = droneFilter;
+    this.droneOscs = [];
+
+    // 3-voice harmonic drone/pad dynamically retuned per level
+    const freqs = theme.droneFreqs;
     for (let i = 0; i < freqs.length; i++) {
       const osc = ctx.createOscillator();
       osc.type = i === 0 ? 'sawtooth' : 'triangle';
@@ -462,6 +507,7 @@ export class VillageAudioEngine {
 
       osc.start();
       lfo.start();
+      this.droneOscs.push(osc);
       this.droneNodes.push(osc, lfo);
     }
   }
@@ -478,14 +524,24 @@ export class VillageAudioEngine {
     bp.Q.value = 12;
 
     const gain = ctx.createGain();
-    gain.gain.value = 0.018;
+    const hasRuralCrickets =
+      this.activeLevelId === 1 ||
+      this.activeLevelId === 3 ||
+      this.activeLevelId === 6 ||
+      this.activeLevelId === 7 ||
+      this.activeLevelId === 8 ||
+      this.activeLevelId === 10 ||
+      this.activeLevelId === 11 ||
+      this.activeLevelId === 14;
+    gain.gain.value = hasRuralCrickets ? 0.018 : 0.0001;
+    this.cricketBedGain = gain;
 
     // Gentle rhythmic cricket shimmer pulse
     const lfo = ctx.createOscillator();
     lfo.type = 'sine';
     lfo.frequency.value = 5.4;
     const lfoDepth = ctx.createGain();
-    lfoDepth.gain.value = 0.008;
+    lfoDepth.gain.value = 0.006;
 
     lfo.connect(lfoDepth);
     lfoDepth.connect(gain.gain);
@@ -529,7 +585,6 @@ export class VillageAudioEngine {
 
     if (phase === 'playing') {
       const isModernIndoor =
-        this.activeLevelId === 18 ||
         this.activeLevelId === 19 ||
         this.activeLevelId === 22 ||
         this.activeLevelId === 23;
@@ -575,7 +630,7 @@ export class VillageAudioEngine {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Soft Nostalgic 1990s Indian Village Background Music
+  // 5. Bespoke 25-Level Procedural Soundtrack Sequencer & Synthesizer
   // ---------------------------------------------------------------------------
   private updateBackgroundMusic(dt: number, phase: GamePhase): void {
     if (this.settings.musicVolume <= 0.001) return;
@@ -583,62 +638,108 @@ export class VillageAudioEngine {
     this.musicBeatTimer -= dt;
     if (this.musicBeatTimer > 0) return;
 
-    const beatLen = phase === 'playing' ? 0.54 : 0.68;
+    const theme = getLevelMusicTheme(this.activeLevelId);
+    const baseBeat = phase === 'playing' ? theme.playBeatSec : theme.menuBeatSec;
+    const swingFactor =
+      theme.swing > 0 ? (this.tablaStep % 2 === 0 ? 1 + theme.swing : 1 - theme.swing) : 1;
+    const beatLen = Math.max(0.14, baseBeat * swingFactor);
     this.musicBeatTimer = beatLen;
 
-    const phrase = BANSURI_PHRASES[this.musicPhraseIdx];
-    const noteIndex = phrase[this.musicNoteIdx];
+    const phraseIdx = this.musicPhraseIdx % theme.phrases.length;
+    const phrase = theme.phrases[phraseIdx];
+    const noteIdx = this.musicNoteIdx % phrase.length;
+    const scaleIndex = phrase[noteIdx];
+    const phaseGain = phase === 'playing' ? 1.0 : 0.72;
 
-    if (noteIndex >= 0) {
-      const freq = BHUPALI_SCALE[noteIndex];
-      const nextNote = phrase[(this.musicNoteIdx + 1) % phrase.length];
-      const duration = nextNote === -1 ? beatLen * 1.85 : beatLen * 0.92;
-      this.playBansuriNote(freq, duration, phase === 'playing' ? 0.22 : 0.17);
+    // 1. Lead melody note using this level's signature instrument timbre
+    if (scaleIndex >= 0 && scaleIndex < theme.scale.length) {
+      const freq = theme.scale[scaleIndex];
+      const nextNote = phrase[(noteIdx + 1) % phrase.length];
+      const duration = nextNote === -1 ? beatLen * 1.75 : beatLen * 0.9;
+      this.playLeadNote(
+        theme.lead,
+        freq,
+        duration,
+        theme.leadVolume * phaseGain,
+        theme.reverbSend,
+      );
     }
 
-    // Delicate plucked santoor harmonic accent every 3 beats
-    if (this.tablaStep % 3 === 0) {
-      const chordIdx = (this.musicPhraseIdx + this.tablaStep) % 5;
-      this.playSantoorPluck(BHUPALI_SCALE[chordIdx] * 0.5, 0.085);
-    }
+    // 2. Harmonic / bass accompaniment tailored to the level's genre
+    this.playAccompStep(theme, this.tablaStep, beatLen, theme.accompVolume * phaseGain);
 
-    // Gentle mellow village tabla groove (very soft on menu, livelier during active play)
-    const cycle = this.tablaStep % 8;
-    if (phase === 'playing') {
-      if (cycle === 0) {
-        this.playSoftTabla(true, 0.16); // Dha (bayan)
-      } else if (cycle === 2 || cycle === 6) {
-        this.playSoftTabla(false, 0.08); // Tin (dayan)
-      } else if (cycle === 4) {
-        this.playSoftTabla(true, 0.11); // Soft low beat
-      }
-    } else if (phase === 'start') {
-      if (cycle === 0) {
-        this.playSoftTabla(true, 0.065);
-      } else if (cycle === 4) {
-        this.playSoftTabla(false, 0.04);
-      }
+    // 3. Signature percussion groove (softer on start/preview, energetic during active play)
+    const grooveScale = phase === 'playing' ? 1.0 : phase === 'start' ? 0.52 : 0.3;
+    if (grooveScale > 0.05) {
+      this.playGrooveStep(theme.groove, this.tablaStep, theme.grooveVolume * grooveScale);
     }
 
     this.tablaStep++;
-    this.musicNoteIdx++;
+    this.musicNoteIdx = noteIdx + 1;
     if (this.musicNoteIdx >= phrase.length) {
       this.musicNoteIdx = 0;
-      this.musicPhraseIdx = (this.musicPhraseIdx + 1) % BANSURI_PHRASES.length;
+      this.musicPhraseIdx = (phraseIdx + 1) % theme.phrases.length;
     }
   }
 
-  private playBansuriNote(freq: number, duration: number, volume: number): void {
+  private sendToMusicEcho(node: AudioNode, amount: number): void {
+    if (!this.ctx || !this.delayNode || amount <= 0.01) return;
+    const send = this.ctx.createGain();
+    send.gain.value = amount;
+    node.connect(send);
+    send.connect(this.delayNode);
+  }
+
+  private playLeadNote(
+    instrument: LeadInstrument,
+    freq: number,
+    duration: number,
+    volume: number,
+    reverbSend: number,
+  ): void {
+    switch (instrument) {
+      case 'bansuri':
+        this.playBansuriNote(freq, duration, volume, reverbSend);
+        break;
+      case 'shehnai':
+        this.playShehnaiNote(freq, duration, volume, reverbSend);
+        break;
+      case 'sitar':
+        this.playSitarNote(freq, duration, volume, reverbSend);
+        break;
+      case 'santoor':
+        this.playSantoorPluck(freq, volume * 0.95);
+        break;
+      case 'brass':
+        this.playBrassNote(freq, duration, volume, reverbSend);
+        break;
+      case 'steelpan':
+        this.playSteelpanNote(freq, duration, volume, reverbSend);
+        break;
+      case 'epiano':
+        this.playEPianoNote(freq, duration, volume, reverbSend);
+        break;
+      case 'organ':
+        this.playGothicOrganNote(freq, duration, volume, reverbSend);
+        break;
+      case 'accordion':
+        this.playAccordionNote(freq, duration, volume, reverbSend);
+        break;
+      case 'bellchime':
+        this.playBellChimeNote(freq, duration, volume, reverbSend);
+        break;
+    }
+  }
+
+  private playBansuriNote(freq: number, duration: number, volume: number, reverbSend = 0.35): void {
     if (!this.ctx || !this.musicGain) return;
     const now = this.ctx.currentTime;
 
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
-    // Subtle Indian bansuri meend (pitch glide into the note)
     osc.frequency.setValueAtTime(freq * 0.975, now);
     osc.frequency.exponentialRampToValueAtTime(freq, now + 0.09);
 
-    // Gentle bamboo flute vibrato
     const vib = this.ctx.createOscillator();
     vib.type = 'sine';
     vib.frequency.value = 5.1;
@@ -648,7 +749,6 @@ export class VillageAudioEngine {
     vib.connect(vibGain);
     vibGain.connect(osc.frequency);
 
-    // Soft 2nd harmonic for warm bamboo timbre
     const overtone = this.ctx.createOscillator();
     overtone.type = 'triangle';
     overtone.frequency.setValueAtTime(freq * 2, now);
@@ -665,14 +765,8 @@ export class VillageAudioEngine {
     overtone.connect(overtoneGain);
     overtoneGain.connect(env);
     env.connect(this.musicGain);
-    if (this.delayNode) {
-      const send = this.ctx.createGain();
-      send.gain.value = 0.35;
-      env.connect(send);
-      send.connect(this.delayNode);
-    }
+    this.sendToMusicEcho(env, reverbSend);
 
-    // Subtle breath air puff
     if (this.pinkNoise) {
       const breath = this.ctx.createBufferSource();
       breath.buffer = this.pinkNoise;
@@ -698,6 +792,695 @@ export class VillageAudioEngine {
     osc.stop(stopAt);
     overtone.stop(stopAt);
     vib.stop(stopAt);
+  }
+
+  /** Festive Indian double-reed Shehnai with nasal bandpass formant & joyful grace scoop */
+  private playShehnaiNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq * 0.94, now);
+    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
+
+    const vib = this.ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.value = 6.4;
+    const vibGain = this.ctx.createGain();
+    vibGain.gain.value = freq * 0.012;
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(Math.min(2600, freq * 2.15), now);
+    formant.Q.value = 2.6;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume * 0.9, now + 0.03);
+    env.gain.setValueAtTime(volume * 0.72, now + duration * 0.7);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.08);
+
+    osc.connect(formant);
+    formant.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    osc.start(now);
+    vib.start(now);
+    osc.stop(now + duration + 0.1);
+    vib.stop(now + duration + 0.1);
+  }
+
+  /** Plucked resonant Indian Sitar with metallic jawari buzz and meend pitch bend */
+  private playSitarNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq * 0.982, now);
+    osc.frequency.exponentialRampToValueAtTime(freq, now + 0.06);
+
+    const symp = this.ctx.createOscillator();
+    symp.type = 'triangle';
+    symp.frequency.setValueAtTime(freq * 2.0, now);
+    const sympGain = this.ctx.createGain();
+    sympGain.gain.value = 0.22;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(Math.min(3400, freq * 3.8), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 1.35), now + duration + 0.25);
+    filter.Q.value = 2.4;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.45, duration + 0.28));
+
+    osc.connect(filter);
+    symp.connect(sympGain);
+    sympGain.connect(filter);
+    filter.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    osc.start(now);
+    symp.start(now);
+    const stopAt = now + Math.max(0.5, duration + 0.32);
+    osc.stop(stopAt);
+    symp.stop(stopAt);
+  }
+
+  /** Warm celebratory Brass / Trumpet horn section (NYC Jazz, Stadium, Monumental Anthems) */
+  private playBrassNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const oscA = this.ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(freq, now);
+    const oscB = this.ctx.createOscillator();
+    oscB.type = 'sawtooth';
+    oscB.frequency.setValueAtTime(freq * 1.004, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(freq * 1.6, now);
+    lp.frequency.linearRampToValueAtTime(Math.min(3200, freq * 4.4), now + 0.065);
+    lp.frequency.exponentialRampToValueAtTime(freq * 2.1, now + duration + 0.08);
+    lp.Q.value = 1.4;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume * 0.72, now + 0.045);
+    env.gain.setValueAtTime(volume * 0.58, now + duration * 0.75);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.1);
+
+    oscA.connect(lp);
+    oscB.connect(lp);
+    lp.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + duration + 0.12);
+    oscB.stop(now + duration + 0.12);
+  }
+
+  /** Sunny Tropical Steelpan / Carnival Marimba (Rio de Janeiro Carnival & Lighthouse Cove!) */
+  private playSteelpanNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const body = this.ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(freq, now);
+
+    const oct = this.ctx.createOscillator();
+    oct.type = 'sine';
+    oct.frequency.setValueAtTime(freq * 2.0, now);
+    const octGain = this.ctx.createGain();
+    octGain.gain.setValueAtTime(0.42, now);
+    octGain.gain.exponentialRampToValueAtTime(0.04, now + 0.2);
+
+    const ping = this.ctx.createOscillator();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(freq * 3.0, now);
+    const pingGain = this.ctx.createGain();
+    pingGain.gain.setValueAtTime(0.18, now);
+    pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.32, duration + 0.18));
+
+    body.connect(env);
+    oct.connect(octGain);
+    octGain.connect(env);
+    ping.connect(pingGain);
+    pingGain.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    const stopAt = now + Math.max(0.36, duration + 0.22);
+    body.start(now);
+    oct.start(now);
+    ping.start(now);
+    body.stop(stopAt);
+    oct.stop(stopAt);
+    ping.stop(stopAt);
+  }
+
+  /** Warm Rhodes Electric Piano (Airport, University Lo-Fi, Hypermarket & Luxury Mall) */
+  private playEPianoNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const body = this.ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(freq, now);
+
+    const tine = this.ctx.createOscillator();
+    tine.type = 'triangle';
+    tine.frequency.setValueAtTime(freq * 2.0, now);
+    const tineGain = this.ctx.createGain();
+    tineGain.gain.setValueAtTime(0.28, now);
+    tineGain.gain.exponentialRampToValueAtTime(0.02, now + 0.16);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.014);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.42, duration + 0.25));
+
+    body.connect(env);
+    tine.connect(tineGain);
+    tineGain.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    const stopAt = now + Math.max(0.46, duration + 0.28);
+    body.start(now);
+    tine.start(now);
+    body.stop(stopAt);
+    tine.stop(stopAt);
+  }
+
+  /** Haunting Gothic Pipe Organ / Spooky Harmonium (Level 6 Haunted Haveli) */
+  private playGothicOrganNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const f1 = this.ctx.createOscillator();
+    f1.type = 'triangle';
+    f1.frequency.setValueAtTime(freq, now);
+    const f2 = this.ctx.createOscillator();
+    f2.type = 'sawtooth';
+    f2.frequency.setValueAtTime(freq * 0.5, now);
+    const f2Gain = this.ctx.createGain();
+    f2Gain.gain.value = 0.35;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(1400, freq * 2.5);
+
+    const trem = this.ctx.createOscillator();
+    trem.type = 'sine';
+    trem.frequency.value = 4.2;
+    const tremGain = this.ctx.createGain();
+    tremGain.gain.value = volume * 0.16;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume * 0.8, now + 0.08);
+    env.gain.setValueAtTime(volume * 0.68, now + duration * 0.72);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.25);
+
+    trem.connect(tremGain);
+    tremGain.connect(env.gain);
+    f1.connect(lp);
+    f2.connect(f2Gain);
+    f2Gain.connect(lp);
+    lp.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    const stopAt = now + duration + 0.28;
+    f1.start(now);
+    f2.start(now);
+    trem.start(now);
+    f1.stop(stopAt);
+    f2.stop(stopAt);
+    trem.stop(stopAt);
+  }
+
+  /** Charming Musette Accordion / Harmonium (Railway Colony, Shimla Toy Town, Grand Mela) */
+  private playAccordionNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const reedA = this.ctx.createOscillator();
+    reedA.type = 'sawtooth';
+    reedA.frequency.setValueAtTime(freq * 0.996, now);
+    const reedB = this.ctx.createOscillator();
+    reedB.type = 'triangle';
+    reedB.frequency.setValueAtTime(freq * 1.005, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(2200, freq * 3.1);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume * 0.78, now + 0.032);
+    env.gain.setValueAtTime(volume * 0.64, now + duration * 0.75);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.09);
+
+    reedA.connect(lp);
+    reedB.connect(lp);
+    lp.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    reedA.start(now);
+    reedB.start(now);
+    reedA.stop(now + duration + 0.11);
+    reedB.stop(now + duration + 0.11);
+  }
+
+  /** Crystalline Glockenspiel / Himalayan Singing Bells (School Campus & Himalayan Snow Hamlet) */
+  private playBellChimeNote(freq: number, duration: number, volume: number, reverbSend: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+
+    const chime = this.ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(freq * 2.756, now);
+    const chimeGain = this.ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.22, now);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    const tail = Math.max(0.55, duration + 0.45);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + tail);
+
+    osc.connect(env);
+    chime.connect(chimeGain);
+    chimeGain.connect(env);
+    env.connect(this.musicGain);
+    this.sendToMusicEcho(env, reverbSend);
+
+    osc.start(now);
+    chime.start(now);
+    osc.stop(now + tail + 0.05);
+    chime.stop(now + tail + 0.05);
+  }
+
+  private playAccompStep(
+    theme: LevelMusicTheme,
+    step: number,
+    beatLen: number,
+    volume: number,
+  ): void {
+    const bassScaleIdx = theme.bassPattern[Math.floor(step / 2) % theme.bassPattern.length];
+    const baseFreq = theme.scale[bassScaleIdx % theme.scale.length] * 0.5;
+    const lowBassFreq = baseFreq > 155 ? baseFreq * 0.5 : baseFreq;
+    const style: AccompStyle = theme.accomp;
+
+    switch (style) {
+      case 'santoor':
+        if (step % 3 === 0) {
+          const idx = (this.musicPhraseIdx + step) % Math.min(5, theme.scale.length);
+          this.playSantoorPluck(theme.scale[idx] * 0.5, volume);
+        }
+        break;
+      case 'tanpura_pluck':
+        if (step % 2 === 0) {
+          const idx = step % 4 === 0 ? 0 : Math.min(4, theme.scale.length - 1);
+          this.playSantoorPluck(theme.scale[idx] * 0.5, volume * 0.92);
+        }
+        break;
+      case 'walking_bass':
+        if (step % 2 === 0) {
+          const walkIdx = theme.bassPattern[(step / 2) % theme.bassPattern.length];
+          const wf = theme.scale[walkIdx % theme.scale.length] * 0.25;
+          this.playBassPluck(wf < 55 ? wf * 2 : wf, beatLen * 1.85, volume * 1.25);
+        }
+        break;
+      case 'samba_bass': {
+        // Syncopated Brazilian samba bass + occasional joyful carnival brass chord stabs!
+        const c = step % 8;
+        if (c === 0 || c === 3 || c === 4 || c === 6) {
+          const bf = c === 4 ? lowBassFreq * 1.5 : lowBassFreq;
+          this.playBassPluck(bf, beatLen * 1.35, volume * (c === 0 || c === 4 ? 1.3 : 0.95));
+        }
+        if (step % 16 === 0 || step % 16 === 6) {
+          const root = theme.scale[0];
+          const third = theme.scale[2];
+          const fifth = theme.scale[4];
+          this.playChordStab([root, third, fifth], beatLen * 1.2, volume * 0.65, true);
+        }
+        break;
+      }
+      case 'plucked_guitar':
+        if (step % 2 === 0) {
+          const chordRoot = theme.scale[bassScaleIdx % theme.scale.length] * 0.5;
+          this.playSantoorPluck(chordRoot, volume * 0.9);
+          if (step % 4 === 2) {
+            this.playSantoorPluck(chordRoot * 1.25, volume * 0.65);
+          }
+        }
+        break;
+      case 'accordion_oompah':
+        if (step % 2 === 0) {
+          this.playBassPluck(lowBassFreq, beatLen * 1.2, volume * 1.15);
+        } else {
+          this.playChordStab(
+            [theme.scale[0] * 0.5, theme.scale[2] * 0.5, theme.scale[4] * 0.5],
+            beatLen * 0.7,
+            volume * 0.55,
+            false,
+          );
+        }
+        break;
+      case 'cello_drone':
+        if (step % 4 === 0) {
+          this.playWarmPadChord([lowBassFreq, lowBassFreq * 1.5], beatLen * 3.8, volume * 0.9);
+        }
+        break;
+      case 'sub_pad':
+        if (step % 6 === 0) {
+          this.playWarmPadChord(
+            [lowBassFreq, theme.scale[2] * 0.5, theme.scale[4] * 0.5],
+            beatLen * 5.2,
+            volume * 0.85,
+          );
+        }
+        break;
+      case 'synth_chords':
+        if (step % 4 === 0 || step % 8 === 6) {
+          const r = theme.scale[bassScaleIdx % theme.scale.length] * 0.5;
+          this.playChordStab([r, r * 1.25, r * 1.5], beatLen * 1.9, volume * 0.65, false);
+        }
+        break;
+      case 'brass_stabs':
+        if (step % 4 === 0 || step % 8 === 6) {
+          const r = theme.scale[bassScaleIdx % theme.scale.length] * 0.5;
+          this.playBassPluck(lowBassFreq, beatLen * 1.4, volume * 1.15);
+          this.playChordStab([r, r * 1.25, r * 1.5], beatLen * 1.1, volume * 0.68, true);
+        }
+        break;
+    }
+  }
+
+  private playBassPluck(freq: number, duration: number, volume: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(Math.max(48, freq), now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(160, now + duration);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.08);
+
+    osc.connect(lp);
+    lp.connect(env);
+    env.connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.1);
+  }
+
+  private playChordStab(
+    freqs: number[],
+    duration: number,
+    volume: number,
+    brassy: boolean,
+  ): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(brassy ? 1850 : 1250, now);
+    lp.frequency.exponentialRampToValueAtTime(brassy ? 750 : 520, now + duration);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + (brassy ? 0.025 : 0.04));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.08);
+
+    lp.connect(env);
+    env.connect(this.musicGain);
+
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = brassy ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], now);
+      osc.connect(lp);
+      osc.start(now);
+      osc.stop(now + duration + 0.1);
+    }
+  }
+
+  private playWarmPadChord(freqs: number[], duration: number, volume: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 680;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume * 0.65, now + Math.min(0.4, duration * 0.35));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration + 0.2);
+
+    lp.connect(env);
+    env.connect(this.musicGain);
+
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], now);
+      osc.connect(lp);
+      osc.start(now);
+      osc.stop(now + duration + 0.25);
+    }
+  }
+
+  private playGrooveStep(groove: PercussionGroove, step: number, volume: number): void {
+    const c8 = step % 8;
+    const c16 = step % 16;
+
+    switch (groove) {
+      case 'tabla':
+        if (c8 === 0) this.playSoftTabla(true, volume);
+        else if (c8 === 2 || c8 === 6) this.playSoftTabla(false, volume * 0.55);
+        else if (c8 === 4) this.playSoftTabla(true, volume * 0.72);
+        break;
+
+      case 'dholak':
+        // Energetic Indian folk Dholak + sparkling ghungroo/manjira shimmer
+        if (c8 === 0 || c8 === 3 || c8 === 4) {
+          this.playDrumHit(145, 72, 0.18, volume * (c8 === 0 ? 1.0 : 0.78));
+        }
+        if (c8 === 2 || c8 === 5 || c8 === 6 || c8 === 7) {
+          this.playDrumHit(410, 310, 0.08, volume * 0.55);
+        }
+        if (c8 % 2 === 1) {
+          this.playNoisePerc(6800, 3.0, 0.045, volume * 0.24);
+        }
+        break;
+
+      case 'samba':
+        // RIO DE JANEIRO CARNIVAL BATUCADA: Surdo bass + Agogo twin bells + Caixa snare + Ganza shaker!
+        // 1. Surdo bass drum (muffled beat 0/8, booming open accent on beat 4/12 + pickup 15)
+        if (c16 === 0 || c16 === 8) {
+          this.playDrumHit(96, 56, 0.18, volume * 0.85);
+        } else if (c16 === 4 || c16 === 12) {
+          this.playDrumHit(124, 68, 0.24, volume * 1.15);
+        } else if (c16 === 15) {
+          this.playDrumHit(110, 64, 0.12, volume * 0.65);
+        }
+        // 2. Classic Brazilian Agogô twin metallic bells (high/low syncopated carnival pattern)
+        if (c16 === 0 || c16 === 3 || c16 === 6 || c16 === 10 || c16 === 12) {
+          const isHigh = c16 === 0 || c16 === 6 || c16 === 12;
+          this.playAgogoBell(isHigh ? 920 : 690, volume * 0.42);
+        }
+        // 3. Crisp Caixa snare accents & continuous Ganzá shaker
+        if (c16 === 2 || c16 === 5 || c16 === 10 || c16 === 14) {
+          this.playNoisePerc(2600, 1.4, 0.06, volume * 0.46);
+        } else {
+          this.playNoisePerc(7200, 2.2, 0.035, volume * 0.22);
+        }
+        break;
+
+      case 'jazz_swing':
+        // NYC Swing Jazz: shimmering ride cymbal spang-a-lang + cross-stick on 2 & 4 + soft kick
+        if (c8 === 0 || c8 === 2 || c8 === 3 || c8 === 4 || c8 === 6 || c8 === 7) {
+          this.playNoisePerc(6200, 2.8, 0.075, volume * (c8 % 2 === 0 ? 0.34 : 0.22));
+        }
+        if (c8 === 2 || c8 === 6) {
+          this.playAgogoBell(760, volume * 0.24); // woody rim click
+        }
+        if (c8 === 0 || c8 === 4) {
+          this.playDrumHit(102, 54, 0.15, volume * 0.65);
+        }
+        break;
+
+      case 'stadium_rock':
+        // Cricket Stadium Arena Stomp-Stomp-Clap groove!
+        if (c8 === 0 || c8 === 1 || c8 === 4 || c8 === 5) {
+          this.playDrumHit(135, 52, 0.17, volume * 1.12);
+        }
+        if (c8 === 2 || c8 === 6) {
+          this.playNoisePerc(1650, 0.9, 0.11, volume * 0.72); // stadium handclap
+        }
+        this.playNoisePerc(7800, 2.5, 0.035, volume * 0.22);
+        break;
+
+      case 'marching_band':
+        // Ceremonial Parade Snare Cadence & Kettle Timpani
+        if (c8 === 0 || c8 === 4) {
+          this.playDrumHit(115, 72, 0.24, volume * 0.95);
+        }
+        if (c8 === 0 || c8 === 2 || c8 === 3 || c8 === 4 || c8 === 6) {
+          this.playNoisePerc(2400, 1.2, 0.075, volume * (c8 === 2 || c8 === 6 ? 0.55 : 0.32));
+        }
+        break;
+
+      case 'train_chug':
+        // Nostalgic Railway Chugga-Chugga Track Groove
+        this.playNoisePerc(
+          c8 % 2 === 0 ? 1800 : 3200,
+          1.8,
+          0.065,
+          volume * (c8 === 0 || c8 === 4 ? 0.48 : 0.26),
+        );
+        if (c8 === 0 || c8 === 4) {
+          this.playDrumHit(108, 62, 0.14, volume * 0.62);
+        }
+        break;
+
+      case 'eerie_pulse':
+        // Haunted Haveli heartbeat sub-thump & grandfather clock tick-tock
+        if (c8 === 0 || c8 === 1) {
+          this.playDrumHit(76, 42, 0.26, volume * (c8 === 0 ? 0.9 : 0.55));
+        }
+        if (c8 % 2 === 0) {
+          this.playAgogoBell(c8 % 4 === 0 ? 1120 : 940, volume * 0.16);
+        }
+        break;
+
+      case 'bossa_lounge':
+        // Smooth Bossa / Modern Mall & Airport Chill Beat
+        if (c8 === 0 || c8 === 4) {
+          this.playDrumHit(98, 52, 0.14, volume * 0.62);
+        }
+        if (c8 === 0 || c8 === 3 || c8 === 6) {
+          this.playAgogoBell(840, volume * 0.22);
+        }
+        this.playNoisePerc(7400, 2.4, 0.032, volume * 0.2);
+        break;
+
+      case 'folk_clap':
+        // Cheerful Woodblock, Handclap & Shaker
+        if (c8 === 0 || c8 === 4) {
+          this.playDrumHit(120, 68, 0.13, volume * 0.58);
+        }
+        if (c8 === 2 || c8 === 6) {
+          this.playNoisePerc(1950, 1.3, 0.07, volume * 0.42);
+        }
+        if (c8 === 1 || c8 === 5) {
+          this.playAgogoBell(980, volume * 0.22);
+        }
+        break;
+    }
+  }
+
+  private playDrumHit(startHz: number, endHz: number, dur: number, volume: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startHz, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(32, endHz), now + dur * 0.65);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.006);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(env);
+    env.connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.04);
+  }
+
+  private playAgogoBell(freq: number, volume: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    const overtone = this.ctx.createOscillator();
+    overtone.type = 'sine';
+    overtone.frequency.setValueAtTime(freq * 1.48, now);
+    const oGain = this.ctx.createGain();
+    oGain.gain.value = 0.35;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+    osc.connect(env);
+    overtone.connect(oGain);
+    oGain.connect(env);
+    env.connect(this.musicGain);
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 0.13);
+    overtone.stop(now + 0.13);
+  }
+
+  private playNoisePerc(centerHz: number, q: number, dur: number, volume: number): void {
+    if (!this.ctx || !this.musicGain || !this.whiteNoise) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.whiteNoise;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(centerHz, now);
+    bp.Q.value = q;
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(this.musicGain);
+    src.start(now, Math.random() * 0.8);
+    src.stop(now + dur + 0.02);
   }
 
   private playSantoorPluck(freq: number, volume: number): void {
@@ -1093,17 +1876,12 @@ export class VillageAudioEngine {
       }
     }
 
-    // Level 21: Indian Marriage Celebration — festive shehnai & dholak music + guest ambience
+    // Level 21: Indian Marriage Celebration — festive guest ambience (full Shaadi Baraat BGM plays on music channel)
     if (this.activeLevelId === 21) {
-      this.stationChimeTimer -= dt;
-      if (this.stationChimeTimer <= 0) {
-        this.stationChimeTimer = 4.6 + Math.random() * 3.2;
-        this.playWeddingCelebrationPhrase(0.12);
-      }
       this.marketChatterTimer -= dt;
       if (this.marketChatterTimer <= 0) {
         this.marketChatterTimer = 3.8 + Math.random() * 3.5;
-        this.playMarketChatter(0.1);
+        this.playMarketChatter(0.11);
       }
     }
 
@@ -1209,53 +1987,6 @@ export class VillageAudioEngine {
       env.connect(this.ambienceGain);
       osc.start(t0);
       osc.stop(t0 + 0.6);
-    });
-  }
-
-  /** Celebratory Indian wedding shehnai + dholak rhythm phrase for Level 21 */
-  private playWeddingCelebrationPhrase(volume: number): void {
-    if (!this.ctx || !this.ambienceGain) return;
-    const now = this.ctx.currentTime;
-    // Joyful Bhupali / Kalyan pentatonic wedding melody
-    const melody = [587.33, 659.25, 783.99, 880.0, 783.99, 659.25];
-    melody.forEach((freq, idx) => {
-      if (!this.ctx || !this.ambienceGain) return;
-      const t0 = now + idx * 0.28;
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, t0);
-
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'bandpass';
-      lp.frequency.setValueAtTime(freq * 1.8, t0);
-      lp.Q.value = 3.2;
-
-      const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.0001, t0);
-      env.gain.linearRampToValueAtTime(volume * 0.55, t0 + 0.03);
-      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.26);
-
-      osc.connect(lp);
-      lp.connect(env);
-      env.connect(this.ambienceGain);
-      osc.start(t0);
-      osc.stop(t0 + 0.28);
-
-      // Accompanying soft dholak pulse on alternating beats
-      if (idx % 2 === 0) {
-        const drum = this.ctx.createOscillator();
-        drum.type = 'sine';
-        drum.frequency.setValueAtTime(145, t0);
-        drum.frequency.exponentialRampToValueAtTime(76, t0 + 0.14);
-        const dEnv = this.ctx.createGain();
-        dEnv.gain.setValueAtTime(0.0001, t0);
-        dEnv.gain.linearRampToValueAtTime(volume * 0.75, t0 + 0.01);
-        dEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
-        drum.connect(dEnv);
-        dEnv.connect(this.ambienceGain);
-        drum.start(t0);
-        drum.stop(t0 + 0.2);
-      }
     });
   }
 
@@ -2018,6 +2749,71 @@ export class VillageAudioEngine {
         splash.start(t + 0.22);
         splash.stop(t + 0.58);
       }
+    }
+  }
+
+  /**
+   * Player-triggered cast-iron Hand Pump (Chapakal) SFX routed through sfxGain:
+   * tactile iron lever press squeak, fulcrum clank, and pressurized water stream gushing into bucket.
+   */
+  public playHandPumpUse(volume = 0.68): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const pitchJitter = 0.95 + Math.random() * 0.1;
+
+    // 1. Iron lever press squeak
+    const squeak = this.ctx.createOscillator();
+    squeak.type = 'triangle';
+    squeak.frequency.setValueAtTime(590 * pitchJitter, now);
+    squeak.frequency.exponentialRampToValueAtTime(940 * pitchJitter, now + 0.14);
+    squeak.frequency.exponentialRampToValueAtTime(520 * pitchJitter, now + 0.28);
+    const sFilter = this.ctx.createBiquadFilter();
+    sFilter.type = 'bandpass';
+    sFilter.frequency.value = 820;
+    sFilter.Q.value = 5.5;
+    const sEnv = this.ctx.createGain();
+    sEnv.gain.setValueAtTime(0.0001, now);
+    sEnv.gain.linearRampToValueAtTime(volume * 0.34, now + 0.035);
+    sEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    squeak.connect(sFilter);
+    sFilter.connect(sEnv);
+    sEnv.connect(this.sfxGain);
+    squeak.start(now);
+    squeak.stop(now + 0.3);
+
+    // 2. Heavy iron fulcrum clank at bottom of press
+    const clank = this.ctx.createOscillator();
+    clank.type = 'sine';
+    clank.frequency.setValueAtTime(255 * pitchJitter, now + 0.16);
+    clank.frequency.exponentialRampToValueAtTime(118 * pitchJitter, now + 0.28);
+    const cEnv = this.ctx.createGain();
+    cEnv.gain.setValueAtTime(0.0001, now + 0.16);
+    cEnv.gain.linearRampToValueAtTime(volume * 0.45, now + 0.175);
+    cEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    clank.connect(cEnv);
+    cEnv.connect(this.sfxGain);
+    clank.start(now + 0.16);
+    clank.stop(now + 0.32);
+
+    // 3. Pressurized water gush + bucket splash
+    if (this.whiteNoise) {
+      const gush = this.ctx.createBufferSource();
+      gush.buffer = this.whiteNoise;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(980, now + 0.15);
+      bp.frequency.exponentialRampToValueAtTime(2350, now + 0.45);
+      bp.frequency.exponentialRampToValueAtTime(1450, now + 1.05);
+      bp.Q.value = 1.35;
+      const wEnv = this.ctx.createGain();
+      wEnv.gain.setValueAtTime(0.0001, now + 0.15);
+      wEnv.gain.linearRampToValueAtTime(volume * 0.54, now + 0.24);
+      wEnv.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+      gush.connect(bp);
+      bp.connect(wEnv);
+      wEnv.connect(this.sfxGain);
+      gush.start(now + 0.15);
+      gush.stop(now + 1.18);
     }
   }
 
@@ -3659,6 +4455,9 @@ export class VillageAudioEngine {
       }
     }
     this.droneNodes = [];
+    this.droneOscs = [];
+    this.droneMasterGain = null;
+    this.droneFilterNode = null;
 
     for (const node of this.cricketBedNodes) {
       try {
@@ -3668,6 +4467,7 @@ export class VillageAudioEngine {
       }
     }
     this.cricketBedNodes = [];
+    this.cricketBedGain = null;
 
     if (this.delayFeedback) {
       this.delayFeedback.gain.value = 0;

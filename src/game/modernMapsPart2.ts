@@ -16,6 +16,7 @@ import {
   buildWalkableStairs,
   createArchitecturalMetalMaterial,
   createArchitecturalStoneMaterial,
+  createArchitecturalWallMaterial,
   createArchitecturalWoodMaterial,
   createMapContext,
   createMarbleTileMaterial,
@@ -35,10 +36,12 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  const terminalFloorMat = createMarbleTileMaterial('#e6ebf0', '#cbd3dc', 22);
+  const terminalFloorMat = createMarbleTileMaterial('#ebe3d5', '#cfc4b2', 22);
   const tarmacMat = createArchitecturalStoneMaterial('#363b43', '#292e36', 14);
-  const wallMat = createArchitecturalStoneMaterial('#eef2f6', '#d4dce4', 10);
-  const steelMat = createArchitecturalMetalMaterial('#6c7684', 0.78, 0.28);
+  const wallMat = createArchitecturalWallMaterial('#7390ad', '#54708d', 10);
+  const wallNavyBandMat = createArchitecturalWallMaterial('#1f3854', '#16293f', 10, 0.52);
+  const ceilingDeckMat = createArchitecturalWallMaterial('#eef3f8', '#d2dce6', 12);
+  const steelMat = createArchitecturalMetalMaterial('#5e6978', 0.78, 0.28);
   const blueAccentMat = new THREE.MeshStandardMaterial({ color: 0x1a4b88, roughness: 0.36, metalness: 0.18, envMapIntensity: 1.1 });
   const deskMat = createArchitecturalWoodMaterial('#394d61', '#273645', 3);
   const glassMat = createModernGlassMaterial(0x9bd7f2, 0.32);
@@ -60,9 +63,10 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
   taxiLine.position.set(0, 0.05, -42);
   ctx.group.add(taxiLine);
 
-  // Giant Panoramic Glass Curtain Wall facing Tarmac (z = -24.5) — keeps players inside terminal while showing aircraft clearly!
-  const curtainGlass = new THREE.Mesh(getBoxGeo(82, 9.2, 0.25), glassMat);
-  curtainGlass.position.set(0, 4.6, -24.5);
+  // Giant Panoramic Glass Curtain Wall facing Tarmac (z = -24.5, soaring 14.2m terminal height!)
+  const terminalH = 14.2;
+  const curtainGlass = new THREE.Mesh(getBoxGeo(82, terminalH, 0.25), glassMat);
+  curtainGlass.position.set(0, terminalH * 0.5, -24.5);
   ctx.group.add(curtainGlass);
   ctx.boxes.push({
     minX: -41,
@@ -70,12 +74,12 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     minZ: -25.1,
     maxZ: -24.0,
     minY: 0,
-    topY: 9.2,
+    topY: terminalH,
     blocksSight: false,
   });
   for (let mx = -36; mx <= 36; mx += 9) {
-    const mullion = new THREE.Mesh(getBoxGeo(0.32, 9.5, 0.45), steelMat);
-    mullion.position.set(mx, 4.75, -24.5);
+    const mullion = new THREE.Mesh(getBoxGeo(0.36, terminalH + 0.4, 0.48), steelMat);
+    mullion.position.set(mx, (terminalH + 0.4) * 0.5, -24.5);
     ctx.group.add(mullion);
   }
 
@@ -153,27 +157,49 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
   buildParkedAircraft(-18, -42, 0.14, 0x1d4ed8);
   buildParkedAircraft(20, -44, -0.18, 0xd97706);
 
-  // Curved steel terminal roof arches & skylight ceiling strips overhead (LOD detail)
-  const roofArches = markLodDetail(new THREE.Group(), 88);
+  // Soaring curved steel terminal roof arches & skylight ceiling strips overhead (14.6m height, LOD detail)
+  const roofArches = markLodDetail(new THREE.Group(), 92);
   const terminalLedMat = new THREE.MeshStandardMaterial({
     color: 0xf6fbff,
     emissive: 0xdbeeff,
     emissiveIntensity: 0.85,
     roughness: 0.2,
   });
+  // Enclosed vaulted bright acoustic ceiling deck above steel trusses so roof, walls & floor read distinctly
+  const ceilingDeck = new THREE.Mesh(getBoxGeo(82, 0.38, 62), ceilingDeckMat);
+  ceilingDeck.position.set(0, terminalH + 0.85, 6.2);
+  roofArches.add(ceilingDeck);
   for (let rz = -18; rz <= 30; rz += 12) {
-    const truss = new THREE.Mesh(getBoxGeo(80, 0.55, 0.6), steelMat);
-    truss.position.set(0, 9.6, rz);
-    const led = new THREE.Mesh(getBoxGeo(54, 0.1, 0.24), terminalLedMat);
-    led.position.set(0, 9.25, rz);
+    const truss = new THREE.Mesh(getBoxGeo(80, 0.65, 0.68), steelMat);
+    truss.position.set(0, terminalH + 0.4, rz);
+    const led = new THREE.Mesh(getBoxGeo(58, 0.12, 0.28), terminalLedMat);
+    led.position.set(0, terminalH + 0.02, rz);
     roofArches.add(truss, led);
+  }
+  // Concourse architectural lighting pools illuminating check-in, security & gate lounges
+  for (const lx of [-15, 15]) {
+    const concourseLight = new THREE.PointLight(0xf2f8ff, 1.85, 52, 1.3);
+    concourseLight.position.set(lx, 12.2, 6);
+    ctx.group.add(concourseLight);
+  }
+  // Architectural aviation-navy upper frieze & lower dado accent strips along terminal perimeter
+  for (const [bx, bz, bw, bd] of [
+    [0, 36.4, 80, 0.18],
+    [-39.9, 6.2, 0.18, 61],
+    [39.9, 6.2, 0.18, 61],
+  ] as Array<[number, number, number, number]>) {
+    const dado = new THREE.Mesh(getBoxGeo(bw, 1.4, bd), wallNavyBandMat);
+    dado.position.set(bx, 0.7, bz);
+    const topBand = new THREE.Mesh(getBoxGeo(bw, 2.2, bd), wallNavyBandMat);
+    topBand.position.set(bx, terminalH - 1.1, bz);
+    roofArches.add(dado, topBand);
   }
   ctx.group.add(roofArches);
 
-  // Terminal Side & South Enclosing Walls
-  addSolidBox(ctx, 0, 4.6, 37, 82, 9.2, 1.0, wallMat, { blocksSight: true });
-  addSolidBox(ctx, -40.5, 4.6, 6.2, 1.0, 9.2, 62.5, wallMat, { blocksSight: true });
-  addSolidBox(ctx, 40.5, 4.6, 6.2, 1.0, 9.2, 62.5, wallMat, { blocksSight: true });
+  // Terminal Side & South Enclosing Walls (14.2m soaring concourse)
+  addSolidBox(ctx, 0, terminalH * 0.5, 37, 82, terminalH, 1.0, wallMat, { blocksSight: true });
+  addSolidBox(ctx, -40.5, terminalH * 0.5, 6.2, 1.0, terminalH, 62.5, wallMat, { blocksSight: true });
+  addSolidBox(ctx, 40.5, terminalH * 0.5, 6.2, 1.0, terminalH, 62.5, wallMat, { blocksSight: true });
 
   // Main Concourse Walkways on minimap
   addRoadSegment(ctx, 0, 6, 12, 58, 0, terminalFloorMat);
@@ -289,8 +315,12 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
   });
   ctx.hidingSpots.push({ x: 33.8, z: 14, label: 'Behind Baggage Carousel', kind: 'wall' });
 
-  // ---- ENTERABLE AIRPORT RESTAURANTS, DUTY-FREE & LOUNGE ----
-  const shopFloorMat = createMarbleTileMaterial('#f5f1e8', '#dfd8cc', 8);
+  // ---- ENTERABLE AIRPORT RESTAURANTS, DUTY-FREE & LOUNGE (DISTINCT ROOFS & INTERIOR FLOORS) ----
+  const shopOakFloorMat = createArchitecturalWoodMaterial('#845a38', '#5e3d23', 6);
+  const loungeSlateFloorMat = createArchitecturalStoneMaterial('#566373', '#3e4a58', 6);
+  const dutyRoofMat = createArchitecturalMetalMaterial('#1e334d', 0.56, 0.34);
+  const cafeRoofMat = createArchitecturalMetalMaterial('#6b3c28', 0.54, 0.36);
+  const vipRoofMat = createArchitecturalMetalMaterial('#214a3e', 0.54, 0.36);
   buildEnterableRoom(ctx, {
     id: 'air-duty-free',
     label: 'Skyline Duty-Free Shop',
@@ -298,11 +328,11 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     z: -4,
     w: 11,
     d: 10,
-    h: 4.0,
+    h: 5.0,
     doorSide: 'east',
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.5 }),
-    roofMat: steelMat,
-    floorMat: shopFloorMat,
+    wallMat: createArchitecturalWallMaterial('#d9c29e', '#b59b75', 5),
+    roofMat: dutyRoofMat,
+    floorMat: loungeSlateFloorMat,
     minimapKind: 'market',
   });
   buildEnterableRoom(ctx, {
@@ -312,11 +342,11 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     z: 16,
     w: 11,
     d: 10,
-    h: 4.0,
+    h: 5.0,
     doorSide: 'east',
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xefe7da, roughness: 0.55 }),
-    roofMat: steelMat,
-    floorMat: shopFloorMat,
+    wallMat: createArchitecturalWallMaterial('#c28b63', '#996845', 5),
+    roofMat: cafeRoofMat,
+    floorMat: shopOakFloorMat,
     minimapKind: 'stall',
   });
   buildEnterableRoom(ctx, {
@@ -326,18 +356,18 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     z: -6,
     w: 11,
     d: 10,
-    h: 4.0,
+    h: 5.0,
     doorSide: 'west',
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.5 }),
-    roofMat: steelMat,
-    floorMat: shopFloorMat,
+    wallMat: createArchitecturalWallMaterial('#5b7491', '#425973', 5),
+    roofMat: vipRoofMat,
+    floorMat: shopOakFloorMat,
     minimapKind: 'house',
   });
 
-  // Structural columns & potted indoor palms
+  // Tall structural concourse columns & potted indoor palms
   for (const [px, pz] of [[-14, -4], [14, -4], [-14, 18], [14, 18]]) {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 9.0, 12), steelMat);
-    col.position.set(px, 4.5, pz);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, terminalH, 12), steelMat);
+    col.position.set(px, terminalH * 0.5, pz);
     ctx.group.add(col);
     ctx.circles.push({ x: px, z: pz, radius: 0.62, blocksSight: true });
   }
@@ -396,11 +426,17 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
   const extras = createModernExtras();
 
   const lawnMat = createNaturalLawnMaterial('#4a8b42', '#376d31', 24);
-  const walkwayMat = createMarbleTileMaterial('#dcd7ce', '#c3bdb2', 18);
-  const brickMat = createArchitecturalStoneMaterial('#a8503c', '#823928', 8);
-  const academicWallMat = createArchitecturalStoneMaterial('#efe9de', '#d5cdc0', 8);
-  const roofConcreteMat = createArchitecturalStoneMaterial('#c2c8cf', '#a8afb8', 8);
-  const hostelWallMat = createArchitecturalStoneMaterial('#e7ded0', '#cfc4b2', 8);
+  const walkwayMat = createMarbleTileMaterial('#e5e0d7', '#cac3b6', 18);
+  const brickMat = createArchitecturalStoneMaterial('#9e4835', '#783324', 8);
+  const academicWallMat = createArchitecturalWallMaterial('#d4b48a', '#b08e63', 8);
+  const labWallMat = createArchitecturalWallMaterial('#56728f', '#3d5670', 8);
+  const roofConcreteMat = createArchitecturalStoneMaterial('#5c6775', '#444e5a', 8);
+  const terracottaRoofMat = createArchitecturalStoneMaterial('#8c3a28', '#69281a', 6);
+  const copperSlateRoofMat = createArchitecturalMetalMaterial('#2c5468', 0.56, 0.36);
+  const forestBronzeRoofMat = createArchitecturalMetalMaterial('#2e543a', 0.54, 0.36);
+  const oakParquetMat = createArchitecturalWoodMaterial('#805736', '#5a3a20', 6);
+  const labSlateFloorMat = createArchitecturalStoneMaterial('#5b6673', '#434d59', 6);
+  const hostelWallMat = createArchitecturalWallMaterial('#cc966e', '#a8724b', 8);
   const sportTurfMat = createNaturalLawnMaterial('#2f7d49', '#236339', 10);
   const railMat = createArchitecturalMetalMaterial('#495566', 0.72, 0.32);
   const uniWoodMat = createArchitecturalWoodMaterial('#805434', '#58371f', 3);
@@ -457,6 +493,13 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
   addSolidBox(ctx, -4.6, 2.2, 34, 0.65, 4.4, 0.65, brickMat, { blocksSight: false });
   addSolidBox(ctx, 4.6, 2.2, 34, 0.65, 4.4, 0.65, brickMat, { blocksSight: false });
 
+  // Warm campus quad lantern lighting flanking the central clock tower & plaza
+  for (const lx of [-8.5, 8.5]) {
+    const quadLight = new THREE.PointLight(0xffd89c, 1.75, 36, 1.4);
+    quadLight.position.set(lx, 5.2, -9);
+    ctx.group.add(quadLight);
+  }
+
   // ---- ACADEMIC BUILDINGS WITH INTERACTIVE CLASSROOM DOORS & ACCESSIBLE ROOFTOP ----
   // 1. Academic Classroom Hall (North-West) — with interactive swinging classroom door + desks!
   buildEnterableRoom(ctx, {
@@ -466,11 +509,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: -30,
     w: 13,
     d: 9.5,
-    h: 4.0,
+    h: 5.2,
     doorSide: 'south',
     wallMat: academicWallMat,
-    roofMat: roofConcreteMat,
-    floorMat: walkwayMat,
+    roofMat: terracottaRoofMat,
+    floorMat: oakParquetMat,
     minimapKind: 'school',
   });
   buildInteractiveDoor(ctx, extras, {
@@ -511,11 +554,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: -30,
     w: 13,
     d: 9.5,
-    h: 4.0,
+    h: 5.2,
     doorSide: 'south',
-    wallMat: academicWallMat,
-    roofMat: roofConcreteMat,
-    floorMat: walkwayMat,
+    wallMat: labWallMat,
+    roofMat: copperSlateRoofMat,
+    floorMat: labSlateFloorMat,
     minimapKind: 'school',
   });
   buildInteractiveDoor(ctx, extras, {
@@ -577,11 +620,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: -32,
     w: 13.5,
     d: 10.5,
-    h: 4.5,
+    h: 5.8,
     doorSide: 'south',
     wallMat: brickMat,
-    roofMat: roofConcreteMat,
-    floorMat: walkwayMat,
+    roofMat: copperSlateRoofMat,
+    floorMat: oakParquetMat,
     minimapKind: 'school',
     addInteriorProps: (roomG) => {
       for (const sx of [-4.6, 4.6]) {
@@ -611,11 +654,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: -6,
     w: 13,
     d: 12,
-    h: 4.8,
+    h: 6.0,
     doorSide: 'west',
     wallMat: academicWallMat,
-    roofMat: brickMat,
-    floorMat: walkwayMat,
+    roofMat: terracottaRoofMat,
+    floorMat: oakParquetMat,
     minimapKind: 'house',
   });
 
@@ -627,11 +670,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: 29,
     w: 13,
     d: 9.5,
-    h: 4.0,
+    h: 5.0,
     doorSide: 'north',
     wallMat: academicWallMat,
-    roofMat: brickMat,
-    floorMat: walkwayMat,
+    roofMat: forestBronzeRoofMat,
+    floorMat: labSlateFloorMat,
     minimapKind: 'stall',
   });
   buildEnterableRoom(ctx, {
@@ -641,11 +684,11 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     z: 29,
     w: 13.5,
     d: 10.0,
-    h: 4.5,
+    h: 5.6,
     doorSide: 'north',
     wallMat: hostelWallMat,
-    roofMat: roofConcreteMat,
-    floorMat: walkwayMat,
+    roofMat: copperSlateRoofMat,
+    floorMat: oakParquetMat,
     minimapKind: 'house',
   });
   buildInteractiveDoor(ctx, extras, {
@@ -977,6 +1020,8 @@ export function buildIndianWeddingMap(textures: VillageTextureSet): VillageBuild
   }
 
   // ---- ENTERABLE BRIDAL SUITE, GROOM LOUNGE & CATERING TENT ----
+  const jaipurWallMat = createArchitecturalWallMaterial('#dfbe95', '#be986b', 6);
+  const royalTentWallMat = createArchitecturalWallMaterial('#cfa078', '#ad7c54', 6);
   buildEnterableRoom(ctx, {
     id: 'wed-bridal-pavilion',
     label: 'Bridal Preparation Pavilion',
@@ -984,9 +1029,9 @@ export function buildIndianWeddingMap(textures: VillageTextureSet): VillageBuild
     z: -16,
     w: 10.5,
     d: 8.5,
-    h: 4.0,
+    h: 5.2,
     doorSide: 'east',
-    wallMat: ivoryMat,
+    wallMat: jaipurWallMat,
     roofMat: pinkDrapeMat,
     floorMat: redCarpetMat,
     minimapKind: 'house',
@@ -998,9 +1043,9 @@ export function buildIndianWeddingMap(textures: VillageTextureSet): VillageBuild
     z: 14,
     w: 10.5,
     d: 8.5,
-    h: 4.0,
+    h: 5.2,
     doorSide: 'east',
-    wallMat: ivoryMat,
+    wallMat: royalTentWallMat,
     roofMat: marigoldMat,
     floorMat: ivoryMat,
     minimapKind: 'stall',
@@ -1029,7 +1074,7 @@ export function buildIndianWeddingMap(textures: VillageTextureSet): VillageBuild
     for (let c = 0; c < bulbsPerRow; c++) {
       const fx = -24 + c * 3.42;
       const sag = Math.cos((fx / 24) * Math.PI * 1.5) * 0.42;
-      fDummy.position.set(fx, 5.45 + sag, fz);
+      fDummy.position.set(fx, 6.4 + sag, fz);
       fDummy.scale.setScalar(0.9 + (c % 3) * 0.14);
       fDummy.updateMatrix();
       fairyInst.setMatrixAt(fIdx++, fDummy.matrix);

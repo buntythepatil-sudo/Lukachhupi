@@ -14,9 +14,9 @@ import {
   buildEnterableRoom,
   buildInteractiveSeat,
   buildWalkableStairs,
-  buildWorkingEscalator,
   createArchitecturalMetalMaterial,
   createArchitecturalStoneMaterial,
+  createArchitecturalWallMaterial,
   createArchitecturalWoodMaterial,
   createCricketTurfMaterial,
   createMapContext,
@@ -226,21 +226,21 @@ export function buildStatueOfUnityMap(textures: VillageTextureSet): VillageBuild
   }
   fig.add(neck, collarBand, head, brow, nose, jaw);
 
-  // Monument Welcome Signboard
-  const signTex = makeSignTexture('STATUE OF UNITY', 'EKTA NAGAR • GUJARAT', '#2e241b', '#f8e6c2', '#e8a849');
-  const signMesh = new THREE.Mesh(
-    getBoxGeo(6.4, 1.85, 0.22),
-    new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.45 }),
-  );
-  signMesh.position.set(0, 1.4, -1.6);
-  ctx.group.add(signMesh);
-
   // Central Reflecting Pool Fountain in Plaza
   buildDecorativeFountain(ctx, animator, 0, 10, 3.6, 0);
 
-  // ---- ENTERABLE VISITOR BUILDINGS & PAVILIONS ----
-  const hallWallMat = createArchitecturalStoneMaterial('#ebe2d1', '#cfc4b0', 6);
-  const hallRoofMat = createArchitecturalMetalMaterial('#594a3e', 0.45, 0.42);
+  // Warm bronze monument uplight illuminating Statue of Unity & terrace
+  const statueUplight = new THREE.PointLight(0xffcf88, 2.2, 36, 1.4);
+  statueUplight.position.set(0, 11.5, -14.5);
+  ctx.group.add(statueUplight);
+
+  // ---- ENTERABLE VISITOR BUILDINGS & PAVILIONS (CONTRASTING WALLS, INTERIOR FLOORS & ROOFS) ----
+  const hallWallMat = createArchitecturalWallMaterial('#d5b18c', '#b48d67', 6);
+  const hallPavilionWallMat = createArchitecturalWallMaterial('#c89368', '#a37048', 6);
+  const hallRoofMat = createArchitecturalMetalMaterial('#3d322a', 0.52, 0.38);
+  const pavilionRoofMat = createArchitecturalMetalMaterial('#2a4957', 0.54, 0.36);
+  const hallTimberFloorMat = createArchitecturalWoodMaterial('#855b38', '#5e3c22', 6);
+  const hallTerracottaFloorMat = createMarbleTileMaterial('#a66348', '#804832', 8);
   buildEnterableRoom(ctx, {
     id: 'sou-visitor-center',
     label: 'Unity Visitor Center',
@@ -248,11 +248,11 @@ export function buildStatueOfUnityMap(textures: VillageTextureSet): VillageBuild
     z: -14,
     w: 11,
     d: 8.5,
-    h: 4.2,
+    h: 5.4,
     doorSide: 'east',
     wallMat: hallWallMat,
     roofMat: hallRoofMat,
-    floorMat: graniteMat,
+    floorMat: hallTimberFloorMat,
     minimapKind: 'house',
   });
   buildEnterableRoom(ctx, {
@@ -262,11 +262,11 @@ export function buildStatueOfUnityMap(textures: VillageTextureSet): VillageBuild
     z: -14,
     w: 11,
     d: 8.5,
-    h: 4.2,
+    h: 5.4,
     doorSide: 'west',
     wallMat: hallWallMat,
     roofMat: hallRoofMat,
-    floorMat: graniteMat,
+    floorMat: hallTimberFloorMat,
     minimapKind: 'house',
   });
   buildEnterableRoom(ctx, {
@@ -276,11 +276,11 @@ export function buildStatueOfUnityMap(textures: VillageTextureSet): VillageBuild
     z: 22,
     w: 9.5,
     d: 7.5,
-    h: 3.8,
+    h: 4.8,
     doorSide: 'north',
-    wallMat: hallWallMat,
-    roofMat: hallRoofMat,
-    floorMat: graniteMat,
+    wallMat: hallPavilionWallMat,
+    roofMat: pavilionRoofMat,
+    floorMat: hallTerracottaFloorMat,
     minimapKind: 'stall',
   });
   buildEnterableRoom(ctx, {
@@ -290,11 +290,11 @@ export function buildStatueOfUnityMap(textures: VillageTextureSet): VillageBuild
     z: 22,
     w: 9.5,
     d: 7.5,
-    h: 3.8,
+    h: 4.8,
     doorSide: 'north',
-    wallMat: hallWallMat,
-    roofMat: hallRoofMat,
-    floorMat: graniteMat,
+    wallMat: hallPavilionWallMat,
+    roofMat: pavilionRoofMat,
+    floorMat: hallTerracottaFloorMat,
     minimapKind: 'stall',
   });
 
@@ -577,71 +577,154 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     });
   }
 
-  // ---- TIERED STADIUM SEATING BOWL, INSTANCED BUCKET SEATS & CANTILEVERED CANOPY ----
+  // ---- SOLID TIERED STADIUM SEATING BOWL, 2-PART BUCKET SEATS & CANTILEVERED CANOPY ----
   const standSegments = 16;
   const activeStandCount = standSegments - 2;
-  const seatsPerStand = 27; // 3 tiers x 9 seats
-  const seatBucketGeo = getBoxGeo(1.15, 0.55, 0.52);
-  const seatBucketMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
-  const seatInst = new THREE.InstancedMesh(seatBucketGeo, seatBucketMat, activeStandCount * seatsPerStand);
+  const rowsPerStand = 6; // 3 concrete tiers x 2 stepped seat rows each
+  const seatsPerRow = 10;
+  const pavilionTerraceSeats = 3 * 2 * 6; // 3 pavilion buildings x 2 rows x 6 VIP seats
+  const totalSeats = activeStandCount * rowsPerStand * seatsPerRow + pavilionTerraceSeats;
+  const seatPanGeo = getBoxGeo(1.02, 0.28, 0.58);
+  const seatBackGeo = getBoxGeo(0.98, 0.58, 0.16);
+  const seatShellMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.42,
+    metalness: 0.08,
+    envMapIntensity: 0.9,
+  });
+  const seatBackMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.36,
+    metalness: 0.1,
+    envMapIntensity: 1.0,
+  });
+  const seatPanInst = new THREE.InstancedMesh(seatPanGeo, seatShellMat, totalSeats);
+  const seatBackInst = new THREE.InstancedMesh(seatBackGeo, seatBackMat, totalSeats);
   const seatDummy = new THREE.Object3D();
   const seatColor = new THREE.Color();
-  const seatColors = [0x1e56a0, 0xe06d24, 0x2563eb, 0xf59e0b, 0x16a34a];
+  const seatColors = [0x1c4f96, 0xd8621c, 0x2563eb, 0xe88b1a, 0x15803d];
+  const standBackWallMat = createArchitecturalStoneMaterial('#343f50', '#252e3c', 6);
+  const standRailGlassMat = createModernGlassMaterial(0x9bd7f2, 0.45);
   let seatIdx = 0;
 
   for (let i = 0; i < standSegments; i++) {
     const a = (i / standSegments) * Math.PI * 2;
     // Skip North Pavilion gap & South Sightscreen gap
     if (i === 0 || i === 8) continue;
-    const sx = Math.sin(a) * 48.5;
-    const sz = Math.cos(a) * 48.5;
+    const standRadius = 50.2;
+    const sx = Math.sin(a) * standRadius;
+    const sz = Math.cos(a) * standRadius;
 
     const standG = new THREE.Group();
     standG.position.set(sx, 0, sz);
     standG.rotation.y = a + Math.PI;
     ctx.group.add(standG);
 
-    const tierMat = i % 2 === 0 ? standBlueMat : standOrangeMat;
-    // 3 ascending concrete & colored fascia seating tiers
-    for (let t = 0; t < 3; t++) {
-      const tierH = 2.2 + t * 1.4;
-      const tierY = tierH * 0.5 + t * 1.6;
-      const tier = new THREE.Mesh(getBoxGeo(16.5, tierH, 3.2), tierMat);
-      tier.position.set(0, tierY, -t * 2.8);
-      tier.receiveShadow = true;
-      standG.add(tier);
+    const tierAccentMat = i % 2 === 0 ? standBlueMat : standOrangeMat;
+    const cosA = Math.cos(a + Math.PI);
+    const sinA = Math.sin(a + Math.PI);
 
-      // Populate crisp stadium bucket seats via single InstancedMesh
-      const cosA = Math.cos(a + Math.PI);
-      const sinA = Math.sin(a + Math.PI);
-      for (let s = 0; s < 9; s++) {
-        const lx = -6.8 + s * 1.7;
-        const lz = -t * 2.8 + 0.85;
-        const ly = tierY + tierH * 0.5 + 0.28;
-        const wx = sx + lx * cosA + lz * sinA;
-        const wz = sz - lx * sinA + lz * cosA;
-        seatDummy.position.set(wx, ly, wz);
-        seatDummy.rotation.set(0, a + Math.PI, 0);
-        seatDummy.updateMatrix();
-        seatInst.setMatrixAt(seatIdx, seatDummy.matrix);
-        seatColor.setHex(seatColors[(i + t + s) % seatColors.length]);
-        seatInst.setColorAt(seatIdx, seatColor);
-        seatIdx++;
+    // 3 SOLID stepped concrete seating tiers matched to full chord width (ZERO hollow gaps underneath or between bays!)
+    const tierTops = [2.2, 4.8, 7.6];
+    const tierWidths = [20.0, 21.2, 22.4];
+    for (let t = 0; t < 3; t++) {
+      const topY = tierTops[t];
+      const tierW = tierWidths[t];
+      const zCenter = -t * 3.1;
+      const tierSolid = new THREE.Mesh(getBoxGeo(tierW, topY, 3.4), concreteMat);
+      tierSolid.position.set(0, topY * 0.5, zCenter);
+      tierSolid.castShadow = true;
+      tierSolid.receiveShadow = true;
+      standG.add(tierSolid);
+
+      // Colored stadium fascia strip along front lip of each concrete tier
+      const fascia = new THREE.Mesh(getBoxGeo(tierW + 0.1, 0.62, 0.22), tierAccentMat);
+      fascia.position.set(0, topY - 0.31, zCenter + 1.72);
+      standG.add(fascia);
+
+      // 2 stepped rows of solid 2-part contoured stadium seats (seat pan + backrest) per tier
+      for (let subRow = 0; subRow < 2; subRow++) {
+        const rowY = topY + subRow * 0.58;
+        const rowZ = zCenter + 0.85 - subRow * 1.38;
+        if (subRow === 1) {
+          // Solid concrete sub-riser step under the rear row so seats NEVER float!
+          const subRiser = new THREE.Mesh(getBoxGeo(tierW - 0.2, 0.58, 1.6), concreteMat);
+          subRiser.position.set(0, topY + 0.29, rowZ - 0.08);
+          subRiser.receiveShadow = true;
+          standG.add(subRiser);
+        }
+
+        for (let s = 0; s < seatsPerRow; s++) {
+          // Leave clean center concrete aisle walkway between left 5 and right 5 seats
+          const lx = s < 5 ? -7.6 + s * 1.48 : 1.7 + (s - 5) * 1.48;
+          const panWx = sx + lx * cosA + rowZ * sinA;
+          const panWz = sz - lx * sinA + rowZ * cosA;
+          seatDummy.position.set(panWx, rowY + 0.14, panWz);
+          seatDummy.rotation.set(0, a + Math.PI, 0);
+          seatDummy.updateMatrix();
+          seatPanInst.setMatrixAt(seatIdx, seatDummy.matrix);
+
+          const backLz = rowZ - 0.24;
+          const backWx = sx + lx * cosA + backLz * sinA;
+          const backWz = sz - lx * sinA + backLz * cosA;
+          seatDummy.position.set(backWx, rowY + 0.45, backWz);
+          seatDummy.rotation.set(0, a + Math.PI, 0);
+          seatDummy.updateMatrix();
+          seatBackInst.setMatrixAt(seatIdx, seatDummy.matrix);
+
+          const colIdx = (i + t + (s < 5 ? 0 : 1)) % seatColors.length;
+          seatColor.setHex(seatColors[colIdx]);
+          seatPanInst.setColorAt(seatIdx, seatColor);
+          seatBackInst.setColorAt(seatIdx, seatColor);
+          seatIdx++;
+        }
       }
     }
-    // Modern cantilevered stadium canopy with steel support spine
-    const roof = new THREE.Mesh(getBoxGeo(17.5, 0.35, 11.5), canopyMat);
-    roof.position.set(0, 12.2, -2.5);
-    roof.rotation.x = 0.12;
-    const trussSpine = new THREE.Mesh(getBoxGeo(0.55, 0.72, 11.8), steelMat);
-    trussSpine.position.set(0, 12.6, -2.5);
-    trussSpine.rotation.x = 0.12;
+
+    // Solid rear stadium structural enclosure wall (seals back seamlessly from ground to roof canopy!)
+    const rearWall = new THREE.Mesh(getBoxGeo(23.6, 14.4, 0.95), standBackWallMat);
+    rearWall.position.set(0, 7.2, -8.35);
+    rearWall.castShadow = true;
+    rearWall.receiveShadow = true;
+    standG.add(rearWall);
+
+    // Solid side-cheek end-walls on the bays bordering the North & South Pavilion openings
+    if (i === 1 || i === 9) {
+      const cheekL = new THREE.Mesh(getBoxGeo(0.65, 8.6, 10.6), standBackWallMat);
+      cheekL.position.set(10.4, 4.3, -3.2);
+      standG.add(cheekL);
+    } else if (i === 7 || i === 15) {
+      const cheekR = new THREE.Mesh(getBoxGeo(0.65, 8.6, 10.6), standBackWallMat);
+      cheekR.position.set(-10.4, 4.3, -3.2);
+      standG.add(cheekR);
+    }
+
+    // Front safety glass & steel balustrade along Tier 0 edge
+    const frontGlass = new THREE.Mesh(getBoxGeo(19.8, 0.85, 0.12), standRailGlassMat);
+    frontGlass.position.set(0, 2.62, 1.62);
+    const frontRail = new THREE.Mesh(getBoxGeo(19.9, 0.08, 0.16), steelMat);
+    frontRail.position.set(0, 3.08, 1.62);
+    standG.add(frontGlass, frontRail);
+
+    // High cantilevered stadium canopy (14.8m) with steel truss spine
+    const roof = new THREE.Mesh(getBoxGeo(22.8, 0.42, 12.6), canopyMat);
+    roof.position.set(0, 14.8, -2.8);
+    roof.rotation.x = 0.13;
+    const trussSpine = new THREE.Mesh(getBoxGeo(0.62, 0.85, 12.8), steelMat);
+    trussSpine.position.set(0, 15.25, -2.8);
+    trussSpine.rotation.x = 0.13;
     standG.add(roof, trussSpine);
+
+    // Tightly spaced solid perimeter colliders along front concrete wall of each stand (zero clipping!)
+    const colR = standRadius - 1.0;
+    const colX = Math.sin(a) * colR;
+    const colZ = Math.cos(a) * colR;
+    for (const sideOff of [-7.6, -3.8, 0, 3.8, 7.6]) {
+      const cx2 = colX + sideOff * cosA;
+      const cz2 = colZ - sideOff * sinA;
+      ctx.circles.push({ x: cx2, z: cz2, radius: 2.6, blocksSight: true });
+    }
   }
-  seatInst.instanceMatrix.needsUpdate = true;
-  if (seatInst.instanceColor) seatInst.instanceColor.needsUpdate = true;
-  markLodDetail(seatInst, 78);
-  ctx.group.add(seatInst);
 
   // ---- 4 TOWERING STADIUM FLOODLIGHT TOWERS ----
   const lampGlowMat = new THREE.MeshStandardMaterial({
@@ -665,7 +748,7 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
   }
 
   // ---- GIANT DIGITAL SCOREBOARD (South-East & North-West) ----
-  const scoreTex = makeSignTexture('LIVE • STADIUM ARENA', 'OVERS 19.4  •  CROWD 48,000', '#0a1628', '#52ff9b', '#facc15');
+  const scoreTex = makeSignTexture('LIVE NPC MATCH  •  IND 184/3', 'OVERS 18.4  •  TARGET 196  •  CROWD 48,000', '#0a1628', '#52ff9b', '#facc15');
   const scoreMat = new THREE.MeshStandardMaterial({
     map: scoreTex,
     emissive: 0x16422d,
@@ -691,9 +774,19 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     { x: 0, z: 33.4, label: 'Behind South Sightscreen', kind: 'wall' },
   );
 
-  // ---- ENTERABLE PAVILION & DRESSING-ROOM BUILDINGS ----
-  const pavWallMat = new THREE.MeshStandardMaterial({ color: 0xe6eaf0, roughness: 0.55 });
-  const pavRoofMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.45 });
+  // Stadium floodlight pitch pools illuminating the live NPC match
+  for (const fx of [-14, 14]) {
+    const pitchLight = new THREE.PointLight(0xfff5dc, 1.9, 54, 1.3);
+    pitchLight.position.set(fx, 15, 0);
+    ctx.group.add(pitchLight);
+  }
+
+  // ---- ENTERABLE PAVILION & DRESSING-ROOM BUILDINGS (RICH CLADDING + CONTRASTING FLOORS & ROOFS) ----
+  const pavWallMat = createArchitecturalWallMaterial('#c7d2de', '#9aa8b8', 6);
+  const pavMediaWallMat = createArchitecturalWallMaterial('#d4b996', '#b0916d', 6);
+  const pavRoofMat = createArchitecturalMetalMaterial('#1a3357', 0.55, 0.34);
+  const pavTimberFloorMat = createArchitecturalWoodMaterial('#7c5234', '#58371f', 6);
+  const pavSlateFloorMat = createArchitecturalStoneMaterial('#4b5d70', '#364554', 6);
   buildEnterableRoom(ctx, {
     id: 'stad-pavilion-home',
     label: 'Home Team Dressing Room',
@@ -701,11 +794,11 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     z: -40.5,
     w: 11,
     d: 7.5,
-    h: 4.2,
+    h: 5.4,
     doorSide: 'south',
     wallMat: pavWallMat,
     roofMat: pavRoofMat,
-    floorMat: concreteMat,
+    floorMat: pavTimberFloorMat,
     minimapKind: 'house',
   });
   buildEnterableRoom(ctx, {
@@ -715,11 +808,11 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     z: -40.5,
     w: 11,
     d: 7.5,
-    h: 4.2,
+    h: 5.4,
     doorSide: 'south',
     wallMat: pavWallMat,
     roofMat: pavRoofMat,
-    floorMat: concreteMat,
+    floorMat: pavTimberFloorMat,
     minimapKind: 'house',
   });
   buildEnterableRoom(ctx, {
@@ -729,11 +822,11 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     z: 40.5,
     w: 10.5,
     d: 7.2,
-    h: 4.0,
+    h: 5.2,
     doorSide: 'north',
-    wallMat: pavWallMat,
+    wallMat: pavMediaWallMat,
     roofMat: pavRoofMat,
-    floorMat: concreteMat,
+    floorMat: pavSlateFloorMat,
     minimapKind: 'house',
   });
   buildEnterableRoom(ctx, {
@@ -743,13 +836,83 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     z: 40.5,
     w: 10.5,
     d: 7.2,
-    h: 4.0,
+    h: 5.0,
     doorSide: 'north',
-    wallMat: pavWallMat,
+    wallMat: pavMediaWallMat,
     roofMat: pavRoofMat,
-    floorMat: concreteMat,
+    floorMat: pavSlateFloorMat,
     minimapKind: 'shed',
   });
+
+  // Solid Upper Pavilion Viewing Galleries with tiered risers, bucket seats, glass rail & overhanging roof
+  const pavTerraces: Array<{ x: number; z: number; baseY: number; facingSouth: boolean; seatHex: number }> = [
+    { x: -14, z: -40.5, baseY: 5.52, facingSouth: true, seatHex: 0x1c4f96 },
+    { x: 14, z: -40.5, baseY: 5.52, facingSouth: true, seatHex: 0xd8621c },
+    { x: -14, z: 40.5, baseY: 5.32, facingSouth: false, seatHex: 0x15803d },
+  ];
+  for (const pt of pavTerraces) {
+    const dir = pt.facingSouth ? 1 : -1; // +1 faces +Z (south toward pitch), -1 faces -Z (north toward pitch)
+    const rotY = pt.facingSouth ? 0 : Math.PI;
+    // Solid stepped concrete risers anchored directly onto the pavilion roof slab (zero hollowness)
+    const riserFront = new THREE.Mesh(getBoxGeo(9.8, 0.45, 2.2), concreteMat);
+    riserFront.position.set(pt.x, pt.baseY + 0.225, pt.z + dir * 1.4);
+    const riserBack = new THREE.Mesh(getBoxGeo(9.8, 1.05, 2.3), concreteMat);
+    riserBack.position.set(pt.x, pt.baseY + 0.525, pt.z - dir * 1.0);
+    const pavGlass = new THREE.Mesh(getBoxGeo(10.0, 0.9, 0.12), standRailGlassMat);
+    pavGlass.position.set(pt.x, pt.baseY + 0.9, pt.z + dir * 3.1);
+    const pavCanopy = new THREE.Mesh(getBoxGeo(11.4, 0.28, 7.6), canopyMat);
+    pavCanopy.position.set(pt.x, pt.baseY + 3.4, pt.z);
+    const pavBackWall = new THREE.Mesh(getBoxGeo(10.6, 3.4, 0.36), standBackWallMat);
+    pavBackWall.position.set(pt.x, pt.baseY + 1.7, pt.z - dir * 3.3);
+    ctx.group.add(riserFront, riserBack, pavGlass, pavCanopy, pavBackWall);
+
+    for (let r = 0; r < 2; r++) {
+      const sy = pt.baseY + (r === 0 ? 0.45 : 1.05);
+      const sz = pt.z + dir * (r === 0 ? 1.45 : -0.95);
+      for (let s = 0; s < 6; s++) {
+        const sx = pt.x - 3.6 + s * 1.44;
+        seatDummy.position.set(sx, sy + 0.14, sz);
+        seatDummy.rotation.set(0, rotY, 0);
+        seatDummy.updateMatrix();
+        seatPanInst.setMatrixAt(seatIdx, seatDummy.matrix);
+
+        seatDummy.position.set(sx, sy + 0.45, sz - dir * 0.24);
+        seatDummy.rotation.set(0, rotY, 0);
+        seatDummy.updateMatrix();
+        seatBackInst.setMatrixAt(seatIdx, seatDummy.matrix);
+
+        seatColor.setHex(pt.seatHex);
+        seatPanInst.setColorAt(seatIdx, seatColor);
+        seatBackInst.setColorAt(seatIdx, seatColor);
+        seatIdx++;
+      }
+    }
+  }
+  seatPanInst.instanceMatrix.needsUpdate = true;
+  seatBackInst.instanceMatrix.needsUpdate = true;
+  if (seatPanInst.instanceColor) seatPanInst.instanceColor.needsUpdate = true;
+  if (seatBackInst.instanceColor) seatBackInst.instanceColor.needsUpdate = true;
+  seatPanInst.computeBoundingSphere();
+  seatBackInst.computeBoundingSphere();
+  ctx.group.add(seatPanInst, seatBackInst);
+
+  // Solid VIP Pavilion Spectator Benches flanking the North Pavilion entrances (clear of doorways)
+  for (const [bx, bz, col, id] of [
+    [-18.2, -35.6, 0x1c4f96, 'stad_vip_bench_nw'],
+    [-9.8, -35.6, 0x1c4f96, 'stad_vip_bench_ncw'],
+    [9.8, -35.6, 0xd8621c, 'stad_vip_bench_nce'],
+    [18.2, -35.6, 0xd8621c, 'stad_vip_bench_ne'],
+  ] as Array<[number, number, number, string]>) {
+    buildInteractiveSeat(ctx, extras, {
+      id,
+      x: bx,
+      z: bz,
+      rotY: 0,
+      kind: 'bench',
+      color: col,
+      label: 'VIP Pavilion Seat',
+    });
+  }
 
   // Covered Team Dugouts on West & East wings (sit-able team benches!)
   for (const side of [-1, 1]) {
@@ -817,8 +980,8 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
     animate: (elapsed, dt) => animator.update(elapsed, dt),
     spawnPoints: {
       previewPos: [0, 14, 0],
-      previewCamPos: [26, 15, 34],
-      previewLookAt: [0, 2, 0],
+      previewCamPos: [20, 10.5, 22],
+      previewLookAt: [0, 1.5, 1],
       seeker: [5.5, 0, -Math.PI / 2],
       hiders: [
         [-14.0, -14.0, 0.7],
@@ -837,373 +1000,430 @@ export function buildCricketStadiumMap(textures: VillageTextureSet): VillageBuil
 }
 
 // ============================================================================
-// LEVEL 18: MODERN SHOPPING MALL WITH WORKING ESCALATORS
+// LEVEL 18: INDIA GATE – NEW DELHI (KARTAVYA PATH & MEMORIAL LAWNS)
 // ============================================================================
-export function buildModernShoppingMallMap(textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#e6e0d4');
+export function buildIndiaGateMap(textures: VillageTextureSet): VillageBuildResult {
+  const ctx = createMapContext(58, '#458240');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  const floorTileMat = createMarbleTileMaterial('#eee9df', '#cfc6b8', 22);
-  const upperFloorMat = createMarbleTileMaterial('#f5f1e8', '#d7cfc2', 16);
-  const wallMat = createArchitecturalStoneMaterial('#f2eee7', '#dcd5c8', 10);
-  const accentWoodMat = createArchitecturalWoodMaterial('#9a6d45', '#6e492a', 4);
-  const pillarMat = createArchitecturalMetalMaterial('#cfd6df', 0.65, 0.3);
-  const darkTrimMat = createArchitecturalMetalMaterial('#2d3540', 0.72, 0.3);
-  const glassMat = createModernGlassMaterial(0x9bd7f2, 0.36);
+  // Distinct high-contrast New Delhi architectural palette (grass vs red sandstone vs buff sandstone vs granite)
+  const lawnMat = createNaturalLawnMaterial('#458240', '#31652c', 26);
+  const redSandstoneMat = createArchitecturalStoneMaterial('#b55c40', '#8d4129', 16);
+  const darkRedStoneMat = createArchitecturalStoneMaterial('#823925', '#5e2617', 10);
+  const buffSandstoneMat = createArchitecturalStoneMaterial('#dfc08a', '#ba9962', 8);
+  const creamGraniteMat = createMarbleTileMaterial('#e6dfd0', '#c8beaa', 18);
+  const whiteMarbleMat = createMarbleTileMaterial('#f5f1e8', '#d8d0c0', 10);
+  const blackGraniteMat = createArchitecturalStoneMaterial('#22262e', '#14171d', 4);
+  const bronzeMat = createArchitecturalMetalMaterial('#7a522a', 0.78, 0.32);
+  const goldMat = createArchitecturalMetalMaterial('#e5b84b', 0.86, 0.22);
+  const waterMat = createRealisticWaterMaterial(0x1e81a8, 0.9, 12);
 
-  // Polished mall ground floor
-  addGroundPlane(ctx, 120, floorTileMat);
+  // Lush manicured Kartavya Path ceremonial lawns
+  addGroundPlane(ctx, 138, lawnMat);
 
-  // Perimeter enclosing modern mall facade walls (forming a clean 76m x 72m bright atrium mall)
-  const mallH = 10.5;
-  addSolidBox(ctx, 0, mallH * 0.5, -36, 78, mallH, 1.0, wallMat, { blocksSight: true });
-  addSolidBox(ctx, 0, mallH * 0.5, 36, 78, mallH, 1.0, wallMat, { blocksSight: true });
-  addSolidBox(ctx, -38.5, mallH * 0.5, 0, 1.0, mallH, 72, wallMat, { blocksSight: true });
-  addSolidBox(ctx, 38.5, mallH * 0.5, 0, 1.0, mallH, 72, wallMat, { blocksSight: true });
+  // Grand Agra Red-Sandstone Kartavya Path Ceremonial Boulevards
+  addRoadSegment(ctx, 0, 6, 13.0, 84, 0, redSandstoneMat);
+  addRoadSegment(ctx, 0, -10, 78, 11.0, 0, redSandstoneMat);
+  addRoadSegment(ctx, 0, 26, 72, 7.6, 0, redSandstoneMat);
 
-  // Architectural glass-and-steel skylight atrium canopy + transverse trusses overhead
-  const skylightGroup = markLodDetail(new THREE.Group(), 85);
-  const skylightGlassMat = createModernGlassMaterial(0xc8ecff, 0.24);
-  const atriumGlass = new THREE.Mesh(getBoxGeo(40, 0.14, 56), skylightGlassMat);
-  atriumGlass.position.set(0, 11.15, 0);
-  skylightGroup.add(atriumGlass);
-  const warmLedMat = new THREE.MeshStandardMaterial({
-    color: 0xfff9ec,
-    emissive: 0xffe4b0,
-    emissiveIntensity: 0.9,
-    roughness: 0.2,
-  });
-  for (let bz = -28; bz <= 28; bz += 14) {
-    const beam = new THREE.Mesh(getBoxGeo(76, 0.48, 0.58), darkTrimMat);
-    beam.position.set(0, 10.8, bz);
-    const ledBar = new THREE.Mesh(getBoxGeo(36, 0.08, 0.22), warmLedMat);
-    ledBar.position.set(0, 10.52, bz);
-    skylightGroup.add(beam, ledBar);
-  }
-  ctx.group.add(skylightGroup);
+  // Central Ceremonial Cream-Granite Ring around India Gate (contrasts sharply against terracotta paths & lawn)
+  const plazaBorder = new THREE.Mesh(new THREE.CylinderGeometry(17.6, 18.0, 0.05, 36), darkRedStoneMat);
+  plazaBorder.position.set(0, 0.025, -10);
+  plazaBorder.receiveShadow = true;
+  const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(16.6, 16.8, 0.07, 36), creamGraniteMat);
+  plazaDisc.position.set(0, 0.035, -10);
+  plazaDisc.receiveShadow = true;
+  ctx.group.add(plazaBorder, plazaDisc);
+  ctx.minimapLayout.landmarks.push({ x: 0, z: -10, radius: 16.6, kind: 'courtyard' });
 
-  // Main wide corridors on minimap
-  addRoadSegment(ctx, 0, 0, 12, 68, 0, floorTileMat);
-  addRoadSegment(ctx, 0, 0, 72, 12, 0, floorTileMat);
+  // ---- ICONIC INDIA GATE TRIUMPHAL ARCH (Centered at x = 0, z = -10, facing South +Z) ----
+  const archGroup = new THREE.Group();
+  archGroup.position.set(0, 0, -10);
+  ctx.group.add(archGroup);
 
-  // ---- CENTRAL INDOOR GARDEN COURTYARD ----
-  const planterMat = new THREE.MeshStandardMaterial({ color: 0xcfc7ba, roughness: 0.6 });
-  const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b6e38, roughness: 0.9 });
-  const gardenBase = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.9, 0.48, 20), planterMat);
-  gardenBase.position.set(0, 0.24, 0);
-  const gardenGrass = new THREE.Mesh(new THREE.CylinderGeometry(4.1, 4.1, 0.12, 20), soilMat);
-  gardenGrass.position.set(0, 0.5, 0);
-  ctx.group.add(gardenBase, gardenGrass);
-  ctx.circles.push({ x: 0, z: 0, radius: 4.8, blocksSight: false });
-  addModernTree(ctx, 0, 0, { scale: 1.15, floorY: 0.48, withCollider: false });
-  ctx.minimapLayout.landmarks.push({ x: 0, z: 0, radius: 5.0, kind: 'garden' });
+  // Flush ceremonial red-sandstone octagonal base pad (walkable straight under the arch!)
+  const archPad = new THREE.Mesh(getBoxGeo(17.4, 0.12, 10.4), darkRedStoneMat);
+  archPad.position.set(0, 0.06, 0);
+  archPad.receiveShadow = true;
+  archGroup.add(archPad);
 
-  // ---- SECOND FLOOR MEZZANINE WALKWAYS (y = 4.2m) ----
-  const FLOOR2_Y = 4.2;
-  // North Mezzanine Wing (Food Court Balcony)
-  buildElevatedFloorSlab(ctx, {
-    x: 0,
-    z: -23.5,
-    w: 68,
-    d: 18,
-    floorY: FLOOR2_Y,
-    mat: upperFloorMat,
-    supportPillars: true,
-    pillarMat,
-  });
-  // South Mezzanine Wing (Lifestyle & Arcade Balcony)
-  buildElevatedFloorSlab(ctx, {
-    x: 0,
-    z: 23.5,
-    w: 68,
-    d: 18,
-    floorY: FLOOR2_Y,
-    mat: upperFloorMat,
-    supportPillars: true,
-    pillarMat,
-  });
-  // West Upper Gallery Connector
-  buildElevatedFloorSlab(ctx, {
-    x: -27,
-    z: 0,
-    w: 14,
-    d: 29,
-    floorY: FLOOR2_Y,
-    mat: upperFloorMat,
-    supportPillars: true,
-    pillarMat,
-  });
-  // East Upper Gallery Connector
-  buildElevatedFloorSlab(ctx, {
-    x: 27,
-    z: 0,
-    w: 14,
-    d: 29,
-    floorY: FLOOR2_Y,
-    mat: upperFloorMat,
-    supportPillars: true,
-    pillarMat,
-  });
+  // Twin massive buff-sandstone piers (leaving wide 6.6m clear walkable central archway between x = -3.3 and +3.3!)
+  const pierH = 15.2;
+  for (const side of [-1, 1]) {
+    const px = side * 5.6;
+    // Main solid pier body (registered in colliders & blocks sight so players can hide behind each pier!)
+    addSolidBox(ctx, px, pierH * 0.5, -10, 4.6, pierH, 7.4, buffSandstoneMat, { blocksSight: true });
 
-  // Glass safety railings along the inner atrium openings (leaving escalator landings wide open!)
-  // North balcony edge (z = -14.6): open around x = -11..-4 (escalators) and x = 4..11 (escalators)
-  addGlassRailing(ctx, 0, -14.6, 7.6, 0.14, FLOOR2_Y);
-  addGlassRailing(ctx, -15.8, -14.6, 8.6, 0.14, FLOOR2_Y);
-  addGlassRailing(ctx, 15.8, -14.6, 8.6, 0.14, FLOOR2_Y);
-  // South balcony edge (z = 14.6): open around x = -11..-4 and x = 4..11
-  addGlassRailing(ctx, 0, 14.6, 7.6, 0.14, FLOOR2_Y);
-  addGlassRailing(ctx, -15.8, 14.6, 8.6, 0.14, FLOOR2_Y);
-  addGlassRailing(ctx, 15.8, 14.6, 8.6, 0.14, FLOOR2_Y);
-  // West & East balcony inner edges
-  addGlassRailing(ctx, -20.1, 0, 0.14, 28.8, FLOOR2_Y);
-  addGlassRailing(ctx, 20.1, 0, 0.14, 28.8, FLOOR2_Y);
+    // Contrasting deep red-sandstone stepped base plinth around each pier
+    const plinth = new THREE.Mesh(getBoxGeo(5.1, 1.45, 7.9), darkRedStoneMat);
+    plinth.position.set(px, 0.725, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    archGroup.add(plinth);
 
-  // ---- FULLY WORKING UPWARD & DOWNWARD ESCALATORS (4 total: 2 North, 2 South) ----
-  // North-West UP Escalator: steps on at z = -4.5 (y=0) -> rises smoothly to z = -14.5 (y=4.2)
-  buildWorkingEscalator(ctx, animator, extras, {
-    id: 'mall1_esc_nw_up',
-    startX: -9.0,
-    startZ: -4.5,
-    startY: 0,
-    endY: FLOOR2_Y,
-    runLength: 10.0,
-    width: 2.3,
-    axis: '-z',
-    direction: 'up',
-    speed: 2.6,
-    accentColor: 0x38bdf8,
-    label: 'North Up Escalator',
-  });
-  // North-West DOWN Escalator: steps on at z = -14.5 (y=4.2) -> rides smoothly down to z = -4.5 (y=0)
-  buildWorkingEscalator(ctx, animator, extras, {
-    id: 'mall1_esc_nw_down',
-    startX: -6.0,
-    startZ: -4.5,
-    startY: 0,
-    endY: FLOOR2_Y,
-    runLength: 10.0,
-    width: 2.3,
-    axis: '-z',
-    direction: 'down',
-    speed: 2.6,
-    accentColor: 0xf59e0b,
-    label: 'North Down Escalator',
-  });
-  // South-East UP Escalator: z = 4.5 (y=0) -> rises to z = 14.5 (y=4.2)
-  buildWorkingEscalator(ctx, animator, extras, {
-    id: 'mall1_esc_se_up',
-    startX: 9.0,
-    startZ: 4.5,
-    startY: 0,
-    endY: FLOOR2_Y,
-    runLength: 10.0,
-    width: 2.3,
-    axis: '+z',
-    direction: 'up',
-    speed: 2.6,
-    accentColor: 0x38bdf8,
-    label: 'South Up Escalator',
-  });
-  // South-East DOWN Escalator: z = 14.5 (y=4.2) -> descends to z = 4.5 (y=0)
-  buildWorkingEscalator(ctx, animator, extras, {
-    id: 'mall1_esc_se_down',
-    startX: 6.0,
-    startZ: 4.5,
-    startY: 0,
-    endY: FLOOR2_Y,
-    runLength: 10.0,
-    width: 2.3,
-    axis: '+z',
-    direction: 'down',
-    speed: 2.6,
-    accentColor: 0xf59e0b,
-    label: 'South Down Escalator',
-  });
+    // Mid-height carved red-sandstone cornice band & recessed architectural pilasters
+    const midBand = new THREE.Mesh(getBoxGeo(4.95, 0.45, 7.75), redSandstoneMat);
+    midBand.position.set(px, 8.6, 0);
+    archGroup.add(midBand);
 
-  // ---- SCENIC ANIMATED GLASS ELEVATORS (Atrium East & West Shafts) ----
-  const cabinMat = new THREE.MeshStandardMaterial({
-    color: 0xdbeafe,
-    roughness: 0.25,
-    metalness: 0.4,
-    emissive: 0x38bdf8,
-    emissiveIntensity: 0.18,
-  });
-  for (const [ex, ez, phase] of [[16.5, -12.5, 0], [-16.5, 12.5, Math.PI]]) {
-    const shaft = new THREE.Mesh(getBoxGeo(2.8, 9.8, 2.8), glassMat);
-    shaft.position.set(ex, 4.9, ez);
-    ctx.group.add(shaft);
-    const frame = new THREE.Mesh(getBoxGeo(3.0, 0.25, 3.0), darkTrimMat);
-    frame.position.set(ex, 9.8, ez);
-    ctx.group.add(frame);
+    // Decorative side-portal arch relief + golden sunburst medallions on South & North pier faces
+    for (const faceZ of [3.74, -3.74]) {
+      const relief = new THREE.Mesh(getBoxGeo(2.3, 4.4, 0.16), redSandstoneMat);
+      relief.position.set(px, 4.1, faceZ);
+      const sunburst = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.18, 16), goldMat);
+      sunburst.rotation.x = Math.PI / 2;
+      sunburst.position.set(px, 11.4, faceZ);
+      archGroup.add(relief, sunburst);
+    }
 
-    const cabin = new THREE.Mesh(getBoxGeo(2.3, 2.5, 2.3), cabinMat);
-    cabin.position.set(ex, 1.4, ez);
-    ctx.group.add(cabin);
-
-    animator.add((elapsed) => {
-      const t = 0.5 + 0.5 * Math.sin(elapsed * 0.55 + phase);
-      cabin.position.y = 1.4 + t * 4.4;
-    });
-
-    ctx.boxes.push({
-      minX: ex - 1.5,
-      maxX: ex + 1.5,
-      minZ: ez - 1.5,
-      maxZ: ez + 1.5,
-      minY: 0,
-      topY: 9.8,
-      blocksSight: false,
-    });
+    // Inner arch haunch corbels sculpting the iconic rounded triumphal vault overhead (y = 9.4..12.2, clear of players!)
+    const haunch = new THREE.Mesh(getBoxGeo(1.1, 2.2, 7.1), buffSandstoneMat);
+    haunch.position.set(side * 2.95, 10.6, 0);
+    haunch.rotation.z = side * 0.42;
+    archGroup.add(haunch);
   }
 
-  // ---- GROUND FLOOR ENTERABLE SHOPS WITH ORIGINAL FICTIONAL SIGNAGE ----
-  const shopDefs: Array<{
-    id: string;
-    label: string;
-    sub: string;
-    x: number;
-    z: number;
-    door: 'north' | 'south' | 'east' | 'west';
-    bg: string;
-    accent: string;
-    wallHex: number;
-  }> = [
-    { id: 'mall1-fashion', label: 'TRENDZ FASHION', sub: 'APPAREL & STYLE', x: -30, z: -6.5, door: 'east', bg: '#2b1e36', accent: '#f472b6', wallHex: 0xf6edf2 },
-    { id: 'mall1-tech', label: 'NOVA TECH', sub: 'GADGETS & AUDIO', x: -30, z: 6.5, door: 'east', bg: '#0f2744', accent: '#38bdf8', wallHex: 0xe6eff7 },
-    { id: 'mall1-books', label: 'PAGE & COFFEE', sub: 'BOOKS & STATIONERY', x: 30, z: -6.5, door: 'west', bg: '#2c3a29', accent: '#fbbf24', wallHex: 0xf4efe4 },
-    { id: 'mall1-toys', label: 'WONDER TOYS', sub: 'GAMES & COLLECTIBLES', x: 30, z: 6.5, door: 'west', bg: '#471d29', accent: '#facc15', wallHex: 0xfbf1e6 },
-  ];
-  for (const sh of shopDefs) {
-    buildEnterableRoom(ctx, {
-      id: sh.id,
-      label: sh.label,
-      x: sh.x,
-      z: sh.z,
-      w: 11.5,
-      d: 9.6,
-      h: 3.7,
-      doorSide: sh.door,
-      wallMat: new THREE.MeshStandardMaterial({ color: sh.wallHex, roughness: 0.58 }),
-      roofMat: upperFloorMat,
-      floorMat: floorTileMat,
-      minimapKind: 'market',
-    });
-    const signTex = makeSignTexture(sh.label, sh.sub, sh.bg, '#ffffff', sh.accent);
-    const sign = new THREE.Mesh(
-      getBoxGeo(0.18, 1.15, 5.2),
-      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35 }),
-    );
-    sign.position.set(sh.door === 'east' ? sh.x + 5.86 : sh.x - 5.86, 3.2, sh.z);
-    ctx.group.add(sign);
+  // Upper Arch Spandrel Bridge, Luminous Coffered Vault Soffit & Iconic Stepped Crown Attic
+  const spandrel = new THREE.Mesh(getBoxGeo(7.2, 3.6, 7.4), buffSandstoneMat);
+  spandrel.position.set(0, 13.4, 0);
+  spandrel.castShadow = true;
+  const vaultGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffe4b0,
+    emissive: 0xffb84d,
+    emissiveIntensity: 0.75,
+    roughness: 0.28,
+  });
+  const vaultSoffit = new THREE.Mesh(getBoxGeo(6.4, 0.14, 6.8), vaultGlowMat);
+  vaultSoffit.position.set(0, 11.55, 0);
+
+  // Iconic overhanging red-sandstone cornice ledge (y = 15.6)
+  const cornice = new THREE.Mesh(getBoxGeo(17.8, 0.9, 8.8), redSandstoneMat);
+  cornice.position.set(0, 15.65, 0);
+  cornice.castShadow = true;
+
+  // Monumental Attic Block bearing the iconic "INDIA" inscription on South & North faces
+  const attic = new THREE.Mesh(getBoxGeo(15.8, 2.9, 7.2), buffSandstoneMat);
+  attic.position.set(0, 17.55, 0);
+  attic.castShadow = true;
+  const indiaPlaqueTex = makeSignTexture('INDIA', '1914  •  MCMXIV  •  NEW DELHI', '#d8b77e', '#3a2010', '#8c3b22');
+  const indiaPlaqueMat = new THREE.MeshStandardMaterial({ map: indiaPlaqueTex, roughness: 0.48 });
+  const plaqueSouth = new THREE.Mesh(getBoxGeo(9.6, 2.1, 0.16), indiaPlaqueMat);
+  plaqueSouth.position.set(0, 17.55, 3.65);
+  const plaqueNorth = new THREE.Mesh(getBoxGeo(9.6, 2.1, 0.16), indiaPlaqueMat);
+  plaqueNorth.position.set(0, 17.55, -3.65);
+  plaqueNorth.rotation.y = Math.PI;
+
+  // Stepped Crown Cap & Top Ceremonial Bowl Dome (y = 19.0..21.2)
+  const crownStep1 = new THREE.Mesh(getBoxGeo(13.6, 0.95, 6.0), redSandstoneMat);
+  crownStep1.position.set(0, 19.45, 0);
+  const crownStep2 = new THREE.Mesh(getBoxGeo(10.8, 0.75, 4.8), buffSandstoneMat);
+  crownStep2.position.set(0, 20.25, 0);
+  const topBowl = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.6, 0.9, 16), bronzeMat);
+  topBowl.position.set(0, 21.05, 0);
+  archGroup.add(spandrel, vaultSoffit, cornice, attic, plaqueSouth, plaqueNorth, crownStep1, crownStep2, topBowl);
+
+  // Warm Golden Architectural Floodlights illuminating India Gate piers & vault
+  for (const lx of [-3.4, 3.4]) {
+    const gateGlow = new THREE.PointLight(0xffca7a, 2.3, 36, 1.4);
+    gateGlow.position.set(lx, 4.6, -5.2);
+    ctx.group.add(gateGlow);
   }
 
-  // ---- SECOND FLOOR FOOD COURT (North Mezzanine, y = 4.2m) ----
-  const fcSignTex = makeSignTexture('SKYLINE FOOD COURT', 'MASALA BITES • DOSA BAR • ICE CREAM', '#3b1c12', '#fff7ed', '#fb923c');
-  const fcSign = new THREE.Mesh(
-    getBoxGeo(11, 1.6, 0.2),
-    new THREE.MeshStandardMaterial({ map: fcSignTex, roughness: 0.35 }),
+  // ---- AMAR JAWAN JYOTI ETERNAL FLAME MEMORIAL (Centered cleanly under the arch, wide walkways on left & right) ----
+  addSolidBox(ctx, 0, 0.52, -10, 2.0, 1.04, 2.0, blackGraniteMat, { blocksSight: false });
+  const memorialBrassTrim = new THREE.Mesh(getBoxGeo(2.14, 0.14, 2.14), goldMat);
+  memorialBrassTrim.position.set(0, 1.06, -10);
+  const rifleShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.05, 8), bronzeMat);
+  rifleShaft.position.set(0, 1.62, -10);
+  const helmetCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6),
+    bronzeMat,
   );
-  fcSign.position.set(0, FLOOR2_Y + 3.6, -32.2);
-  ctx.group.add(fcSign);
-
-  // Food court serving counter along north back wall (z = -31.0, away from center of slab)
-  addSolidBox(ctx, 0, FLOOR2_Y + 0.65, -31.2, 24, 1.3, 1.4, accentWoodMat, {
-    minY: FLOOR2_Y,
-    topY: FLOOR2_Y + 1.3,
-    blocksSight: false,
+  helmetCap.position.set(0, 2.18, -10);
+  const eternalFlameMat = new THREE.MeshStandardMaterial({
+    color: 0xffb703,
+    emissive: 0xff6b00,
+    emissiveIntensity: 1.7,
+    roughness: 0.15,
   });
+  const eternalFlame = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.62, 8), eternalFlameMat);
+  eternalFlame.position.set(0, 1.42, -9.2);
+  const flameLight = new THREE.PointLight(0xff8c2a, 1.8, 16, 1.5);
+  flameLight.position.set(0, 2.2, -9.2);
+  ctx.group.add(memorialBrassTrim, rifleShaft, helmetCap, eternalFlame, flameLight);
 
-  // Food court tables & sit-able chairs on Floor 2
-  const tableMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.45 });
-  for (const [tx, tz, idx] of [[-12, -21, 1], [-4, -21, 2], [4, -21, 3], [12, -21, 4]]) {
-    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.08, 14), tableMat);
-    tableTop.position.set(tx, FLOOR2_Y + 0.78, tz);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.76, 8), darkTrimMat);
-    leg.position.set(tx, FLOOR2_Y + 0.38, tz);
-    ctx.group.add(tableTop, leg);
-
-    buildInteractiveSeat(ctx, extras, {
-      id: `mall1_fc_chair_${idx}a`,
-      x: tx - 1.1,
-      z: tz,
-      floorY: FLOOR2_Y,
-      rotY: Math.PI / 2,
-      kind: 'chair',
-      color: 0xd97706,
-      label: 'Food Court Chair',
-    });
-    buildInteractiveSeat(ctx, extras, {
-      id: `mall1_fc_chair_${idx}b`,
-      x: tx + 1.1,
-      z: tz,
-      floorY: FLOOR2_Y,
-      rotY: -Math.PI / 2,
-      kind: 'chair',
-      color: 0x0284c7,
-      label: 'Food Court Chair',
-    });
+  // 4 Ceremonial corner brass flame urns on the Amar Jawan Jyoti plinth
+  for (const [ux, uz] of [[-0.82, -10.82], [0.82, -10.82], [-0.82, -9.18], [0.82, -9.18]]) {
+    const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.34, 8), goldMat);
+    urn.position.set(ux, 1.24, uz);
+    ctx.group.add(urn);
   }
 
-  // ---- CORRIDOR LOUNGE SOFAS & BENCHES (Ground + 2nd Floor) ----
-  buildInteractiveSeat(ctx, extras, {
-    id: 'mall1_sofa_w',
-    x: -13.5,
-    z: 0,
-    rotY: Math.PI / 2,
-    kind: 'sofa',
-    color: 0x2a6f97,
-    label: 'Atrium Lounge Sofa',
+  // ---- ICONIC SANDSTONE CHHATRI CANOPY PAVILION (North Ceremonial Axis, z = -30) ----
+  const chhatriBase = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.0, 0.16, 8), darkRedStoneMat);
+  chhatriBase.position.set(0, 0.08, -30);
+  chhatriBase.receiveShadow = true;
+  ctx.group.add(chhatriBase);
+  for (const [cx, cz] of [[-2.6, -32.6], [2.6, -32.6], [-2.6, -27.4], [2.6, -27.4]]) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 5.8, 10), buffSandstoneMat);
+    col.position.set(cx, 2.98, cz);
+    col.castShadow = true;
+    ctx.group.add(col);
+    ctx.circles.push({ x: cx, z: cz, radius: 0.36, blocksSight: false });
+  }
+  const chhatriEaves = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.9, 0.55, 8), redSandstoneMat);
+  chhatriEaves.position.set(0, 6.0, -30);
+  const chhatriDome = new THREE.Mesh(
+    new THREE.SphereGeometry(3.2, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    buffSandstoneMat,
+  );
+  chhatriDome.position.set(0, 6.25, -30);
+  const chhatriFinial = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.35, 8), goldMat);
+  chhatriFinial.position.set(0, 9.95, -30);
+  ctx.group.add(chhatriEaves, chhatriDome, chhatriFinial);
+  ctx.minimapLayout.landmarks.push({ x: 0, z: -30, radius: 4.8, kind: 'stage' });
+
+  // ---- TWIN ILLUMINATED REFLECTING WATER CANALS & WALKABLE STONE FOOTBRIDGES (South Lawns) ----
+  let primaryWaterMesh: THREE.Mesh | null = null;
+  ctx.minimapLayout.waterRects = [];
+  for (const side of [-1, 1]) {
+    const cx = side * 14.5;
+    const cz = 11.5;
+    const canalWater = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 20.6), waterMat);
+    canalWater.rotation.x = -Math.PI / 2;
+    canalWater.position.set(cx, 0.06, cz);
+    ctx.group.add(canalWater);
+    if (!primaryWaterMesh) primaryWaterMesh = canalWater;
+    ctx.minimapLayout.waterRects.push({ x: cx, z: cz, width: 5.4, length: 21.0, rotY: 0 });
+
+    // Crisp white-marble coping rims framing the reflecting canal (north & south end walls + split outer/inner curbs)
+    addSolidBox(ctx, cx, 0.22, 1.1, 5.8, 0.44, 0.45, whiteMarbleMat, { blocksSight: false });
+    addSolidBox(ctx, cx, 0.22, 21.9, 5.8, 0.44, 0.45, whiteMarbleMat, { blocksSight: false });
+    for (const rimX of [cx - 2.75, cx + 2.75]) {
+      // Leave central footbridge opening at z = 9.3..13.7 completely unobstructed!
+      addSolidBox(ctx, rimX, 0.22, 5.2, 0.38, 0.44, 8.2, whiteMarbleMat, { blocksSight: false });
+      addSolidBox(ctx, rimX, 0.22, 17.8, 0.38, 0.44, 8.2, whiteMarbleMat, { blocksSight: false });
+    }
+
+    // Walkable Red-Sandstone Ornamental Footbridge spanning across the canal at z = 11.5
+    const bridgeDeck = new THREE.Mesh(getBoxGeo(6.4, 0.16, 4.2), creamGraniteMat);
+    bridgeDeck.position.set(cx, 0.12, cz);
+    bridgeDeck.receiveShadow = true;
+    const bridgeRailN = new THREE.Mesh(getBoxGeo(6.2, 0.72, 0.18), redSandstoneMat);
+    bridgeRailN.position.set(cx, 0.54, cz - 2.0);
+    const bridgeRailS = new THREE.Mesh(getBoxGeo(6.2, 0.72, 0.18), redSandstoneMat);
+    bridgeRailS.position.set(cx, 0.54, cz + 2.0);
+    ctx.group.add(bridgeDeck, bridgeRailN, bridgeRailS);
+  }
+
+  // ---- 4 ENTERABLE HERITAGE PAVILIONS & KIOSKS (STRONGLY CONTRASTING WALLS, FLOORS & ROOFS) ----
+  buildEnterableRoom(ctx, {
+    id: 'ig-heritage-gallery',
+    label: 'Kartavya Path Heritage Gallery',
+    x: -31,
+    z: -10,
+    w: 11,
+    d: 9.0,
+    h: 5.2,
+    doorSide: 'east',
+    wallMat: createArchitecturalWallMaterial('#c9885b', '#a3673e', 6),
+    roofMat: createArchitecturalMetalMaterial('#294761', 0.54, 0.36),
+    floorMat: creamGraniteMat,
+    minimapKind: 'house',
   });
-  buildInteractiveSeat(ctx, extras, {
-    id: 'mall1_sofa_e',
-    x: 13.5,
-    z: 0,
-    rotY: -Math.PI / 2,
-    kind: 'sofa',
-    color: 0x9b4d6a,
-    label: 'Atrium Lounge Sofa',
+  buildEnterableRoom(ctx, {
+    id: 'ig-visitor-center',
+    label: 'New Delhi Memorial Visitor Center',
+    x: 31,
+    z: -10,
+    w: 11,
+    d: 9.0,
+    h: 5.2,
+    doorSide: 'west',
+    wallMat: createArchitecturalWallMaterial('#d9b98b', '#b39162', 6),
+    roofMat: createArchitecturalMetalMaterial('#2a4d3c', 0.52, 0.36),
+    floorMat: createArchitecturalWoodMaterial('#7c5232', '#57361e', 6),
+    minimapKind: 'house',
   });
-  buildInteractiveSeat(ctx, extras, {
-    id: 'mall1_sofa_f2_south',
-    x: 0,
-    z: 27.5,
-    floorY: FLOOR2_Y,
-    rotY: Math.PI,
-    kind: 'sofa',
-    color: 0x3b7a57,
-    label: 'Upper Gallery Sofa',
+  buildEnterableRoom(ctx, {
+    id: 'ig-chaat-kiosk',
+    label: 'Delhi Chaat & Kulfi Pavilion',
+    x: -30,
+    z: 22,
+    w: 10.0,
+    d: 8.0,
+    h: 4.8,
+    doorSide: 'east',
+    wallMat: createArchitecturalWallMaterial('#c76e68', '#9e4f4a', 6),
+    roofMat: createArchitecturalMetalMaterial('#6b3b26', 0.58, 0.34),
+    floorMat: createArchitecturalStoneMaterial('#56616e', '#3e4752', 6),
+    minimapKind: 'stall',
   });
-  buildInteractiveSeat(ctx, extras, {
-    id: 'mall1_bench_f2_west',
-    x: -28,
-    z: 0,
-    floorY: FLOOR2_Y,
-    rotY: Math.PI / 2,
-    kind: 'bench',
-    label: 'Mezzanine Bench',
+  buildEnterableRoom(ctx, {
+    id: 'ig-boating-house',
+    label: 'Canal Boat Club House',
+    x: 30,
+    z: 22,
+    w: 10.0,
+    d: 8.0,
+    h: 4.8,
+    doorSide: 'west',
+    wallMat: createArchitecturalWallMaterial('#4c7f82', '#355f62', 6),
+    roofMat: createArchitecturalStoneMaterial('#343c47', '#232931', 6),
+    floorMat: createMarbleTileMaterial('#e2d2b5', '#c4b18f', 6),
+    minimapKind: 'stall',
   });
 
-  // Ground-floor mall kiosks & decorative display islands (hiding spots!)
-  const kioskCoords: Array<[number, number, string]> = [
-    [-16, -24, 'North-West Gift Kiosk'],
-    [16, -24, 'North-East Ice Cream Kiosk'],
-    [-16, 24, 'South-West Mobile Kiosk'],
-    [16, 24, 'South-East Coffee Kiosk'],
+  // Monument Welcome Signboard on South Kartavya Path
+  const igSignTex = makeSignTexture('INDIA GATE  •  NEW DELHI', 'KARTAVYA PATH & AMAR JAWAN JYOTI', '#5c2416', '#fff6e0', '#f59e0b');
+  const igSign = new THREE.Mesh(
+    getBoxGeo(7.0, 1.7, 0.24),
+    new THREE.MeshStandardMaterial({ map: igSignTex, roughness: 0.42 }),
+  );
+  igSign.position.set(0, 3.6, 36.5);
+  ctx.group.add(igSign);
+  addSolidBox(ctx, -3.4, 1.8, 36.5, 0.45, 3.6, 0.45, redSandstoneMat, { blocksSight: false });
+  addSolidBox(ctx, 3.4, 1.8, 36.5, 0.45, 3.6, 0.45, redSandstoneMat, { blocksSight: false });
+
+  // ---- DELHI STREET CHAAT & KULFI CARTS (Great Cover & Hiding Spots!) ----
+  const cartWoodMat = createArchitecturalWoodMaterial('#8f542d', '#66381a', 3);
+  const cartCanopyRed = new THREE.MeshStandardMaterial({ color: 0xc83e2b, roughness: 0.65 });
+  const cartCanopyGold = new THREE.MeshStandardMaterial({ color: 0xd98218, roughness: 0.65 });
+  for (const [cx, cz, label, mat] of [
+    [-8.8, 21.5, 'Behind Chaat Street Cart', cartCanopyRed],
+    [8.8, 21.5, 'Behind Kulfi Ice-Cream Cart', cartCanopyGold],
+  ] as Array<[number, number, string, THREE.Material]>) {
+    addSolidBox(ctx, cx, 0.68, cz, 2.5, 1.36, 1.5, cartWoodMat, { blocksSight: true });
+    const canopy = new THREE.Mesh(getBoxGeo(2.8, 0.28, 1.9), mat);
+    canopy.position.set(cx, 2.35, cz);
+    ctx.group.add(canopy);
+    for (const dx of [-1.15, 1.15]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 6), bronzeMat);
+      pole.position.set(cx + dx, 1.8, cz);
+      ctx.group.add(pole);
+    }
+    ctx.hidingSpots.push({ x: cx, z: cz + 1.5, label, kind: 'wall' });
+  }
+
+  // ---- MANICURED MUGHAL GARDEN HEDGE ENCLOSURES & INSTANCED MARIGOLD BEDS (Hiding Spots + LOD) ----
+  const hedgeMat = createNaturalLawnMaterial('#2a662f', '#1c4a20', 6);
+  const hedgeZones: Array<[number, number, string]> = [
+    [-22, -26, 'North-West Mughal Hedge'],
+    [22, -26, 'North-East Mughal Hedge'],
+    [-24, 6, 'West Reflecting Lawn Hedge'],
+    [24, 6, 'East Reflecting Lawn Hedge'],
+    [-11, -30, 'Chhatri West Garden Hedge'],
+    [11, -30, 'Chhatri East Garden Hedge'],
   ];
-  for (const [kx, kz, label] of kioskCoords) {
-    addSolidBox(ctx, kx, 0.72, kz, 4.4, 1.44, 2.4, accentWoodMat, { blocksSight: true });
-    ctx.hidingSpots.push({ x: kx, z: kz + 1.85, label, kind: 'wall' });
+  const bloomGeo = new THREE.DodecahedronGeometry(0.24, 0);
+  const bloomMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+  const bloomInst = new THREE.InstancedMesh(bloomGeo, bloomMat, hedgeZones.length * 16);
+  const bloomDummy = new THREE.Object3D();
+  const bloomColor = new THREE.Color();
+  const flowerPalette = [0xf59e0b, 0xef4444, 0xfacc15, 0xec4899, 0xf97316];
+  let bIdx = 0;
+
+  hedgeZones.forEach(([hx, hz, label], idx) => {
+    addSolidBox(ctx, hx, 0.76, hz - 1.9, 5.2, 1.52, 0.95, hedgeMat, { blocksSight: true });
+    addSolidBox(ctx, hx, 0.76, hz + 1.9, 5.2, 1.52, 0.95, hedgeMat, { blocksSight: true });
+    for (let side = 0; side < 2; side++) {
+      const bz = side === 0 ? hz - 1.9 : hz + 1.9;
+      for (let k = 0; k < 8; k++) {
+        bloomDummy.position.set(hx - 2.1 + k * 0.6, 1.56 + (k % 2) * 0.04, bz);
+        bloomDummy.scale.setScalar(0.85 + ((k + idx) % 3) * 0.12);
+        bloomDummy.rotation.set(0, k * 0.8, 0);
+        bloomDummy.updateMatrix();
+        bloomInst.setMatrixAt(bIdx, bloomDummy.matrix);
+        bloomColor.setHex(flowerPalette[(idx + k) % flowerPalette.length]);
+        bloomInst.setColorAt(bIdx, bloomColor);
+        bIdx++;
+      }
+    }
+    ctx.hidingSpots.push({ x: hx, z: hz, label, kind: 'wall' });
+    ctx.minimapLayout.landmarks.push({ x: hx, z: hz, radius: 3.4, kind: 'garden' });
+  });
+  bloomInst.instanceMatrix.needsUpdate = true;
+  if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
+  markLodDetail(bloomInst, 64);
+  ctx.group.add(bloomInst);
+
+  // ---- INTERACTIVE HERITAGE PARK BENCHES & CHILDREN'S PARK SWING ----
+  buildInteractiveSeat(ctx, extras, {
+    id: 'ig_park_swing',
+    x: -14.5,
+    z: 31.8,
+    rotY: 0,
+    kind: 'swing',
+    color: 0xd97706,
+    frameColor: 0x166534,
+    label: 'India Gate Children\'s Park Swing',
+  });
+  for (const [bx, bz, rot, id] of [
+    [-9.2, 4.5, Math.PI / 2, 'ig_bench_nw'],
+    [9.2, 4.5, -Math.PI / 2, 'ig_bench_ne'],
+    [-9.2, 16.5, Math.PI / 2, 'ig_bench_sw'],
+    [9.2, 16.5, -Math.PI / 2, 'ig_bench_se'],
+    [-12.5, -18.5, Math.PI * 0.25, 'ig_bench_plaza_w'],
+    [12.5, -18.5, -Math.PI * 0.25, 'ig_bench_plaza_e'],
+  ] as Array<[number, number, number, string]>) {
+    buildInteractiveSeat(ctx, extras, {
+      id,
+      x: bx,
+      z: bz,
+      rotY: rot,
+      kind: 'bench',
+      color: 0x5c3a21,
+      label: 'Kartavya Path Heritage Bench',
+    });
   }
+
+  // ---- SHADY JAMUN & NEEM AVENUE TREES + HERITAGE STREET LAMPS ----
+  const treeCoords: Array<[number, number, number?]> = [
+    [-34, -22, 1.15], [34, -22, 1.15], [-36, 4, 1.1], [36, 4, 1.1],
+    [-36, 32, 1.05], [36, 32, 1.05], [-21, 35, 1.0], [21, 35, 1.0],
+    [-20, -34, 1.1], [20, -34, 1.1], [-10, 35, 0.95], [10, 35, 0.95],
+  ];
+  treeCoords.forEach(([tx, tz, sc], idx) => {
+    addModernTree(ctx, tx, tz, {
+      scale: sc ?? 1,
+      blossomColor: idx % 4 === 0 ? 0xe07a3d : 0x327335,
+    });
+    ctx.hidingSpots.push({ x: tx + (tx < 0 ? 1.5 : -1.5), z: tz, label: 'Shaded Jamun Tree', kind: 'tree' });
+  });
+
+  for (const [lx, lz] of [
+    [-7.4, 2], [7.4, 2], [-7.4, 12], [7.4, 12], [-7.4, 22], [7.4, 22],
+    [-14, -22], [14, -22], [-22, -4], [22, -4],
+  ]) {
+    addModernLamp(ctx, lx, lz, 4.8, true);
+  }
+
+  // Extra iconic hiding spots around India Gate piers & Chhatri canopy
   ctx.hidingSpots.push(
-    { x: -27, z: -23, label: 'Upper West Corner Lounge', kind: 'wall' },
-    { x: 27, z: 23, label: 'Upper East Balcony', kind: 'wall' },
+    { x: -9.0, z: -10.0, label: 'Behind India Gate West Pier', kind: 'wall' },
+    { x: 9.0, z: -10.0, label: 'Behind India Gate East Pier', kind: 'wall' },
+    { x: 0.0, z: -30.0, label: 'Inside Sandstone Chhatri Canopy', kind: 'wall' },
+    { x: 0.0, z: -34.2, label: 'Behind Chhatri Memorial', kind: 'wall' },
   );
 
-  // Patrol waypoints
+  // Live animations: Amar Jawan Jyoti eternal flame flicker + reflecting canal water ripples
+  animator.add((elapsed, dt) => {
+    eternalFlame.scale.y = 0.84 + Math.sin(elapsed * 9.2) * 0.22;
+    eternalFlame.scale.x = 0.9 + Math.cos(elapsed * 7.6) * 0.12;
+    eternalFlameMat.emissiveIntensity = 1.45 + Math.sin(elapsed * 8.4) * 0.35;
+    flameLight.intensity = 1.65 + Math.sin(elapsed * 9.0) * 0.35;
+    if (waterMat.map) waterMat.map.offset.y = (waterMat.map.offset.y + dt * 0.024) % 1;
+    if (waterMat.bumpMap) {
+      waterMat.bumpMap.offset.x = (waterMat.bumpMap.offset.x + dt * 0.02) % 1;
+      waterMat.bumpMap.offset.y = (waterMat.bumpMap.offset.y + dt * 0.03) % 1;
+    }
+  });
+
+  // Patrol waypoints along Kartavya Path, monument plaza, Chhatri & outer lawns
   for (const [px, pz] of [
-    [0, -10], [0, 10], [-14, -10], [14, -10], [-14, 10], [14, 10],
-    [-20, -24], [20, -24], [-20, 24], [20, 24], [-22, 0], [22, 0],
+    [0, 14], [0, 2], [0, -21], [-11, -10], [11, -10], [-21, -10], [21, -10],
+    [-21, 12], [21, 12], [-10, 26], [10, 26], [0, 26], [-12, -22], [12, -22],
   ]) {
     ctx.patrolPoints.push(new THREE.Vector3(px, 0, pz));
   }
@@ -1216,28 +1436,28 @@ export function buildModernShoppingMallMap(textures: VillageTextureSet): Village
     patrolPoints: ctx.patrolPoints,
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
-    pondWater: null,
+    pondWater: primaryWaterMesh,
     minimapLayout: ctx.minimapLayout,
     seats: extras.seats,
     escalators: extras.escalators,
     interactiveDoors: extras.interactiveDoors,
     animate: (elapsed, dt) => animator.update(elapsed, dt),
     spawnPoints: {
-      previewPos: [0, 2, 10],
-      previewCamPos: [14, 10, 26],
-      previewLookAt: [0, 2.5, -8],
-      seeker: [0, 10.5, Math.PI],
+      previewPos: [0, 2, 16],
+      previewCamPos: [0, 9.5, 25],
+      previewLookAt: [0, 9.5, -10],
+      seeker: [0, 14.5, Math.PI],
       hiders: [
-        [-17.5, -16.5, 0.4],
-        [17.5, -16.5, -0.4],
-        [-17.5, 16.5, 2.6],
-        [17.5, 16.5, -2.6],
-        [-21.0, -5.0, 1.4],
-        [21.0, 5.0, -1.4],
-        [0.0, -24.5, 0.0],
-        [0.0, 24.5, Math.PI],
-        [-10.5, 18.0, 2.2],
-        [10.5, -18.0, -0.8],
+        [-10.5, -2.5, 0.4],
+        [10.5, -2.5, -0.4],
+        [-10.5, -18.5, 0.9],
+        [10.5, -18.5, -0.9],
+        [-21.5, -10.0, 1.5],
+        [21.5, -10.0, -1.5],
+        [-21.5, 15.0, 0.5],
+        [21.5, 15.0, -0.5],
+        [-8.0, 29.0, 2.5],
+        [8.0, 29.0, -2.5],
       ],
     },
   };

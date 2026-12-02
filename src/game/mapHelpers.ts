@@ -3,6 +3,7 @@ import { VillageTextureSet } from './textures';
 import {
   BoxCollider,
   CircleCollider,
+  HandPumpInteractive,
   HidingSpot,
   HouseInterior,
   MinimapBuilding,
@@ -25,6 +26,7 @@ export interface MapBuildContext {
   buildings: MinimapBuilding[];
   landmarks: MinimapLandmark[];
   seats: SeatSpot[];
+  handPumps: HandPumpInteractive[];
   pondWater: THREE.Mesh | null;
   _boxGeoCache?: Map<string, THREE.BoxGeometry>;
 }
@@ -61,6 +63,7 @@ export function createMapContext(): MapBuildContext {
     buildings: [],
     landmarks: [],
     seats: [],
+    handPumps: [],
     pondWater: null,
   };
 }
@@ -227,7 +230,7 @@ export function buildEnterableRoom(
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
 
-  // Floor slab
+  // Floor slab with subtle darker perimeter plinth border so walls never blend into floor
   const floor = new THREE.Mesh(
     new THREE.BoxGeometry(width - 0.1, 0.08, depth - 0.1),
     floorMaterial,
@@ -240,6 +243,26 @@ export function buildEnterableRoom(
     color: trimColor,
     roughness: 0.72,
   });
+  const porchLampMat = new THREE.MeshStandardMaterial({
+    color: 0xfff4d6,
+    emissive: 0xffc66b,
+    emissiveIntensity: 1.05,
+    roughness: 0.25,
+  });
+  // Subtle contrasting exterior plinth skirting along ground line + warm doorway bulb
+  addVisualBox(room, 0, 0.13, halfD + 0.02, width + 0.08, 0.24, 0.05, trimMat);
+  addVisualBox(room, 0, 0.13, -halfD - 0.02, width + 0.08, 0.24, 0.05, trimMat);
+  addVisualBox(room, halfW + 0.02, 0.13, 0, 0.05, 0.24, depth + 0.08, trimMat);
+  addVisualBox(room, -halfW - 0.02, 0.13, 0, 0.05, 0.24, depth + 0.08, trimMat);
+  if (doorSide === 'south') {
+    addVisualBox(room, 0, 2.34, halfD + 0.1, 0.42, 0.12, 0.12, porchLampMat);
+  } else if (doorSide === 'north') {
+    addVisualBox(room, 0, 2.34, -halfD - 0.1, 0.42, 0.12, 0.12, porchLampMat);
+  } else if (doorSide === 'east') {
+    addVisualBox(room, halfW + 0.1, 2.34, 0, 0.12, 0.12, 0.42, porchLampMat);
+  } else {
+    addVisualBox(room, -halfW - 0.1, 2.34, 0, 0.12, 0.12, 0.42, porchLampMat);
+  }
 
   // Helper to add a wall segment in local space + world collider
   const addWallSeg = (

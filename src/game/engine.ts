@@ -72,6 +72,7 @@ import {
   GamePhase,
   GraphicsQuality,
   HidingSpot,
+  HandPumpInteractive,
   HouseInterior,
   HudSnapshot,
   InteractiveDoor,
@@ -317,6 +318,7 @@ export class ChhupanChhupaiEngine {
   private activeMapAnimate: ((elapsed: number, dt: number) => void) | null = null;
   private skeletonVampire: SkeletonVampireController | null = null;
   private templeBells: TempleBellInteractive[] = [];
+  private handPumps: HandPumpInteractive[] = [];
   private mapSeats: SeatSpot[] = [];
   private mapEscalators: EscalatorZone[] = [];
   private mapInteractiveDoors: InteractiveDoor[] = [];
@@ -415,6 +417,7 @@ export class ChhupanChhupaiEngine {
   private playerHandshakeCooldown = 0;
   private npcSlapCooldown = 0;
   private templeBellCooldown = 0;
+  private handPumpCooldown = 0;
   private mutedPlayerIds = new Set<string>();
   private previewEmote: EmoteType | null = null;
   private previewEmoteTimer = 0;
@@ -877,6 +880,8 @@ export class ChhupanChhupaiEngine {
     }
     this.templeBells = [];
     this.templeBellCooldown = 0;
+    this.handPumps = [];
+    this.handPumpCooldown = 0;
     this.npcSlapCooldown = 0;
     this.activeMapAnimate = null;
     this.mapLodNodes = [];
@@ -958,6 +963,7 @@ export class ChhupanChhupaiEngine {
     this.houseInteriors = built.houseInteriors;
     this.pondWater = built.pondWater;
     this.templeBells = built.templeBells ?? [];
+    this.handPumps = built.handPumps ?? [];
     this.mapSeats = built.seats ?? [];
     this.mapEscalators = built.escalators ?? [];
     this.mapInteractiveDoors = built.interactiveDoors ?? [];
@@ -1765,6 +1771,7 @@ export class ChhupanChhupaiEngine {
     this.touchMoveZ = 0;
     this.playerSlapCooldown = 0;
     this.templeBellCooldown = 0;
+    this.handPumpCooldown = 0;
     this.npcSlapCooldown = 0;
     this.spectateTargetId = null;
     this.spectateCameraMode = 'follow';
@@ -2349,10 +2356,9 @@ export class ChhupanChhupaiEngine {
           ? this.actors.find((a) => a.id === event.targetPlayerId)
           : null;
         if (slapper && target) {
-          this.applyHiderSlapEffect(slapper, target, event.message);
+          this.applyHiderSlapEffect(slapper, target);
         } else {
           this.audio.playHiderSlap();
-          if (event.message) this.showBanner(event.message, 2.2);
           this.emitHud();
         }
         break;
@@ -3120,9 +3126,7 @@ export class ChhupanChhupaiEngine {
       reactions[Math.floor(Math.random() * reactions.length)] ?? 'Ouch! 👋';
     this.showCharacterChatBubble(target.id, bubble, true);
 
-    const bannerText =
-      customMessage ?? `${slapper.name} playfully slapped ${target.name}!`;
-    this.showBanner(bannerText, 2.2);
+    void customMessage;
     this.emitHud();
   }
 
@@ -3485,6 +3489,16 @@ export class ChhupanChhupaiEngine {
           targetZ = bell.worldZ;
         }
       }
+      for (let i = 0; i < this.handPumps.length; i++) {
+        const pump = this.handPumps[i];
+        const d = Math.hypot(pump.worldX - pos.x, pump.worldZ - pos.z);
+        if (d > 0.6 && d < bestObjDist && Math.abs(pump.worldY - myEyeY) <= 2.4) {
+          bestObjDist = d;
+          targetX = pump.worldX;
+          targetY = pump.worldY;
+          targetZ = pump.worldZ;
+        }
+      }
       if (targetX === null && this.activeMinimapLayout.landmarks) {
         const lms = this.activeMinimapLayout.landmarks;
         for (let i = 0; i < lms.length; i++) {
@@ -3653,6 +3667,89 @@ export class ChhupanChhupaiEngine {
     this.emitHud();
   }
 
+  private findNearestHandPump(maxRange = 4.2): HandPumpInteractive | null {
+    if (!this.playerActor || this.handPumps.length === 0) return null;
+    const pPos = this.playerActor.rig.root.position;
+    let best: HandPumpInteractive | null = null;
+    let bestDistSq = maxRange * maxRange;
+
+    for (let i = 0; i < this.handPumps.length; i++) {
+      const pump = this.handPumps[i];
+      if (Math.abs(pPos.y - (pump.worldY - 1.05)) > 1.8) continue;
+      const dx = pump.worldX - pPos.x;
+      const dz = pump.worldZ - pPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= bestDistSq) {
+        const dist = Math.sqrt(dSq);
+        // Stop the physical-reach ray right outside the pump's own 1.05m circular base collider
+        // so the pump never self-blocks while walls/fences between the player and pump still block.
+        if (dist > 1.32) {
+          const edgeDist = dist - 1.28;
+          const reachX = pPos.x + (dx / dist) * edgeDist;
+          const reachZ = pPos.z + (dz / dist) * edgeDist;
+          if (
+            !this.hasClearPhysicalReach(pPos, {
+              x: reachX,
+              y: Math.max(pPos.y, 0.48),
+              z: reachZ,
+            })
+          ) {
+            continue;
+          }
+        }
+        bestDistSq = dSq;
+        best = pump;
+      }
+    }
+    return best;
+  }
+
+  public tryPumpHandPump(): void {
+    if (
+      this.phase !== 'playing' ||
+      !this.playerActor ||
+      this.playerActor.caught ||
+      this.pendingWinner !== null ||
+      (this.countdownTimer > 0 && this.playerActor.role === 'seeker') ||
+      this.handPumpCooldown > 0
+    ) {
+      return;
+    }
+
+    const pump = this.findNearestHandPump(4.2);
+    if (!pump) return;
+
+    this.audio.unlock();
+    if (this.playerActor.sitPhase && this.playerActor.sitPhase !== 'none') {
+      this.clearSeatedStateImmediate(this.playerActor);
+    }
+    this.audio.playHandPumpUse(0.68);
+    this.handPumpCooldown = 0.38;
+
+    pump.pumpCycle = 1.0;
+    pump.flowTimer = Math.min(4.8, pump.flowTimer + 2.4);
+    pump.fillLevel = Math.min(1, pump.fillLevel + 0.24);
+
+    if (this.playerActor.isHiding) {
+      this.playerActor.isHiding = false;
+    }
+    this.playerActor.activeEmote = null;
+    this.playerActor.emoteTimer = 0;
+    this.playerActor.handshakeTimer = 0;
+    this.playerActor.handshakePartnerId = null;
+    this.playerActor.bellRingTimer = 0.46;
+    this.playerActor.expressionOverride = 'happy';
+    this.playerActor.expressionOverrideTimer = 0.72;
+
+    const pPos = this.playerActor.rig.root.position;
+    this.playerActor.rig.root.rotation.y = Math.atan2(
+      pump.worldX - pPos.x,
+      pump.worldZ - pPos.z,
+    );
+
+    this.emitHud();
+  }
+
   public trySlapNpc(): void {
     if (
       this.phase !== 'playing' ||
@@ -3690,14 +3787,10 @@ export class ChhupanChhupaiEngine {
       target.z - pPos.z,
     );
 
-    const result = this.activeNpcSystem.slapHumanNpc(
+    this.activeNpcSystem.slapHumanNpc(
       target.id,
       pPos.x,
       pPos.z,
-    );
-    this.showBanner(
-      result ? `👋 Slapped ${result.label}!` : '👋 Slapped Villager!',
-      1.7,
     );
     this.emitHud();
   }
@@ -5555,6 +5648,7 @@ export class ChhupanChhupaiEngine {
     }
 
     this.templeBellCooldown = Math.max(0, this.templeBellCooldown - dt);
+    this.handPumpCooldown = Math.max(0, this.handPumpCooldown - dt);
     this.npcSlapCooldown = Math.max(0, this.npcSlapCooldown - dt);
 
     for (let i = 0; i < this.templeBells.length; i++) {
@@ -5583,6 +5677,76 @@ export class ChhupanChhupaiEngine {
         const waveMat = bell.ringWave.material as THREE.MeshBasicMaterial;
         waveMat.opacity = (1 - bell.waveProgress) * 0.72;
         bell.ringWave.visible = bell.waveProgress < 1;
+      }
+    }
+
+    for (let i = 0; i < this.handPumps.length; i++) {
+      const pump = this.handPumps[i];
+      if (pump.pumpCycle > 0) {
+        pump.pumpCycle = Math.max(0, pump.pumpCycle - dt * 2.2);
+        const p = 1 - pump.pumpCycle;
+        pump.handleAngle = Math.sin(p * Math.PI) * 0.58;
+        pump.handlePivot.rotation.z = pump.handleAngle;
+      } else if (pump.handlePivot.rotation.z !== 0) {
+        pump.handleAngle = 0;
+        pump.handlePivot.rotation.z = 0;
+      }
+
+      if (pump.flowTimer > 0) {
+        pump.flowTimer = Math.max(0, pump.flowTimer - dt);
+        const strength = Math.min(1, pump.flowTimer / 0.45);
+        const activeFlow = pump.flowTimer > 0.01;
+        pump.waterStream.visible = activeFlow;
+        pump.splashDrops.visible = activeFlow;
+        pump.splashRipple.visible = activeFlow;
+
+        if (activeFlow) {
+          const pulse = 0.88 + Math.sin(this.elapsed * 24 + i * 1.7) * 0.16;
+          pump.waterStream.scale.set(1, 1, Math.max(0.45, pulse * strength));
+          pump.waterStream.position.x = (1 - strength) * -0.025;
+
+          const surfaceY = 0.185 + pump.fillLevel * 0.29;
+          pump.splashDrops.position.y = surfaceY + 0.02;
+          const drops = pump.splashDrops.children;
+          for (let d = 0; d < drops.length; d++) {
+            const drop = drops[d];
+            const phase = (drop.userData.phase as number) || 0;
+            const angle = (drop.userData.angle as number) || 0;
+            const cycle = ((this.elapsed * 5.8 + phase) % 1 + 1) % 1;
+            const radius = (0.04 + cycle * 0.16) * strength;
+            const hopY = Math.sin(cycle * Math.PI) * 0.22 * strength;
+            drop.position.set(
+              Math.cos(angle) * radius,
+              hopY,
+              Math.sin(angle) * radius,
+            );
+            const dropScale = (1 - cycle * 0.45) * strength;
+            drop.scale.setScalar(Math.max(0.2, dropScale));
+          }
+
+          const rCycle = ((this.elapsed * 3.1 + i * 0.37) % 1 + 1) % 1;
+          pump.splashRipple.position.y = surfaceY + 0.014;
+          const rScale = 0.48 + rCycle * 1.05;
+          pump.splashRipple.scale.set(rScale, rScale, 1);
+          const rippleMat = pump.splashRipple.material as THREE.MeshBasicMaterial;
+          rippleMat.opacity = (1 - rCycle) * 0.78 * strength;
+        }
+      } else {
+        if (pump.waterStream.visible) pump.waterStream.visible = false;
+        if (pump.splashDrops.visible) pump.splashDrops.visible = false;
+        if (pump.splashRipple.visible) pump.splashRipple.visible = false;
+        if (pump.fillLevel > 0) {
+          pump.fillLevel = Math.max(0, pump.fillLevel - dt * 0.055);
+        }
+      }
+
+      if (pump.fillLevel > 0.02) {
+        pump.bucketWater.visible = true;
+        pump.bucketWater.position.y = 0.185 + pump.fillLevel * 0.29;
+        const waterScale = 0.85 + pump.fillLevel * 0.23;
+        pump.bucketWater.scale.set(waterScale, waterScale, 1);
+      } else if (pump.bucketWater.visible) {
+        pump.bucketWater.visible = false;
       }
     }
 
@@ -5648,6 +5812,8 @@ export class ChhupanChhupaiEngine {
     let slapNpcLabel: string | null = null;
     let canRingTempleBell = false;
     let templeBellLabel: string | null = null;
+    let canPumpWater = false;
+    let handPumpLabel: string | null = null;
     let canHandshake = false;
     let handshakeTargetName: string | null = null;
     let canSit = false;
@@ -5713,6 +5879,11 @@ export class ChhupanChhupaiEngine {
           canRingTempleBell = true;
           templeBellLabel = bell.label;
         }
+      }
+      const nearestPump = this.findNearestHandPump(4.2);
+      if (nearestPump) {
+        canPumpWater = true;
+        handPumpLabel = nearestPump.label;
       }
       if (this.npcSlapCooldown <= 0 && this.activeNpcSystem) {
         const pPos = this.playerActor.rig.root.position;
@@ -5852,6 +6023,8 @@ export class ChhupanChhupaiEngine {
       slapNpcLabel ?? '',
       canRingTempleBell,
       templeBellLabel ?? '',
+      canPumpWater,
+      handPumpLabel ?? '',
       canHandshake,
       handshakeTargetName ?? '',
       canSit,
@@ -5905,6 +6078,8 @@ export class ChhupanChhupaiEngine {
       slapNpcLabel,
       canRingTempleBell,
       templeBellLabel,
+      canPumpWater,
+      handPumpLabel,
       canHandshake,
       handshakeTargetName,
       canSit,
@@ -6593,6 +6768,9 @@ export class ChhupanChhupaiEngine {
     } else if (e.code === 'KeyB' && !e.repeat) {
       e.preventDefault();
       this.tryRingTempleBell();
+    } else if (e.code === 'KeyP' && !e.repeat) {
+      e.preventDefault();
+      this.tryPumpHandPump();
     } else if (e.code === 'KeyE' && !e.repeat) {
       e.preventDefault();
       if (this.playerActor?.role === 'seeker') {
@@ -6600,6 +6778,8 @@ export class ChhupanChhupaiEngine {
           this.tryTag();
         } else if (this.findNearestTempleBell()) {
           this.tryRingTempleBell();
+        } else if (this.findNearestHandPump()) {
+          this.tryPumpHandPump();
         } else {
           this.trySlapNpc();
         }
@@ -6608,6 +6788,8 @@ export class ChhupanChhupaiEngine {
           this.trySlapHider();
         } else if (this.findNearestTempleBell()) {
           this.tryRingTempleBell();
+        } else if (this.findNearestHandPump()) {
+          this.tryPumpHandPump();
         } else {
           this.trySlapNpc();
         }

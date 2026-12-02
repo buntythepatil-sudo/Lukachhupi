@@ -239,7 +239,7 @@ export function buildEnterableRoom(
     addWallSeg(-halfW + t * 0.5, 0, t, d - t * 2);
   }
 
-  // Roof slab (fades smoothly when player enters room)
+  // Roof slab (fades smoothly when player enters room) with recessed glowing interior ceiling light panel
   const fadeRoofMat = roofMat.clone();
   fadeRoofMat.transparent = true;
   fadeRoofMat.opacity = 1;
@@ -249,35 +249,77 @@ export function buildEnterableRoom(
   roof.receiveShadow = true;
   room.add(roof);
 
+  // Warm recessed ceiling light panel & inner floor baseboard trim so floor/walls/ceiling never visually merge
+  const ceilingLightMat = new THREE.MeshStandardMaterial({
+    color: 0xfffdf6,
+    emissive: 0xffe8b8,
+    emissiveIntensity: 1.15,
+    roughness: 0.2,
+  });
+  const lightPanel = new THREE.Mesh(
+    getBoxGeo(Math.max(1.4, w * 0.44), 0.06, Math.max(1.2, d * 0.4)),
+    ceilingLightMat,
+  );
+  lightPanel.position.set(0, h - 0.03, 0);
+  room.add(lightPanel);
+
   // Realistic architectural detailing (plinth trim, roof cornice, mullioned windows, entrance canopy)
   // Tagged as lodDetail so distant facades stay fast on Android while looking razor-sharp up close
   const detailGroup = new THREE.Group();
   detailGroup.userData.lodDetail = true;
   detailGroup.userData.lodDistance = 48;
 
-  const trimMat = createArchitecturalMetalMaterial('#3d4550', 0.62, 0.34);
-  const plinthMat = createArchitecturalStoneMaterial('#6e6b65', '#5a5751', 4);
-  const windowGlassMat = createModernGlassMaterial(0x6fa8cc, 0.56);
-  const canopyGlassMat = createModernGlassMaterial(0x9fd2eb, 0.48);
+  const trimMat = createArchitecturalMetalMaterial('#2d3642', 0.66, 0.32);
+  const plinthMat = createArchitecturalStoneMaterial('#55514b', '#3f3c37', 4);
+  const windowGlassMat = createModernGlassMaterial(0x7cc0e8, 0.52);
+  const canopyGlassMat = createModernGlassMaterial(0xa7daf2, 0.46);
 
-  // Base stone plinth & upper parapet fascia around perimeter
-  const plinthN = new THREE.Mesh(getBoxGeo(w + 0.12, 0.26, 0.08), plinthMat);
-  plinthN.position.set(0, 0.13, -halfD - 0.02);
-  const plinthS = new THREE.Mesh(getBoxGeo(w + 0.12, 0.26, 0.08), plinthMat);
-  plinthS.position.set(0, 0.13, halfD + 0.02);
-  const corniceN = new THREE.Mesh(getBoxGeo(w + 0.52, 0.16, 0.16), trimMat);
-  corniceN.position.set(0, h + 0.26, -halfD - 0.16);
-  const corniceS = new THREE.Mesh(getBoxGeo(w + 0.52, 0.16, 0.16), trimMat);
-  corniceS.position.set(0, h + 0.26, halfD + 0.16);
-  const corniceE = new THREE.Mesh(getBoxGeo(0.16, 0.16, d + 0.52), trimMat);
-  corniceE.position.set(halfW + 0.16, h + 0.26, 0);
-  const corniceW = new THREE.Mesh(getBoxGeo(0.16, 0.16, d + 0.52), trimMat);
-  corniceW.position.set(-halfW - 0.16, h + 0.26, 0);
-  detailGroup.add(plinthN, plinthS, corniceN, corniceS, corniceE, corniceW);
+  // Base stone plinth, architectural dado accent & upper parapet fascia around full perimeter
+  const plinthN = new THREE.Mesh(getBoxGeo(w + 0.14, 0.38, 0.09), plinthMat);
+  plinthN.position.set(0, 0.19, -halfD - 0.02);
+  const plinthS = new THREE.Mesh(getBoxGeo(w + 0.14, 0.38, 0.09), plinthMat);
+  plinthS.position.set(0, 0.19, halfD + 0.02);
+  const plinthE = new THREE.Mesh(getBoxGeo(0.09, 0.38, d + 0.14), plinthMat);
+  plinthE.position.set(halfW + 0.02, 0.19, 0);
+  const plinthW = new THREE.Mesh(getBoxGeo(0.09, 0.38, d + 0.14), plinthMat);
+  plinthW.position.set(-halfW - 0.02, 0.19, 0);
+  const corniceN = new THREE.Mesh(getBoxGeo(w + 0.56, 0.28, 0.2), trimMat);
+  corniceN.position.set(0, h + 0.28, -halfD - 0.16);
+  const corniceS = new THREE.Mesh(getBoxGeo(w + 0.56, 0.28, 0.2), trimMat);
+  corniceS.position.set(0, h + 0.28, halfD + 0.16);
+  const corniceE = new THREE.Mesh(getBoxGeo(0.2, 0.28, d + 0.56), trimMat);
+  corniceE.position.set(halfW + 0.16, h + 0.28, 0);
+  const corniceW = new THREE.Mesh(getBoxGeo(0.2, 0.28, d + 0.56), trimMat);
+  corniceW.position.set(-halfW - 0.16, h + 0.28, 0);
+  // Warm exterior doorway sconce light bar above the entrance so doorways stand out clearly
+  const porchGlow = new THREE.Mesh(
+    getBoxGeo(
+      doorSide === 'north' || doorSide === 'south' ? doorWidth + 0.3 : 0.12,
+      0.11,
+      doorSide === 'east' || doorSide === 'west' ? doorWidth + 0.3 : 0.12,
+    ),
+    ceilingLightMat,
+  );
+  if (doorSide === 'south') porchGlow.position.set(0, 2.48, halfD + 0.08);
+  else if (doorSide === 'north') porchGlow.position.set(0, 2.48, -halfD - 0.08);
+  else if (doorSide === 'east') porchGlow.position.set(halfW + 0.08, 2.48, 0);
+  else porchGlow.position.set(-halfW - 0.08, 2.48, 0);
 
-  // Architectural facade windows with metallic frames on non-door walls
-  const winH = Math.min(1.55, Math.max(0.9, h * 0.38));
-  const winY = Math.min(h - 0.85, Math.max(1.55, h * 0.54));
+  detailGroup.add(
+    plinthN,
+    plinthS,
+    plinthE,
+    plinthW,
+    corniceN,
+    corniceS,
+    corniceE,
+    corniceW,
+    porchGlow,
+  );
+
+  // Architectural facade windows with metallic frames on non-door walls (scales cleanly with tall roofs)
+  const winH = Math.min(2.1, Math.max(1.05, h * 0.38));
+  const winY = Math.min(h - 1.05, Math.max(1.7, h * 0.52));
   const addWindowBank = (
     wx: number,
     wz: number,
@@ -285,14 +327,14 @@ export function buildEnterableRoom(
     alongX: boolean,
   ) => {
     const count = Math.max(1, Math.min(3, Math.floor((span - 1.6) / 2.6)));
-    const panelW = Math.min(1.85, (span - 1.8) / count - 0.45);
+    const panelW = Math.min(1.9, (span - 1.8) / count - 0.45);
     if (panelW < 0.65) return;
     for (let i = 0; i < count; i++) {
       const offset = (i - (count - 1) * 0.5) * (panelW + 0.55);
       const px = alongX ? wx + offset : wx;
       const pz = alongX ? wz : wz + offset;
       const frame = new THREE.Mesh(
-        getBoxGeo(alongX ? panelW + 0.14 : 0.1, winH + 0.14, alongX ? 0.1 : panelW + 0.14),
+        getBoxGeo(alongX ? panelW + 0.16 : 0.1, winH + 0.16, alongX ? 0.1 : panelW + 0.16),
         trimMat,
       );
       frame.position.set(px, winY, pz);
@@ -343,20 +385,6 @@ export function buildEnterableRoom(
     canopyRim.position.set(-halfW - 0.55, canopyY - 0.02, 0);
   }
   detailGroup.add(canopy, canopyRim);
-
-  // Subtle illuminated interior ceiling LED panel (visible through open doorway)
-  const ceilingLightMat = new THREE.MeshStandardMaterial({
-    color: 0xfff8ea,
-    emissive: 0xffe8ba,
-    emissiveIntensity: 0.72,
-    roughness: 0.2,
-  });
-  const ceilingLight = new THREE.Mesh(
-    getBoxGeo(Math.min(3.2, w * 0.45), 0.06, Math.min(2.4, d * 0.4)),
-    ceilingLightMat,
-  );
-  ceilingLight.position.set(0, h - 0.08, 0);
-  detailGroup.add(ceilingLight);
   room.add(detailGroup);
 
   if (addInteriorProps) {
@@ -735,6 +763,105 @@ export function createArchitecturalStoneMaterial(
 }
 
 /**
+ * Architectural painted stucco / acoustic wall panel PBR material with rich color depth,
+ * subtle vertical panel seams, and fine plaster grain (prevents flat washed-out walls).
+ */
+export function createArchitecturalWallMaterial(
+  baseHex = '#c9b79f',
+  seamHex = '#a8967e',
+  repeat = 6,
+  roughness = 0.68,
+): THREE.MeshStandardMaterial {
+  const key = `wall_${baseHex}_${seamHex}_${repeat}_${roughness.toFixed(2)}`;
+  const cached = pbrMaterialCache.get(key);
+  if (cached) return cached;
+
+  const tex = getTiledCanvasTexture(
+    `wall512_${baseHex}_${seamHex}`,
+    (ctx, w, h) => {
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle architectural wall panel tonal depth & shadow reveals
+      const cols = 4;
+      const rows = 2;
+      const cw = w / cols;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const shade = ((r * 5 + c * 11) % 5) - 2;
+          ctx.fillStyle =
+            shade >= 0
+              ? `rgba(255,255,255,${(shade * 0.014).toFixed(3)})`
+              : `rgba(18,16,14,${(-shade * 0.018).toFixed(3)})`;
+          ctx.fillRect(c * cw, r * rh, cw, rh);
+        }
+      }
+
+      // Crisp architectural reveal lines
+      ctx.strokeStyle = seamHex;
+      ctx.lineWidth = 2;
+      for (let c = 0; c <= cols; c++) {
+        ctx.beginPath();
+        ctx.moveTo(c * cw, 0);
+        ctx.lineTo(c * cw, h);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, rh);
+      ctx.lineTo(w, rh);
+      ctx.stroke();
+
+      // Subtle organic matte stucco plaster micro-texture
+      for (let i = 0; i < 480; i++) {
+        const sx = (i * 83) % w;
+        const sy = (i * 61 + Math.floor(i / 6) * 23) % h;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(18,15,12,0.05)';
+        ctx.fillRect(sx, sy, 3, 2);
+      }
+    },
+    repeat,
+    repeat,
+    512,
+  );
+
+  const bump = getTiledBumpTexture(
+    `wall_panel_${repeat}`,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#505050';
+      ctx.lineWidth = 2.5;
+      const cw = w / 4;
+      for (let c = 0; c <= 4; c++) {
+        ctx.beginPath();
+        ctx.moveTo(c * cw, 0);
+        ctx.lineTo(c * cw, h);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.5);
+      ctx.lineTo(w, h * 0.5);
+      ctx.stroke();
+    },
+    repeat,
+    repeat,
+    256,
+  );
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    bumpMap: bump,
+    bumpScale: 0.018,
+    roughness,
+    metalness: 0.05,
+    envMapIntensity: 0.85,
+  });
+  pbrMaterialCache.set(key, mat);
+  return mat;
+}
+
+/**
  * Brushed architectural metal (steel, bronze, verdigris copper, champagne gold) with subtle grain & patina.
  */
 export function createArchitecturalMetalMaterial(
@@ -1039,8 +1166,9 @@ export function createCricketTurfMaterial(repeat = 14): THREE.MeshStandardMateri
 }
 
 /**
- * Adds a smooth walkable ramp/stairway connecting floorY0 to floorY1 along +Z or -Z or +X or -X.
- * Generates stepped climbable box colliders so players & AI walk cleanly without snagging.
+ * Adds a smooth walkable solid-masonry stairway connecting floorY0 to floorY1 along +Z, -Z, +X, or -X.
+ * Every step extends solidly down to `startY` (zero hollow cavities underneath) and side balustrades
+ * prevent clipping through or stepping off the staircase flanks.
  */
 export function buildWalkableStairs(
   ctx: MapBuildContext,
@@ -1059,24 +1187,25 @@ export function buildWalkableStairs(
   },
 ): void {
   const parent = opts.parent ?? ctx.group;
-  const steps = Math.max(4, opts.steps ?? Math.ceil(Math.abs(opts.endY - opts.startY) / 0.34));
+  const rise = Math.abs(opts.endY - opts.startY);
+  const steps = Math.max(4, opts.steps ?? Math.ceil(rise / 0.25));
   const dy = (opts.endY - opts.startY) / steps;
   const dl = opts.runLength / steps;
   const dirX = opts.axis === '+x' ? 1 : opts.axis === '-x' ? -1 : 0;
   const dirZ = opts.axis === '+z' ? 1 : opts.axis === '-z' ? -1 : 0;
+  const baseY = Math.min(opts.startY, opts.endY);
 
   for (let i = 0; i < steps; i++) {
     const topY = opts.startY + dy * (i + 1);
-    const prevY = Math.max(0, opts.startY + dy * i - 0.15);
-    const stepH = Math.max(0.24, topY - prevY);
+    const stepH = Math.max(0.24, topY - baseY);
     const dist = dl * (i + 0.5);
     const cx = opts.startX + dirX * dist;
     const cz = opts.startZ + dirZ * dist;
-    const sx = dirX !== 0 ? dl + 0.08 : opts.width;
-    const sz = dirZ !== 0 ? dl + 0.08 : opts.width;
+    const sx = dirX !== 0 ? dl + 0.06 : opts.width;
+    const sz = dirZ !== 0 ? dl + 0.06 : opts.width;
 
     const mesh = new THREE.Mesh(getBoxGeo(sx, stepH, sz), opts.stepMat);
-    mesh.position.set(cx, topY - stepH * 0.5, cz);
+    mesh.position.set(cx, baseY + stepH * 0.5, cz);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
     parent.add(mesh);
@@ -1086,9 +1215,9 @@ export function buildWalkableStairs(
       maxX: cx + sx * 0.5,
       minZ: cz - sz * 0.5,
       maxZ: cz + sz * 0.5,
-      minY: prevY,
+      minY: baseY,
       topY,
-      blocksSight: false,
+      blocksSight: stepH > 1.35,
       climbable: true,
     });
   }
@@ -1098,28 +1227,52 @@ export function buildWalkableStairs(
     const pitch = Math.atan2(opts.endY - opts.startY, opts.runLength);
     const midDist = opts.runLength * 0.5;
     const midY = (opts.startY + opts.endY) * 0.5 + 0.95;
+    const wallThick = 0.22;
+    const wallSegs = 4;
+    const segRun = opts.runLength / wallSegs;
 
     for (const side of [-1, 1]) {
-      const offset = side * (opts.width * 0.5 + 0.06);
+      const offset = side * (opts.width * 0.5 + wallThick * 0.5 + 0.02);
       const rx = opts.startX + dirX * midDist + (dirZ !== 0 ? offset : 0);
       const rz = opts.startZ + dirZ * midDist + (dirX !== 0 ? offset : 0);
 
+      // Sloped top coping handrail
       const rail = new THREE.Mesh(
-        getBoxGeo(dirX !== 0 ? slopeLen : 0.08, 0.08, dirZ !== 0 ? slopeLen : 0.08),
+        getBoxGeo(dirX !== 0 ? slopeLen + 0.14 : wallThick + 0.08, 0.11, dirZ !== 0 ? slopeLen + 0.14 : wallThick + 0.08),
         opts.railMat,
       );
       rail.position.set(rx, midY, rz);
       if (dirZ !== 0) rail.rotation.x = dirZ > 0 ? -pitch : pitch;
       else rail.rotation.z = dirX > 0 ? pitch : -pitch;
+      rail.castShadow = true;
       parent.add(rail);
 
-      for (const endT of [0.05, 0.5, 0.95]) {
-        const px = opts.startX + dirX * opts.runLength * endT + (dirZ !== 0 ? offset : 0);
-        const pz = opts.startZ + dirZ * opts.runLength * endT + (dirX !== 0 ? offset : 0);
-        const py = opts.startY + (opts.endY - opts.startY) * endT;
-        const post = new THREE.Mesh(getBoxGeo(0.08, 0.98, 0.08), opts.railMat);
-        post.position.set(px, py + 0.49, pz);
-        parent.add(post);
+      // Solid stepped masonry balustrade wall & non-climbable side colliders (blocks walking through sides!)
+      for (let s = 0; s < wallSegs; s++) {
+        const tMid = (s + 0.5) / wallSegs;
+        const segTopY = opts.startY + (opts.endY - opts.startY) * ((s + 1) / wallSegs) + 0.84;
+        const segH = Math.max(0.75, segTopY - baseY);
+        const wx = opts.startX + dirX * (opts.runLength * tMid) + (dirZ !== 0 ? offset : 0);
+        const wz = opts.startZ + dirZ * (opts.runLength * tMid) + (dirX !== 0 ? offset : 0);
+        const wsx = dirX !== 0 ? segRun + 0.04 : wallThick;
+        const wsz = dirZ !== 0 ? segRun + 0.04 : wallThick;
+
+        const wallMesh = new THREE.Mesh(getBoxGeo(wsx, segH, wsz), opts.railMat);
+        wallMesh.position.set(wx, baseY + segH * 0.5, wz);
+        wallMesh.castShadow = true;
+        wallMesh.receiveShadow = true;
+        parent.add(wallMesh);
+
+        ctx.boxes.push({
+          minX: wx - wsx * 0.5,
+          maxX: wx + wsx * 0.5,
+          minZ: wz - wsz * 0.5,
+          maxZ: wz + wsz * 0.5,
+          minY: baseY,
+          topY: segTopY,
+          blocksSight: segH > 1.4,
+          climbable: false,
+        });
       }
     }
   }
