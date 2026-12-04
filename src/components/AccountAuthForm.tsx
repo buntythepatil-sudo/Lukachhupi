@@ -143,7 +143,7 @@ export function AccountAuthForm({
               );
               if (localError) setLocalError(null);
             }}
-            placeholder="e.g. raju_1995"
+            placeholder="e.g. kanha_1995"
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"

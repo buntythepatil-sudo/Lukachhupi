@@ -118,6 +118,8 @@ const ALLOWED_ANIM_STATES = new Set<CharacterAnimState>([
   'emote_dance',
   'emote_clap',
   'emote_cry',
+  'ride_bicycle',
+  'ride_scooter',
 ]);
 
 const ALLOWED_EXPRESSIONS = new Set<FacialExpression>([

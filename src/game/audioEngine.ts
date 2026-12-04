@@ -2688,6 +2688,113 @@ export class VillageAudioEngine {
     }
   }
 
+  /** Player-triggered bicycle brass bell ("Tring-Tring!") or vintage scooter horn ("Peep-Peep!") */
+  public playVehicleHorn(vehicle: 'bicycle' | 'scooter'): void {
+    if (this.disposed || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') {
+      return;
+    }
+    if (this.settings.sfxVolume <= 0.001) return;
+    const now = this.ctx.currentTime;
+
+    if (vehicle === 'bicycle') {
+      const partials = [1880, 3760, 5610, 6420];
+      for (let ring = 0; ring < 2; ring++) {
+        const start = now + ring * 0.145;
+        for (let i = 0; i < partials.length; i++) {
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(partials[i], start);
+          const env = this.ctx.createGain();
+          const partVol = 0.24 * (i === 0 ? 0.55 : i === 1 ? 0.35 : 0.16);
+          env.gain.setValueAtTime(0.0001, start);
+          env.gain.linearRampToValueAtTime(partVol, start + 0.004);
+          env.gain.exponentialRampToValueAtTime(
+            0.0001,
+            start + (ring === 1 ? 0.58 : 0.2),
+          );
+          osc.connect(env);
+          env.connect(this.sfxGain);
+          osc.start(start);
+          osc.stop(start + 0.62);
+        }
+      }
+      return;
+    }
+
+    // Classic 1995 Chetak two-tone "Peep-Peep!" scooter horn
+    for (let beep = 0; beep < 2; beep++) {
+      const start = now + beep * 0.175;
+      const dur = beep === 1 ? 0.16 : 0.11;
+      for (const freq of [438, 554]) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, start);
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1150, start);
+        filter.Q.setValueAtTime(1.8, start);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, start);
+        env.gain.linearRampToValueAtTime(0.11, start + 0.012);
+        env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(filter);
+        filter.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(start);
+        osc.stop(start + dur + 0.03);
+      }
+    }
+  }
+
+  /** Lightweight procedural scooter 2-stroke putt-putt or bicycle chain-tick pulse */
+  public playVehicleDrivePulse(
+    vehicle: 'bicycle' | 'scooter',
+    speedRatio: number,
+  ): void {
+    if (this.disposed || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') {
+      return;
+    }
+    if (this.settings.sfxVolume <= 0.001) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1.2, speedRatio));
+
+    if (vehicle === 'bicycle') {
+      // Crisp freewheel/chain metallic click while pedaling
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(980 + clamped * 260, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.032 + clamped * 0.018, now + 0.003);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      osc.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.038);
+      return;
+    }
+
+    // Classic Indian 2-stroke Chetak scooter rhythmic putt-putt exhaust thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    const baseHz = 56 + clamped * 44;
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.72, now + 0.065);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(210 + clamped * 220, now);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.055 + clamped * 0.04, now + 0.01);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
   /** Classic Indian cast-iron Hand Pump (Chapakal): squeaky lever + clank + water splash */
   public playHandPump(volume = 0.2): void {
     if (!this.ctx || !this.ambienceGain) return;

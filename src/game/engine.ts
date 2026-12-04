@@ -88,9 +88,16 @@ import {
   SpectateTargetInfo,
   TeamRole,
   TempleBellInteractive,
+  VehicleType,
   VillageColliders,
   VillageMinimapLayout,
 } from './types';
+import {
+  createVehicleRig,
+  VEHICLE_MAX_DURATION_SEC,
+  VEHICLE_SPECS,
+  VehicleRig,
+} from './vehicles';
 import { VILLAGE_MINIMAP_LAYOUT, VillageBuildResult } from './village';
 import { VillageNpcSystem } from './villageNpcSystem';
 
@@ -418,6 +425,12 @@ export class ChhupanChhupaiEngine {
   private npcSlapCooldown = 0;
   private templeBellCooldown = 0;
   private handPumpCooldown = 0;
+  private activeVehicle: VehicleType | null = null;
+  private activeVehicleRig: VehicleRig | null = null;
+  private vehicleTimeRemaining = VEHICLE_MAX_DURATION_SEC;
+  private vehicleDriveAudioAccum = 0;
+  private vehicleHornCooldown = 0;
+  private vehicleBankAngle = 0;
   private mutedPlayerIds = new Set<string>();
   private previewEmote: EmoteType | null = null;
   private previewEmoteTimer = 0;
@@ -1318,6 +1331,7 @@ export class ChhupanChhupaiEngine {
   }
 
   private clearActors(): void {
+    this.dismountVehicle(false);
     for (const actor of this.actors) {
       this.disposeSprite(actor.rig.root, actor.nameplateSprite);
       actor.nameplateSprite = null;
@@ -1331,6 +1345,14 @@ export class ChhupanChhupaiEngine {
     this.seekerActor = null;
     this.nearbyAudioActors.length = 0;
     this.audio.resetFootstepTrackers();
+  }
+
+  private resetVehicleForNewGame(): void {
+    this.dismountVehicle(false);
+    this.vehicleTimeRemaining = VEHICLE_MAX_DURATION_SEC;
+    this.vehicleDriveAudioAccum = 0;
+    this.vehicleHornCooldown = 0;
+    this.vehicleBankAngle = 0;
   }
 
   private clearPreviewRig(): void {
@@ -1510,6 +1532,7 @@ export class ChhupanChhupaiEngine {
 
     this.clearPreviewRig();
     this.clearActors();
+    this.resetVehicleForNewGame();
 
     this.selectedRole = role;
     this.currentCustomization = { ...customization };
@@ -1779,6 +1802,7 @@ export class ChhupanChhupaiEngine {
 
     this.clearPreviewRig();
     this.clearActors();
+    this.resetVehicleForNewGame();
 
     const cleanPlayerName = customization.name.trim() || 'Player';
     const rig = createCharacterFromCustomization(
@@ -1895,6 +1919,7 @@ export class ChhupanChhupaiEngine {
 
     this.clearPreviewRig();
     this.clearActors();
+    this.resetVehicleForNewGame();
 
     const localPlayer = room.players.find((p) => p.id === localPlayerId);
     this.selectedRole = localPlayer?.role ?? 'hider';
@@ -2936,6 +2961,9 @@ export class ChhupanChhupaiEngine {
       return;
     }
     this.audio.unlock();
+    if (this.activeVehicle) {
+      this.dismountVehicle(false);
+    }
     if (this.playerActor.sitPhase && this.playerActor.sitPhase !== 'none') {
       this.clearSeatedStateImmediate(this.playerActor);
     }
@@ -2949,6 +2977,98 @@ export class ChhupanChhupaiEngine {
       this.emitOnlineLocalState();
     }
     this.emitHud();
+  }
+
+  public startDrivingVehicle(type: VehicleType): void {
+    if (
+      this.phase !== 'playing' ||
+      !this.playerActor ||
+      this.playerActor.caught ||
+      this.pendingWinner !== null ||
+      (this.playerActor.role === 'seeker' && this.countdownTimer > 0)
+    ) {
+      return;
+    }
+
+    // Pressing the same active vehicle button parks it and preserves remaining time
+    if (this.activeVehicle === type) {
+      this.dismountVehicle(true);
+      return;
+    }
+
+    if (this.vehicleTimeRemaining <= 0.05) {
+      this.showBanner('5s vehicle ride already used in this game!', 2.2);
+      this.emitHud();
+      return;
+    }
+
+    this.audio.unlock();
+    const actor = this.playerActor;
+    if (actor.sitPhase && actor.sitPhase !== 'none') {
+      this.clearSeatedStateImmediate(actor);
+    }
+    actor.isHiding = false;
+    actor.activeEmote = null;
+    actor.emoteTimer = 0;
+    actor.handshakeTimer = 0;
+    actor.handshakePartnerId = null;
+
+    // Cleanly replace any existing vehicle rig if switching between bicycle & scooter
+    if (this.activeVehicleRig) {
+      this.activeVehicleRig.root.parent?.remove(this.activeVehicleRig.root);
+      this.activeVehicleRig.dispose();
+      this.activeVehicleRig = null;
+    }
+
+    const rig = createVehicleRig(type);
+    actor.rig.root.add(rig.root);
+    this.activeVehicle = type;
+    this.activeVehicleRig = rig;
+    this.vehicleDriveAudioAccum = 0;
+    this.vehicleBankAngle = 0;
+    this.audio.playVehicleHorn(type);
+
+    const secsLeft = Math.max(0.1, this.vehicleTimeRemaining).toFixed(1);
+    this.showBanner(
+      type === 'scooter'
+        ? `Scooter ride! ${secsLeft}s left (H for horn)`
+        : `Bicycle ride! ${secsLeft}s left (H for bell)`,
+      2.4,
+    );
+    this.emitHud();
+  }
+
+  public dismountVehicle(showNotice = false): void {
+    const prevVehicle = this.activeVehicle;
+    if (this.activeVehicleRig) {
+      this.activeVehicleRig.root.parent?.remove(this.activeVehicleRig.root);
+      this.activeVehicleRig.dispose();
+      this.activeVehicleRig = null;
+    }
+    this.activeVehicle = null;
+    this.vehicleBankAngle = 0;
+    if (this.playerActor) {
+      this.playerActor.rig.root.rotation.z = 0;
+    }
+    if (showNotice && prevVehicle) {
+      const finished = this.vehicleTimeRemaining <= 0.05;
+      this.showBanner(
+        finished
+          ? '5s vehicle boost finished — back on foot!'
+          : `${VEHICLE_SPECS[prevVehicle].label} parked (${this.vehicleTimeRemaining.toFixed(1)}s left)`,
+        2.0,
+      );
+    }
+    if (prevVehicle) {
+      this.emitHud();
+    }
+  }
+
+  public triggerVehicleHorn(): void {
+    if (!this.activeVehicle || this.vehicleHornCooldown > 0) return;
+    this.audio.unlock();
+    this.audio.playVehicleHorn(this.activeVehicle);
+    this.vehicleHornCooldown = 0.6;
   }
 
   public triggerJump(): void {
@@ -3372,6 +3492,9 @@ export class ChhupanChhupaiEngine {
     const seat = this.findNearestAvailableSeat(SIT_RANGE);
     if (!seat) return;
 
+    if (this.activeVehicle) {
+      this.dismountVehicle(false);
+    }
     actor.isHiding = false;
     actor.activeEmote = null;
     actor.emoteTimer = 0;
@@ -4678,6 +4801,17 @@ export class ChhupanChhupaiEngine {
     const prevZ = pos.z;
     const wasGrounded = actor.grounded;
     let actualSpeed = 0;
+    let steerDelta = 0;
+
+    this.vehicleHornCooldown = Math.max(0, this.vehicleHornCooldown - dt);
+    if (this.activeVehicle && this.activeVehicleRig) {
+      this.vehicleTimeRemaining = Math.max(0, this.vehicleTimeRemaining - dt);
+      if (this.vehicleTimeRemaining <= 0) {
+        this.dismountVehicle(true);
+      }
+    }
+    const ridingVehicle = this.activeVehicle;
+    const ridingSpec = ridingVehicle ? VEHICLE_SPECS[ridingVehicle] : null;
 
     let moveDeltaX = 0;
     let moveDeltaZ = 0;
@@ -4704,8 +4838,9 @@ export class ChhupanChhupaiEngine {
       );
       _moveDir.normalize();
 
-      const maxSpeed =
-        actor.role === 'seeker'
+      const maxSpeed = ridingSpec
+        ? ridingSpec.speed
+        : actor.role === 'seeker'
           ? SEEKER_PLAYER_SPEED
           : actor.isHiding
             ? HIDER_CROUCH_SPEED
@@ -4720,7 +4855,9 @@ export class ChhupanChhupaiEngine {
       let diff = targetYaw - currentYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      actor.rig.root.rotation.y = currentYaw + diff * (1 - Math.exp(-15 * dt));
+      steerDelta = diff;
+      const turnLambda = ridingSpec ? ridingSpec.turnRate : 15;
+      actor.rig.root.rotation.y = currentYaw + diff * (1 - Math.exp(-turnLambda * dt));
     }
 
     // Apply working upward/downward escalator transport when standing on a mall escalator
@@ -4813,27 +4950,70 @@ export class ChhupanChhupaiEngine {
 
     this.tickActorPhysicsDynamics(actor, effectiveSpeed, dt);
 
+    // Update mounted 3D bicycle/scooter kinematics, banking tilt, and engine/pedal audio
+    if (this.activeVehicle && this.activeVehicleRig && ridingSpec) {
+      const speedRatio = effectiveSpeed / ridingSpec.speed;
+      const targetBank = THREE.MathUtils.clamp(
+        -steerDelta * 0.48 * Math.min(1, speedRatio + 0.15),
+        -ridingSpec.maxBankAngle,
+        ridingSpec.maxBankAngle,
+      );
+      this.vehicleBankAngle = THREE.MathUtils.damp(
+        this.vehicleBankAngle,
+        targetBank,
+        11,
+        dt,
+      );
+      actor.rig.root.rotation.z = this.vehicleBankAngle;
+      this.activeVehicleRig.update(dt, effectiveSpeed, steerDelta * 0.65);
+
+      this.vehicleDriveAudioAccum += dt;
+      const pulseInterval =
+        this.activeVehicle === 'scooter'
+          ? Math.max(0.085, 0.16 - speedRatio * 0.068)
+          : Math.max(0.18, 0.34 - speedRatio * 0.14);
+      if (
+        this.vehicleDriveAudioAccum >= pulseInterval &&
+        (this.activeVehicle === 'scooter' || effectiveSpeed > 0.6)
+      ) {
+        this.vehicleDriveAudioAccum = 0;
+        this.audio.playVehicleDrivePulse(this.activeVehicle, speedRatio);
+      }
+      this.emitHud();
+    } else if (Math.abs(actor.rig.root.rotation.z) > 0.001) {
+      actor.rig.root.rotation.z = THREE.MathUtils.damp(
+        actor.rig.root.rotation.z,
+        0,
+        14,
+        dt,
+      );
+    }
+
     const airHeight = Math.max(0, pos.y - supportY);
 
     const animState: CharacterAnimState =
-      actor.tagLungeTimer && actor.tagLungeTimer > 0
-        ? 'tag_lunge'
-        : actor.bellRingTimer && actor.bellRingTimer > 0
-          ? 'ring_bell'
-          : actor.handshakeTimer && actor.handshakeTimer > 0 && effectiveSpeed <= 0.15
-            ? 'handshake'
-            : !actor.grounded
-              ? 'jump'
-              : actor.activeEmote &&
-                  actor.emoteTimer &&
-                  actor.emoteTimer > 0 &&
-                  effectiveSpeed <= 0.15
-                ? emoteToAnimState(actor.activeEmote)
-                : this.resolveMovementAnimState(
-                    pos,
-                    effectiveSpeed,
-                    actor.isHiding,
-                  );
+      this.activeVehicle && actor.grounded
+        ? this.activeVehicle === 'scooter'
+          ? 'ride_scooter'
+          : 'ride_bicycle'
+        : actor.tagLungeTimer && actor.tagLungeTimer > 0
+          ? 'tag_lunge'
+          : actor.bellRingTimer && actor.bellRingTimer > 0
+            ? 'ring_bell'
+            : actor.handshakeTimer && actor.handshakeTimer > 0 && effectiveSpeed <= 0.15
+              ? 'handshake'
+              : !actor.grounded
+                ? 'jump'
+                : actor.activeEmote &&
+                    actor.emoteTimer &&
+                    actor.emoteTimer > 0 &&
+                    effectiveSpeed <= 0.15
+                  ? emoteToAnimState(actor.activeEmote)
+                  : this.resolveMovementAnimState(
+                      pos,
+                      effectiveSpeed,
+                      actor.isHiding,
+                    );
 
     const interactionProgress =
       animState === 'ring_bell' && actor.bellRingTimer
@@ -5922,6 +6102,17 @@ export class ChhupanChhupaiEngine {
       }
     }
 
+    const vehicleTimeDisplay =
+      Math.round(Math.max(0, this.vehicleTimeRemaining) * 10) / 10;
+    const canDriveVehicle = Boolean(
+      this.phase === 'playing' &&
+        this.playerActor &&
+        !this.playerActor.caught &&
+        this.pendingWinner === null &&
+        !(this.playerActor.role === 'seeker' && this.countdownTimer > 0) &&
+        (this.activeVehicle !== null || this.vehicleTimeRemaining > 0.05),
+    );
+
     const roundedDist = Math.round(nearestDistance * 2) / 2;
     const roundedTime = Math.max(0, Math.ceil(this.timeRemaining));
     const countdownSeconds = Math.max(0, Math.ceil(this.countdownTimer));
@@ -6030,6 +6221,9 @@ export class ChhupanChhupaiEngine {
       canSit,
       isSitting,
       seatLabel ?? '',
+      this.activeVehicle ?? '',
+      vehicleTimeDisplay,
+      canDriveVehicle,
       roundedDist,
       this.seekerMode,
       hidingSpotLabel ?? '',
@@ -6085,6 +6279,10 @@ export class ChhupanChhupaiEngine {
       canSit,
       isSitting,
       seatLabel,
+      activeVehicle: this.activeVehicle,
+      vehicleTimeRemaining: vehicleTimeDisplay,
+      vehicleMaxTime: VEHICLE_MAX_DURATION_SEC,
+      canDriveVehicle,
       nearestDistance: roundedDist,
       seekerMode: this.seekerMode,
       hidingSpotLabel,
@@ -6107,6 +6305,7 @@ export class ChhupanChhupaiEngine {
   }
 
   private completeMatch(winner: MatchWinner): void {
+    this.dismountVehicle(false);
     this.phase = 'ended';
     this.winner = winner;
     this.pendingWinner = null;
@@ -6800,6 +6999,15 @@ export class ChhupanChhupaiEngine {
     } else if (e.code === 'KeyG' && !e.repeat) {
       e.preventDefault();
       this.tryToggleSit();
+    } else if (e.code === 'KeyV' && !e.repeat) {
+      e.preventDefault();
+      this.startDrivingVehicle('bicycle');
+    } else if (e.code === 'KeyN' && !e.repeat) {
+      e.preventDefault();
+      this.startDrivingVehicle('scooter');
+    } else if (e.code === 'KeyH' && !e.repeat && this.activeVehicle) {
+      e.preventDefault();
+      this.triggerVehicleHorn();
     } else if (e.code === 'KeyR' && !e.repeat) {
       this.recenterCamera();
     }

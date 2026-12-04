@@ -30,6 +30,10 @@ export const MAX_STAT_VALUE = 1_000_000;
 
 const PROFILE_STORAGE_KEY = 'gully_chhupan_chhupai_1995_player_profile_v1';
 const PENDING_SYNC_DELTA_KEY = 'gully_chhupan_chhupai_1995_pending_delta_v1';
+const LEGACY_LOCAL_NAME_MIGRATION_KEY =
+  'gully_chhupan_chhupai_1995_default_kanha_local_v1';
+const LEGACY_CLOUD_NAME_MIGRATION_KEY =
+  'gully_chhupan_chhupai_1995_default_kanha_cloud_v1';
 
 export interface PlayerStatsProfile {
   username: string;
@@ -90,7 +94,7 @@ export interface FirestorePlayerProfileDoc {
   updatedAt: Timestamp;
 }
 
-export function clampUsername(raw: string, fallback = 'Raju'): string {
+export function clampUsername(raw: string, fallback = 'Kanha'): string {
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   const clamped = cleaned.slice(0, PROFILE_USERNAME_MAX_LENGTH);
   return clamped.length >= PROFILE_USERNAME_MIN_LENGTH ? clamped : fallback;
@@ -195,10 +199,16 @@ export function sanitizePlayerProfile(
     ),
   );
 
+  const identityCustomized = Boolean(raw?.identityCustomized);
+  const rawUsername =
+    typeof raw?.username === 'string' ? raw.username : 'Kanha';
+  const effectiveUsername =
+    !identityCustomized && rawUsername.trim().toLowerCase() === 'raju'
+      ? 'Kanha'
+      : rawUsername;
+
   return {
-    username: clampUsername(
-      typeof raw?.username === 'string' ? raw.username : 'Raju',
-    ),
+    username: clampUsername(effectiveUsername),
     avatarId: sanitizeAvatarId(raw?.avatarId),
     matchesPlayed,
     matchesWon,
@@ -210,13 +220,13 @@ export function sanitizePlayerProfile(
     unlockedLevel,
     completedLevels: mergedCompleted,
     levelStars,
-    identityCustomized: Boolean(raw?.identityCustomized),
+    identityCustomized,
   };
 }
 
 export function createDefaultPlayerProfile(): PlayerStatsProfile {
   return sanitizePlayerProfile({
-    username: 'Raju',
+    username: 'Kanha',
     avatarId: 'raju',
     matchesPlayed: 0,
     matchesWon: 0,
@@ -232,6 +242,36 @@ export function createDefaultPlayerProfile(): PlayerStatsProfile {
   });
 }
 
+export function migrateLegacyCloudDefaultName(profile: PlayerStatsProfile): {
+  profile: PlayerStatsProfile;
+  migrated: boolean;
+} {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { profile, migrated: false };
+    }
+    const alreadyMigrated =
+      window.localStorage.getItem(LEGACY_CLOUD_NAME_MIGRATION_KEY) === '1';
+    if (alreadyMigrated) {
+      return { profile, migrated: false };
+    }
+    window.localStorage.setItem(LEGACY_CLOUD_NAME_MIGRATION_KEY, '1');
+    if (profile.username.trim().toLowerCase() === 'raju') {
+      return {
+        profile: sanitizePlayerProfile({
+          ...profile,
+          username: 'Kanha',
+          identityCustomized: false,
+        }),
+        migrated: true,
+      };
+    }
+    return { profile, migrated: false };
+  } catch {
+    return { profile, migrated: false };
+  }
+}
+
 export function loadLocalPlayerProfile(): PlayerStatsProfile {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
@@ -239,10 +279,28 @@ export function loadLocalPlayerProfile(): PlayerStatsProfile {
     }
     const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
     if (!raw) {
+      window.localStorage.setItem(LEGACY_LOCAL_NAME_MIGRATION_KEY, '1');
       return createDefaultPlayerProfile();
     }
     const parsed = JSON.parse(raw) as Partial<PlayerStatsProfile>;
-    return sanitizePlayerProfile(parsed);
+    let sanitized = sanitizePlayerProfile(parsed);
+    const alreadyMigrated =
+      window.localStorage.getItem(LEGACY_LOCAL_NAME_MIGRATION_KEY) === '1';
+    if (!alreadyMigrated) {
+      window.localStorage.setItem(LEGACY_LOCAL_NAME_MIGRATION_KEY, '1');
+      if (sanitized.username.trim().toLowerCase() === 'raju') {
+        sanitized = sanitizePlayerProfile({
+          ...sanitized,
+          username: 'Kanha',
+          identityCustomized: false,
+        });
+        window.localStorage.setItem(
+          PROFILE_STORAGE_KEY,
+          JSON.stringify(sanitized),
+        );
+      }
+    }
+    return sanitized;
   } catch {
     return createDefaultPlayerProfile();
   }

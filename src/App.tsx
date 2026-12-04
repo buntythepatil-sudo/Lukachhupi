@@ -12,6 +12,7 @@ import {
   ArrowUp,
   BarChart3,
   Bell,
+  Bike,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -24,6 +25,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Gauge,
   Hand,
   Handshake,
   Link2,
@@ -160,6 +162,7 @@ import {
   loadLocalPlayerProfile,
   loadPendingSyncDelta,
   mergeCloudAndPendingDelta,
+  migrateLegacyCloudDefaultName,
   PlayerStatsProfile,
   PROFILE_USERNAME_MAX_LENGTH,
   saveCloudProfile,
@@ -200,6 +203,7 @@ import {
   MinimapFrame,
   OutfitStyle,
   TeamRole,
+  VehicleType,
 } from './game/types';
 
 const GRAPHICS_QUALITY_OPTIONS: Array<{
@@ -256,6 +260,10 @@ const INITIAL_HUD: HudSnapshot = {
   canSit: false,
   isSitting: false,
   seatLabel: null,
+  activeVehicle: null,
+  vehicleTimeRemaining: 5,
+  vehicleMaxTime: 5,
+  canDriveVehicle: false,
   nearestDistance: 12,
   seekerMode: 'counting',
   hidingSpotLabel: null,
@@ -514,6 +522,12 @@ export default function App() {
         ...prev,
         name: next.username.slice(0, 16),
       }));
+    } else {
+      setCustomization((prev) =>
+        prev.name.trim().toLowerCase() === 'raju'
+          ? { ...prev, name: next.username.slice(0, 16) }
+          : prev,
+      );
     }
   }, []);
 
@@ -591,11 +605,12 @@ export default function App() {
           });
         } else {
           cloudCreatedAtRef.current = fetched.createdAt;
-          const merged = mergeCloudAndPendingDelta(
+          const rawMerged = mergeCloudAndPendingDelta(
             fetched.profile,
             currentLocal,
             pendingDelta,
           );
+          const { profile: merged } = migrateLegacyCloudDefaultName(rawMerged);
           const identityChanged =
             merged.username !== fetched.profile.username ||
             merged.avatarId !== fetched.profile.avatarId;
@@ -1788,6 +1803,18 @@ export default function App() {
 
   const handleToggleSit = () => {
     engineRef.current?.tryToggleSit();
+  };
+
+  const handleDriveVehicle = (type: VehicleType) => {
+    engineRef.current?.startDrivingVehicle(type);
+  };
+
+  const handleDismountVehicle = () => {
+    engineRef.current?.dismountVehicle(true);
+  };
+
+  const handleVehicleHorn = () => {
+    engineRef.current?.triggerVehicleHorn();
   };
 
   const lastTouchActionMapRef = useRef<Map<string, number>>(new Map());
@@ -3144,6 +3171,103 @@ export default function App() {
                   </button>
                 );
               })()}
+
+              {hud.canDriveVehicle &&
+                (hud.activeVehicle ? (
+                  <div className="flex flex-col items-end gap-1.5">
+                    <div className="w-[152px] sm:w-[172px] rounded-xl border border-amber-200/75 bg-[#1d140e]/92 px-2.5 py-1.5 shadow-lg">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-amber-100">
+                        <span className="inline-flex items-center gap-1">
+                          {hud.activeVehicle === 'scooter' ? (
+                            <Gauge className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Bike className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>
+                            {hud.activeVehicle === 'scooter' ? 'SCOOTER' : 'BICYCLE'}
+                          </span>
+                        </span>
+                        <span className="tabular-nums text-amber-300">
+                          {hud.vehicleTimeRemaining.toFixed(1)}s
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-amber-100/15">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-75 ${
+                            hud.activeVehicle === 'scooter'
+                              ? 'bg-sky-400'
+                              : 'bg-emerald-400'
+                          }`}
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                (hud.vehicleTimeRemaining /
+                                  Math.max(0.1, hud.vehicleMaxTime)) *
+                                  100,
+                              ),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        {...makeTouchActionProps('vehicle-horn', handleVehicleHorn)}
+                        aria-label={
+                          hud.activeVehicle === 'scooter'
+                            ? 'Honk Scooter Horn'
+                            : 'Ring Bicycle Bell'
+                        }
+                        className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-amber-200/70 bg-amber-500 hover:bg-amber-400 active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-xs font-bold tracking-wide text-[#1d140e] shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{hud.activeVehicle === 'scooter' ? 'HORN' : 'BELL'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        {...makeTouchActionProps('vehicle-park', handleDismountVehicle)}
+                        aria-label="Park Vehicle"
+                        className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-amber-100/35 bg-[#2a1d14]/95 hover:bg-[#3b291c] active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-xs font-bold tracking-wide text-amber-50 shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
+                      >
+                        <span>PARK</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      {...makeTouchActionProps('ride-bicycle', () =>
+                        handleDriveVehicle('bicycle'),
+                      )}
+                      aria-label={`Ride Bicycle (${hud.vehicleTimeRemaining.toFixed(1)}s left)`}
+                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-emerald-300/60 bg-[#13382e]/92 hover:bg-[#194a3d] active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold tracking-wide text-emerald-50 shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
+                    >
+                      <Bike className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                      <span>CYCLE</span>
+                      <span className="text-[10px] font-semibold text-emerald-200/90 tabular-nums">
+                        {Math.ceil(hud.vehicleTimeRemaining)}s
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      {...makeTouchActionProps('ride-scooter', () =>
+                        handleDriveVehicle('scooter'),
+                      )}
+                      aria-label={`Ride Scooter (${hud.vehicleTimeRemaining.toFixed(1)}s left)`}
+                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-sky-300/65 bg-[#12334a]/92 hover:bg-[#194463] active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold tracking-wide text-sky-50 shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
+                    >
+                      <Gauge className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+                      <span>SCOOTER</span>
+                      <span className="text-[10px] font-semibold text-sky-200/90 tabular-nums">
+                        {Math.ceil(hud.vehicleTimeRemaining)}s
+                      </span>
+                    </button>
+                  </div>
+                ))}
 
               {hud.canRingTempleBell && (
                 <button

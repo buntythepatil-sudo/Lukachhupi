@@ -9,7 +9,7 @@ export interface ProfileAvatarOption {
 }
 
 export const PROFILE_AVATAR_OPTIONS: ProfileAvatarOption[] = [
-  { id: 'raju', label: 'Raju', bgHex: '#3b2b1f', kind: 'character', presetId: 'raju' },
+  { id: 'raju', label: 'Kanha', bgHex: '#3b2b1f', kind: 'character', presetId: 'raju' },
   { id: 'meena', label: 'Meena', bgHex: '#25394a', kind: 'character', presetId: 'meena' },
   { id: 'chintu', label: 'Chintu', bgHex: '#3c3428', kind: 'character', presetId: 'chintu' },
   { id: 'guddi', label: 'Guddi', bgHex: '#4a2634', kind: 'character', presetId: 'guddi' },

@@ -81,6 +81,66 @@ export interface CharacterBuildConfig {
 const fabricTexCache = new Map<string, THREE.CanvasTexture>();
 let cachedSkinBumpTex: THREE.CanvasTexture | null = null;
 let cachedHairStrandTex: THREE.CanvasTexture | null = null;
+let cachedSchoolCrestTex: THREE.CanvasTexture | null = null;
+
+function getSchoolCrestTexture(): THREE.CanvasTexture {
+  if (cachedSchoolCrestTex) return cachedSchoolCrestTex;
+  const S = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, S, S);
+
+  // Outer golden-navy circular embroidered crest
+  ctx.fillStyle = '#e8a818';
+  ctx.beginPath();
+  ctx.arc(64, 64, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#1b2748';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(64, 64, 53, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#1b2748';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(64, 64, 41, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner emblem shield + open book / torch motif
+  ctx.fillStyle = '#1b2748';
+  ctx.beginPath();
+  ctx.arc(64, 64, 24, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#f9d45c';
+  ctx.beginPath();
+  ctx.moveTo(64, 43);
+  ctx.lineTo(76, 58);
+  ctx.lineTo(64, 83);
+  ctx.lineTo(52, 58);
+  ctx.closePath();
+  ctx.fill();
+
+  // Decorative embroidered dots around wreath border
+  ctx.fillStyle = '#1b2748';
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(a) * 47, 64 + Math.sin(a) * 47, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedSchoolCrestTex = tex;
+  return tex;
+}
 
 function getSkinBumpTexture(): THREE.CanvasTexture {
   if (cachedSkinBumpTex) return cachedSkinBumpTex;
@@ -247,193 +307,345 @@ function addHairGeometry(
   hairMat: THREE.MeshStandardMaterial,
   accentMat: THREE.MeshStandardMaterial,
 ): void {
-  // Base scalp cap shared across most hairstyles
+  // Base scalp cap scaled cleanly to the 0.242 Pixar head (centered at y = 0.21)
   if (hairStyle === 'buzz') {
     const buzz = new THREE.Mesh(
-      new THREE.SphereGeometry(0.198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      new THREE.SphereGeometry(0.246, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
       hairMat,
     );
-    buzz.position.set(0, 0.172, -0.01);
-    buzz.rotation.x = -0.15;
+    buzz.position.set(0, 0.222, -0.012);
+    buzz.rotation.x = -0.18;
     head.add(buzz);
     return;
   }
 
   const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.207, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    new THREE.SphereGeometry(0.255, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6),
     hairMat,
   );
-  cap.position.set(0, 0.178, -0.015);
-  cap.rotation.x = -0.2;
+  cap.position.set(0, 0.226, -0.018);
+  cap.rotation.x = -0.22;
   cap.castShadow = true;
   head.add(cap);
 
-  // Subtle sideburn/temple locks for natural hairline framing
+  // Soft back nape hair volume so rear & 3/4 views look lush and complete
+  const backCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.232, 16, 12),
+    hairMat,
+  );
+  backCap.scale.set(1.03, 0.94, 0.86);
+  backCap.position.set(0, 0.205, -0.058);
+  backCap.castShadow = true;
+  head.add(backCap);
+
+  // Subtle sideburn/temple locks framing the cute Pixar ears cleanly
   for (const side of [-1, 1]) {
     const temple = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.028, 0.065, 4, 8),
+      new THREE.CapsuleGeometry(0.032, 0.085, 5, 8),
       hairMat,
     );
-    temple.position.set(side * 0.185, 0.16, 0.025);
-    temple.rotation.z = side * 0.12;
+    temple.position.set(side * 0.228, 0.222, 0.03);
+    temple.rotation.z = side * 0.14;
     head.add(temple);
   }
 
   switch (hairStyle) {
     case 'short_part': {
-      // Sculpted layered 1990s oiled side-part fringe (organic rounded locks instead of boxy cube)
+      // Lush Pixar side-swept layered hair with soft rounded forehead wave
       const mainLock = new THREE.Mesh(
-        new THREE.SphereGeometry(0.145, 12, 8),
+        new THREE.SphereGeometry(0.18, 14, 10),
         hairMat,
       );
-      mainLock.scale.set(1.08, 0.34, 0.72);
-      mainLock.position.set(0.035, 0.285, 0.095);
-      mainLock.rotation.z = -0.16;
-      mainLock.rotation.x = 0.22;
+      mainLock.scale.set(1.16, 0.44, 0.78);
+      mainLock.position.set(0.045, 0.375, 0.125);
+      mainLock.rotation.z = -0.18;
+      mainLock.rotation.x = 0.24;
+      mainLock.castShadow = true;
       head.add(mainLock);
 
       const sideLock = new THREE.Mesh(
-        new THREE.SphereGeometry(0.09, 10, 8),
+        new THREE.SphereGeometry(0.115, 12, 8),
         hairMat,
       );
-      sideLock.scale.set(1.1, 0.36, 0.65);
-      sideLock.position.set(-0.085, 0.275, 0.105);
+      sideLock.scale.set(1.12, 0.42, 0.72);
+      sideLock.position.set(-0.11, 0.362, 0.13);
       sideLock.rotation.z = 0.28;
       head.add(sideLock);
+
+      const frontTuft = new THREE.Mesh(
+        new THREE.SphereGeometry(0.068, 10, 8),
+        hairMat,
+      );
+      frontTuft.scale.set(1.25, 0.6, 0.75);
+      frontTuft.position.set(-0.02, 0.355, 0.19);
+      frontTuft.rotation.z = -0.22;
+      head.add(frontTuft);
       break;
     }
 
     case 'twin_braids': {
-      // Two neat braids with colorful ribbons (classic Indian village schoolgirl look)
+      // Reference Pixar girl hairstyle: soft center-parted wavy crown sweeping behind ears
+      // into TWO chunky woven braids draping gracefully forward over both shoulders!
       for (const side of [-1, 1]) {
+        // Wavy center-parted forehead bangs sweeping smoothly to each side
+        const frontWave = new THREE.Mesh(
+          new THREE.SphereGeometry(0.145, 14, 10),
+          hairMat,
+        );
+        frontWave.scale.set(0.95, 0.56, 0.84);
+        frontWave.position.set(side * 0.105, 0.365, 0.125);
+        frontWave.rotation.z = -side * 0.34;
+        frontWave.rotation.x = 0.22;
+        frontWave.castShadow = true;
+        head.add(frontWave);
+
+        const templeWave = new THREE.Mesh(
+          new THREE.SphereGeometry(0.095, 12, 8),
+          hairMat,
+        );
+        templeWave.scale.set(0.68, 1.08, 0.86);
+        templeWave.position.set(side * 0.218, 0.268, 0.055);
+        templeWave.rotation.z = side * 0.16;
+        head.add(templeWave);
+
+        // Soft bunched braid root behind ear
+        const rootGather = new THREE.Mesh(
+          new THREE.SphereGeometry(0.068, 10, 8),
+          hairMat,
+        );
+        rootGather.position.set(side * 0.205, 0.135, -0.055);
+        head.add(rootGather);
+
+        // Long front-draping woven braid flowing cleanly over the shoulder onto chest
         const braid = new THREE.Group();
-        braid.position.set(side * 0.18, 0.14, -0.06);
-        braid.rotation.z = side * 0.18;
-        for (let b = 0; b < 4; b++) {
-          const bead = new THREE.Mesh(
-            new THREE.SphereGeometry(0.044 - b * 0.004, 8, 8),
+        braid.position.set(side * 0.208, 0.11, -0.02);
+        const plaitCount = 8;
+        for (let b = 0; b < plaitCount; b++) {
+          const t = b / (plaitCount - 1);
+          const r = 0.044 - t * 0.015;
+          // Gently curves forward over the front of the shoulder (just like the reference image)
+          const bx = side * (0.014 * Math.sin(t * Math.PI) - t * 0.025);
+          const by = -b * 0.054;
+          const bz = 0.03 + t * 0.135;
+
+          const leftPlait = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 8, 8),
             hairMat,
           );
-          bead.position.set(0, -b * 0.072, -b * 0.01);
-          bead.castShadow = true;
-          braid.add(bead);
+          leftPlait.scale.set(0.88, 1.15, 0.78);
+          leftPlait.position.set(bx - 0.012, by, bz);
+          leftPlait.rotation.z = 0.38;
+          leftPlait.castShadow = true;
+          braid.add(leftPlait);
+
+          const rightPlait = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 8, 8),
+            hairMat,
+          );
+          rightPlait.scale.set(0.88, 1.15, 0.78);
+          rightPlait.position.set(bx + 0.012, by - 0.018, bz + 0.004);
+          rightPlait.rotation.z = -0.38;
+          rightPlait.castShadow = true;
+          braid.add(rightPlait);
         }
-        // Ribbon bow at bottom of each braid
-        const ribbon = new THREE.Mesh(
-          new THREE.BoxGeometry(0.095, 0.045, 0.04),
-          accentMat,
+
+        // Sleek dark hair elastic tie near bottom of braid (matching reference!)
+        const tieMat = new THREE.MeshStandardMaterial({
+          color: 0x1a2238,
+          roughness: 0.55,
+        });
+        const tieBand = new THREE.Mesh(
+          new THREE.TorusGeometry(0.027, 0.0085, 6, 12),
+          tieMat,
         );
-        ribbon.position.set(0, -0.27, -0.03);
-        braid.add(ribbon);
+        tieBand.rotation.x = Math.PI / 2;
+        tieBand.position.set(-side * 0.024, -0.405, 0.168);
+        braid.add(tieBand);
+
+        // Soft wispy tapered hair tassel below the elastic band
+        const tassel = new THREE.Mesh(
+          new THREE.ConeGeometry(0.034, 0.088, 8),
+          hairMat,
+        );
+        tassel.rotation.x = Math.PI;
+        tassel.position.set(-side * 0.026, -0.46, 0.174);
+        braid.add(tassel);
+
         head.add(braid);
       }
       break;
     }
 
     case 'curly': {
-      const puffOffsets = [
-        [0, 0.34, 0.05],
-        [-0.12, 0.31, 0.06],
-        [0.12, 0.31, 0.05],
-        [-0.16, 0.25, -0.04],
-        [0.16, 0.25, -0.04],
-        [0, 0.32, -0.1],
-        [-0.09, 0.26, -0.15],
-        [0.09, 0.26, -0.15],
+      // Reference Pixar boy hairstyle: lush, bouncy, voluminous dark-espresso curly mop!
+      const curlClusters: Array<[number, number, number, number]> = [
+        // Top lush crown curls
+        [0, 0.455, 0.04, 0.092],
+        [-0.095, 0.445, 0.065, 0.086],
+        [0.095, 0.445, 0.065, 0.086],
+        [-0.175, 0.405, 0.055, 0.078],
+        [0.175, 0.405, 0.055, 0.078],
+        [0, 0.465, -0.065, 0.09],
+        [-0.11, 0.435, -0.075, 0.084],
+        [0.11, 0.435, -0.075, 0.084],
+        // Bouncy forehead fringe curls spilling softly toward brows
+        [-0.045, 0.395, 0.165, 0.074],
+        [0.055, 0.402, 0.162, 0.076],
+        [-0.135, 0.372, 0.145, 0.072],
+        [0.14, 0.374, 0.142, 0.072],
+        [0.0, 0.382, 0.192, 0.064],
+        [-0.085, 0.365, 0.188, 0.06],
+        [0.092, 0.368, 0.185, 0.062],
+        // Side curls framing above the cute Pixar ears
+        [-0.228, 0.34, 0.075, 0.07],
+        [0.228, 0.34, 0.075, 0.07],
+        [-0.242, 0.285, 0.01, 0.066],
+        [0.242, 0.285, 0.01, 0.066],
+        [-0.225, 0.33, -0.07, 0.074],
+        [0.225, 0.33, -0.07, 0.074],
+        [-0.21, 0.255, -0.105, 0.068],
+        [0.21, 0.255, -0.105, 0.068],
+        // Full back & nape curly volume
+        [0, 0.39, -0.165, 0.085],
+        [-0.115, 0.365, -0.17, 0.08],
+        [0.115, 0.365, -0.17, 0.08],
+        [0, 0.295, -0.21, 0.082],
+        [-0.115, 0.275, -0.195, 0.074],
+        [0.115, 0.275, -0.195, 0.074],
+        [0, 0.2, -0.215, 0.072],
+        [-0.095, 0.185, -0.195, 0.064],
+        [0.095, 0.185, -0.195, 0.064],
       ];
-      for (const [px, py, pz] of puffOffsets) {
+      for (let i = 0; i < curlClusters.length; i++) {
+        const [px, py, pz, r] = curlClusters[i];
         const curl = new THREE.Mesh(
-          new THREE.SphereGeometry(0.068, 8, 8),
+          new THREE.SphereGeometry(r, 10, 8),
           hairMat,
         );
+        curl.scale.set(
+          1 + ((i % 3) - 1) * 0.08,
+          0.92 + ((i % 2) * 0.12),
+          1 - ((i % 3) - 1) * 0.06,
+        );
         curl.position.set(px, py, pz);
-        curl.castShadow = true;
+        curl.castShadow = i < 16;
         head.add(curl);
       }
       break;
     }
 
     case 'long_braid': {
-      // Single thick central braid down the back with white jasmine gajra accent
-      const gajraMat = new THREE.MeshStandardMaterial({
-        color: 0xfbf4e4,
-        roughness: 0.7,
-      });
-      const gajra = new THREE.Mesh(
-        new THREE.TorusGeometry(0.068, 0.018, 6, 12),
-        gajraMat,
-      );
-      gajra.position.set(0, 0.14, -0.21);
-      head.add(gajra);
-
-      for (let b = 0; b < 5; b++) {
-        const seg = new THREE.Mesh(
-          new THREE.SphereGeometry(0.055 - b * 0.005, 8, 8),
+      // Soft center-parted front waves + single lush central braid with white jasmine gajra
+      for (const side of [-1, 1]) {
+        const wave = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 12, 10),
           hairMat,
         );
-        seg.position.set(0, 0.11 - b * 0.075, -0.21 - b * 0.008);
+        wave.scale.set(0.95, 0.52, 0.82);
+        wave.position.set(side * 0.1, 0.365, 0.122);
+        wave.rotation.z = -side * 0.32;
+        head.add(wave);
+      }
+      const gajraMat = new THREE.MeshStandardMaterial({
+        color: 0xfdf6e8,
+        roughness: 0.65,
+      });
+      const gajra = new THREE.Mesh(
+        new THREE.TorusGeometry(0.08, 0.022, 6, 14),
+        gajraMat,
+      );
+      gajra.position.set(0, 0.19, -0.255);
+      head.add(gajra);
+
+      for (let b = 0; b < 6; b++) {
+        const seg = new THREE.Mesh(
+          new THREE.SphereGeometry(0.062 - b * 0.0055, 10, 8),
+          hairMat,
+        );
+        seg.position.set(0, 0.155 - b * 0.08, -0.26 - b * 0.008);
         seg.castShadow = true;
         head.add(seg);
       }
       const tie = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.035, 0.035),
+        new THREE.BoxGeometry(0.088, 0.036, 0.036),
         accentMat,
       );
-      tie.position.set(0, -0.24, -0.24);
+      tie.position.set(0, -0.265, -0.295);
       head.add(tie);
       break;
     }
 
     case 'swept_back': {
-      // Sculpted 1990s Bollywood-inspired swept-back teen hair
+      // Voluminous sculpted Pixar swept-back hair
       const crest = new THREE.Mesh(
-        new THREE.SphereGeometry(0.16, 12, 10),
+        new THREE.SphereGeometry(0.2, 14, 10),
         hairMat,
       );
-      crest.scale.set(0.95, 0.44, 1.08);
-      crest.position.set(0, 0.315, 0.02);
-      crest.rotation.x = -0.26;
+      crest.scale.set(0.98, 0.5, 1.12);
+      crest.position.set(0, 0.4, 0.04);
+      crest.rotation.x = -0.24;
       crest.castShadow = true;
       head.add(crest);
 
-      const backSweep = new THREE.Mesh(
-        new THREE.SphereGeometry(0.15, 10, 8),
+      const frontWave = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 12, 8),
         hairMat,
       );
-      backSweep.scale.set(1.12, 0.72, 0.62);
-      backSweep.position.set(0, 0.165, -0.16);
+      frontWave.scale.set(1.3, 0.55, 0.72);
+      frontWave.position.set(0.01, 0.375, 0.175);
+      frontWave.rotation.x = -0.2;
+      head.add(frontWave);
+
+      const backSweep = new THREE.Mesh(
+        new THREE.SphereGeometry(0.185, 12, 8),
+        hairMat,
+      );
+      backSweep.scale.set(1.14, 0.78, 0.65);
+      backSweep.position.set(0, 0.215, -0.195);
       head.add(backSweep);
       break;
     }
 
     case 'high_bun': {
-      // Neat traditional bun (jooda) at back-top of head with bright hair clip
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), hairMat);
-      bun.position.set(0, 0.29, -0.17);
+      // Soft parted bangs + neat high bun (jooda) with bright clip
+      for (const side of [-1, 1]) {
+        const wave = new THREE.Mesh(
+          new THREE.SphereGeometry(0.138, 12, 8),
+          hairMat,
+        );
+        wave.scale.set(0.92, 0.5, 0.8);
+        wave.position.set(side * 0.1, 0.362, 0.12);
+        wave.rotation.z = -side * 0.32;
+        head.add(wave);
+      }
+      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), hairMat);
+      bun.position.set(0, 0.37, -0.205);
       bun.castShadow = true;
       head.add(bun);
 
       const clip = new THREE.Mesh(
-        new THREE.TorusGeometry(0.088, 0.015, 6, 12),
+        new THREE.TorusGeometry(0.106, 0.018, 6, 14),
         accentMat,
       );
-      clip.position.set(0, 0.285, -0.15);
+      clip.position.set(0, 0.362, -0.182);
       clip.rotation.x = 0.45;
       head.add(clip);
       break;
     }
 
     case 'spiky': {
-      const spikes = [
-        [0, 0.36, 0.06, 0.25, 0],
-        [-0.09, 0.35, 0.05, 0.2, 0.3],
-        [0.09, 0.35, 0.05, 0.2, -0.3],
-        [-0.06, 0.36, -0.05, -0.2, 0.2],
-        [0.06, 0.36, -0.05, -0.2, -0.2],
+      // Rounded playful Pixar hair spikes (soft curved tufts instead of sharp rigid cones)
+      const spikes: Array<[number, number, number, number, number]> = [
+        [0, 0.455, 0.09, 0.32, 0],
+        [-0.105, 0.44, 0.08, 0.26, 0.32],
+        [0.105, 0.44, 0.08, 0.26, -0.32],
+        [-0.075, 0.45, -0.055, -0.22, 0.22],
+        [0.075, 0.45, -0.055, -0.22, -0.22],
+        [0, 0.425, 0.165, 0.52, 0.08],
       ];
       for (const [sx, sy, sz, rx, rz] of spikes) {
         const spike = new THREE.Mesh(
-          new THREE.ConeGeometry(0.055, 0.13, 6),
+          new THREE.ConeGeometry(0.072, 0.165, 8),
           hairMat,
         );
         spike.position.set(sx, sy, sz);
@@ -445,45 +657,63 @@ function addHairGeometry(
     }
 
     case 'bob_band': {
-      // Rounded 90s bob cut framing cheeks + bright hairband
+      // Adorable Pixar rounded bob framing cheeks + sleek hairband
       const bob = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.215, 0.228, 0.22, 14, 1, false, Math.PI * 0.28, Math.PI * 1.44),
+        new THREE.CylinderGeometry(
+          0.264,
+          0.28,
+          0.26,
+          16,
+          1,
+          false,
+          Math.PI * 0.28,
+          Math.PI * 1.44,
+        ),
         hairMat,
       );
-      bob.position.set(0, 0.14, -0.01);
+      bob.position.set(0, 0.185, -0.012);
       bob.rotation.y = Math.PI;
       bob.castShadow = true;
       head.add(bob);
 
+      const fringe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.155, 14, 10),
+        hairMat,
+      );
+      fringe.scale.set(1.22, 0.4, 0.72);
+      fringe.position.set(0, 0.36, 0.145);
+      fringe.rotation.x = 0.24;
+      head.add(fringe);
+
       const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.205, 0.02, 6, 16, Math.PI),
+        new THREE.TorusGeometry(0.255, 0.022, 8, 18, Math.PI),
         accentMat,
       );
-      band.position.set(0, 0.21, 0.02);
-      band.rotation.x = -0.3;
+      band.position.set(0, 0.265, 0.025);
+      band.rotation.x = -0.32;
       head.add(band);
       break;
     }
 
     case 'wavy': {
-      // Medium wavy teen hair covering nape and ears with organic soft front wave
+      // Soft voluminous wavy Pixar hair
       const backMass = new THREE.Mesh(
-        new THREE.SphereGeometry(0.21, 14, 10),
+        new THREE.SphereGeometry(0.258, 16, 12),
         hairMat,
       );
-      backMass.scale.set(1.06, 0.92, 0.96);
-      backMass.position.set(0, 0.18, -0.055);
+      backMass.scale.set(1.06, 0.94, 0.96);
+      backMass.position.set(0, 0.23, -0.065);
       backMass.castShadow = true;
       head.add(backMass);
 
       const wave = new THREE.Mesh(
-        new THREE.SphereGeometry(0.14, 12, 8),
+        new THREE.SphereGeometry(0.175, 14, 10),
         hairMat,
       );
-      wave.scale.set(1.06, 0.38, 0.7);
-      wave.position.set(-0.02, 0.292, 0.092);
-      wave.rotation.z = 0.15;
-      wave.rotation.x = 0.16;
+      wave.scale.set(1.12, 0.44, 0.74);
+      wave.position.set(-0.025, 0.382, 0.115);
+      wave.rotation.z = 0.16;
+      wave.rotation.x = 0.18;
       head.add(wave);
       break;
     }
@@ -539,25 +769,25 @@ function addAccessoryGeometry(
     }
 
     case 'cap': {
-      // 1990s gully-cricket cotton cap
+      // Playful cotton cricket cap scaled cleanly for the Pixar head
       const capMat = new THREE.MeshStandardMaterial({
         color: 0x224b7a,
-        roughness: 0.8,
+        roughness: 0.72,
       });
       const crown = new THREE.Mesh(
-        new THREE.SphereGeometry(0.214, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+        new THREE.SphereGeometry(0.262, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
         capMat,
       );
-      crown.position.set(0, 0.195, 0);
+      crown.position.set(0, 0.245, 0);
       crown.castShadow = true;
       head.add(crown);
 
       const visor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.025, 0.17),
-        new THREE.MeshStandardMaterial({ color: 0xe6a832, roughness: 0.75 }),
+        new THREE.BoxGeometry(0.29, 0.026, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0xf7b71d, roughness: 0.68 }),
       );
-      visor.position.set(0, 0.23, 0.19);
-      visor.rotation.x = 0.12;
+      visor.position.set(0, 0.29, 0.235);
+      visor.rotation.x = 0.14;
       visor.castShadow = true;
       head.add(visor);
       break;
@@ -566,22 +796,22 @@ function addAccessoryGeometry(
     case 'spectacles': {
       const frameMat = new THREE.MeshStandardMaterial({
         color: 0x24201e,
-        roughness: 0.35,
-        metalness: 0.6,
+        roughness: 0.3,
+        metalness: 0.65,
       });
       for (const side of [-1, 1]) {
         const rim = new THREE.Mesh(
-          new THREE.TorusGeometry(0.043, 0.006, 6, 16),
+          new THREE.TorusGeometry(0.058, 0.0068, 6, 18),
           frameMat,
         );
-        rim.position.set(side * 0.065, 0.173, 0.199);
+        rim.position.set(side * 0.075, 0.214, 0.244);
         head.add(rim);
       }
       const bridge = new THREE.Mesh(
-        new THREE.BoxGeometry(0.048, 0.007, 0.007),
+        new THREE.BoxGeometry(0.044, 0.0075, 0.0075),
         frameMat,
       );
-      bridge.position.set(0, 0.176, 0.201);
+      bridge.position.set(0, 0.218, 0.247);
       head.add(bridge);
       break;
     }
@@ -723,16 +953,22 @@ export function createCustomizedCharacter(
     root.add(tagRing);
   }
 
-  // Materials
+  // Materials (Pixar-styled luminous skin, silky hair, crisp polo cotton & glossy leather shoes)
+  const isGirl =
+    preset.hairStyle === 'twin_braids' ||
+    preset.hairStyle === 'long_braid' ||
+    preset.hairStyle === 'high_bun' ||
+    preset.hairStyle === 'bob_band';
+
   const primaryOutfitColor =
-    outfitStyle === 'school_uniform' ? 0xf2ede0 : outfitColor;
+    outfitStyle === 'school_uniform'
+      ? outfitColor || 0xf7b71d
+      : outfitColor;
   const secondaryBottomColor =
     outfitStyle === 'school_uniform'
-      ? preset.outfitStyle === 'school_uniform'
-        ? preset.secondaryColor
-        : 0x263f66
+      ? 0x1f2b4d
       : outfitStyle === 'kurta_pyjama'
-        ? 0xeee2cc
+        ? 0xf2e7d2
         : preset.secondaryColor;
 
   const topFabricKind =
@@ -749,77 +985,104 @@ export function createCustomizedCharacter(
   const topMat = new THREE.MeshPhysicalMaterial({
     map: getFabricTexture(topFabricKind, primaryOutfitColor),
     color: 0xffffff,
-    roughness: 0.86,
+    roughness: 0.76,
     metalness: 0.0,
-    sheen: 0.26,
-    sheenRoughness: 0.84,
+    sheen: 0.36,
+    sheenRoughness: 0.76,
     sheenColor: new THREE.Color(primaryOutfitColor).lerp(
-      new THREE.Color(0xfff5e8),
-      0.35,
+      new THREE.Color(0xfff8e6),
+      0.42,
     ),
   });
   const bottomMat = new THREE.MeshPhysicalMaterial({
     map: getFabricTexture(bottomFabricKind, secondaryBottomColor),
     color: 0xffffff,
-    roughness: 0.88,
+    roughness: 0.82,
     metalness: 0.0,
-    sheen: 0.18,
-    sheenRoughness: 0.88,
+    sheen: 0.24,
+    sheenRoughness: 0.82,
+  });
+  const poloNavyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a243e,
+    roughness: 0.74,
+    metalness: 0.0,
+    sheen: 0.25,
+    sheenRoughness: 0.8,
+  });
+  const poloWhiteTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xfbf9f4,
+    roughness: 0.65,
   });
   const trimAccentMat = new THREE.MeshStandardMaterial({
     color:
       outfitStyle === 'school_uniform'
-        ? 0xb8362a
+        ? 0x1a243e
         : new THREE.Color(outfitColor).offsetHSL(0.06, 0.08, -0.14),
-    roughness: 0.72,
+    roughness: 0.68,
   });
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: preset.skinColor,
     bumpMap: getSkinBumpTexture(),
-    bumpScale: 0.0022,
-    roughness: 0.55,
+    bumpScale: 0.0008,
+    roughness: 0.48,
     metalness: 0.0,
-    sheen: 0.24,
-    sheenRoughness: 0.74,
+    sheen: 0.34,
+    sheenRoughness: 0.68,
     sheenColor: new THREE.Color(preset.skinColor).lerp(
-      new THREE.Color(0xffe6d4),
-      0.48,
+      new THREE.Color(0xffe9da),
+      0.55,
     ),
   });
-  const hairMat = new THREE.MeshStandardMaterial({
+  const hairMat = new THREE.MeshPhysicalMaterial({
     color: preset.hairColor,
     bumpMap: getHairStrandTexture(),
-    bumpScale: 0.004,
-    roughness: 0.56,
-    metalness: 0.08,
+    bumpScale: 0.0032,
+    roughness: 0.42,
+    metalness: 0.04,
+    sheen: 0.32,
+    sheenRoughness: 0.48,
+    sheenColor: new THREE.Color(0x6e4730),
   });
-  const sandalMat = new THREE.MeshStandardMaterial({
-    color: outfitStyle === 'school_uniform' ? 0x1d1e22 : preset.sandalColor,
-    roughness: 0.68,
+  const sandalMat =
+    outfitStyle === 'school_uniform'
+      ? new THREE.MeshPhysicalMaterial({
+          color: 0x15161a,
+          roughness: 0.2,
+          metalness: 0.08,
+          clearcoat: 0.78,
+          clearcoatRoughness: 0.14,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: preset.sandalColor,
+          roughness: 0.58,
+        });
+  const shoeSoleMat = new THREE.MeshStandardMaterial({
+    color: 0x222328,
+    roughness: 0.78,
   });
   const sockMat = new THREE.MeshStandardMaterial({
-    color: 0xf4f0e6,
-    roughness: 0.88,
+    color: 0xf8f6f0,
+    roughness: 0.8,
   });
 
-  // Subtle realistic human proportion differentiation between children & teens
+  // Clean Pixar animated child/teen proportions
   const isTeen = preset.ageGroup === 'teen';
-  const shoulderHalfW = isTeen ? 0.255 : 0.238;
-  const hipHalfW = isTeen ? 0.112 : 0.105;
+  const shoulderHalfW = isTeen ? 0.236 : 0.222;
+  const hipHalfW = isTeen ? 0.106 : 0.1;
 
   // Hip-level articulated body container
   const bodyRoot = new THREE.Group();
   bodyRoot.position.y = 0.68;
   root.add(bodyRoot);
 
-  // Articulated realistic 2-segment legs (tapered thigh -> rounded knee -> contoured calf -> realistic foot & chappal/shoe)
-  const isLongPants = outfitStyle === 'kurta_pyjama';
+  // Articulated 2-segment legs: tailored full-length navy trousers for school uniform & kurta, or shorts/frock
+  const isLongPants =
+    outfitStyle === 'kurta_pyjama' || outfitStyle === 'school_uniform';
   const makeLeg = (xOffset: number): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
     hip.position.set(xOffset, 0, 0);
 
     const thighMat = outfitStyle === 'frock' ? skinMat : bottomMat;
-    // Rounded hip cap so leg rotates cleanly without gap
     const hipCap = new THREE.Mesh(
       new THREE.SphereGeometry(0.082, 10, 8),
       thighMat,
@@ -827,7 +1090,12 @@ export function createCustomizedCharacter(
     hip.add(hipCap);
 
     const thigh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.084, 0.066, 0.34, 12),
+      new THREE.CylinderGeometry(
+        isLongPants ? 0.086 : 0.08,
+        isLongPants ? 0.072 : 0.064,
+        0.34,
+        12,
+      ),
       thighMat,
     );
     thigh.position.y = -0.16;
@@ -837,7 +1105,7 @@ export function createCustomizedCharacter(
     // Hem cuff for shorts
     if (!isLongPants && outfitStyle !== 'frock') {
       const cuff = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.072, 0.074, 0.055, 12),
+        new THREE.CylinderGeometry(0.07, 0.072, 0.055, 12),
         bottomMat,
       );
       cuff.position.y = -0.27;
@@ -849,47 +1117,116 @@ export function createCustomizedCharacter(
     hip.add(knee);
 
     const kneeCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.062, 10, 8),
+      new THREE.SphereGeometry(isLongPants ? 0.07 : 0.06, 10, 8),
       isLongPants ? bottomMat : skinMat,
     );
     knee.add(kneeCap);
 
-    // Contoured calf & slender ankle
+    // Straight tailored trouser leg down to ankle (or contoured calf for shorts/frock)
     const calf = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062, 0.044, 0.31, 12),
+      new THREE.CylinderGeometry(
+        isLongPants ? 0.07 : 0.058,
+        isLongPants ? 0.062 : 0.042,
+        isLongPants ? 0.295 : 0.31,
+        12,
+      ),
       isLongPants ? bottomMat : skinMat,
     );
-    calf.position.y = -0.155;
+    calf.position.y = isLongPants ? -0.145 : -0.155;
     calf.castShadow = true;
     knee.add(calf);
 
     if (outfitStyle === 'school_uniform') {
-      // White cotton school sock + sculpted black canvas school shoe with white sole trim
-      const sock = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.051, 0.045, 0.13, 10),
-        sockMat,
+      // Neat folded trouser hem cuff right above the glossy school shoe
+      const trouserHem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.064, 0.065, 0.032, 12),
+        bottomMat,
       );
-      sock.position.y = -0.245;
-      knee.add(sock);
+      trouserHem.position.y = -0.285;
+      knee.add(trouserHem);
 
-      const shoeUpper = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.052, 0.105, 5, 10),
-        sandalMat,
-      );
-      shoeUpper.rotation.x = Math.PI / 2;
-      shoeUpper.scale.set(1.06, 1.0, 0.78);
-      shoeUpper.position.set(0, -0.322, 0.048);
-      shoeUpper.castShadow = true;
-      knee.add(shoeUpper);
+      if (isGirl) {
+        // Reference girl's glossy black Mary-Jane shoe with crisp white sock peeking on instep!
+        const whiteAnkleSock = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.048, 0.046, 0.055, 10),
+          sockMat,
+        );
+        whiteAnkleSock.position.y = -0.3;
+        knee.add(whiteAnkleSock);
 
-      const sole = new THREE.Mesh(
-        new THREE.BoxGeometry(0.108, 0.022, 0.215),
-        sockMat,
-      );
-      sole.position.set(0, -0.352, 0.048);
-      knee.add(sole);
+        const whiteInstep = new THREE.Mesh(
+          new THREE.SphereGeometry(0.048, 10, 8),
+          sockMat,
+        );
+        whiteInstep.scale.set(0.95, 0.62, 1.38);
+        whiteInstep.position.set(0, -0.312, 0.038);
+        knee.add(whiteInstep);
+
+        // Sleek glossy black Mary-Jane body (rounded toe + heel shell)
+        const shoeShell = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.054, 0.11, 6, 12),
+          sandalMat,
+        );
+        shoeShell.rotation.x = Math.PI / 2;
+        shoeShell.scale.set(1.08, 1.0, 0.66);
+        shoeShell.position.set(0, -0.324, 0.048);
+        shoeShell.castShadow = true;
+        knee.add(shoeShell);
+
+        // Signature Mary-Jane black strap curving cleanly across the white sock instep
+        const mjStrap = new THREE.Mesh(
+          new THREE.TorusGeometry(0.052, 0.011, 6, 14, Math.PI),
+          sandalMat,
+        );
+        mjStrap.position.set(0, -0.32, 0.025);
+        mjStrap.rotation.x = 0.28;
+        knee.add(mjStrap);
+
+        const sole = new THREE.Mesh(
+          new THREE.BoxGeometry(0.114, 0.02, 0.22),
+          shoeSoleMat,
+        );
+        sole.position.set(0, -0.349, 0.048);
+        knee.add(sole);
+      } else {
+        // Reference boy's glossy black leather derby lace-up school shoe
+        const ankleCollar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.052, 0.05, 0.045, 10),
+          sandalMat,
+        );
+        ankleCollar.position.y = -0.302;
+        knee.add(ankleCollar);
+
+        const shoeUpper = new THREE.Mesh(
+          new THREE.CapsuleGeometry(0.055, 0.112, 6, 12),
+          sandalMat,
+        );
+        shoeUpper.rotation.x = Math.PI / 2;
+        shoeUpper.scale.set(1.08, 1.0, 0.74);
+        shoeUpper.position.set(0, -0.318, 0.048);
+        shoeUpper.castShadow = true;
+        knee.add(shoeUpper);
+
+        // Subtle lace bridge detail
+        for (let l = 0; l < 2; l++) {
+          const lace = new THREE.Mesh(
+            new THREE.BoxGeometry(0.046, 0.008, 0.014),
+            shoeSoleMat,
+          );
+          lace.position.set(0, -0.282, 0.048 + l * 0.024);
+          lace.rotation.x = 0.25;
+          knee.add(lace);
+        }
+
+        const sole = new THREE.Mesh(
+          new THREE.BoxGeometry(0.114, 0.022, 0.222),
+          shoeSoleMat,
+        );
+        sole.position.set(0, -0.349, 0.048);
+        knee.add(sole);
+      }
     } else {
-      // Sculpted human foot + authentic 1990s Indian chappal (sandal sole & V-strap)
+      // Sculpted human foot + authentic chappal (sandal sole & V-strap)
       const footMesh = new THREE.Mesh(
         new THREE.CapsuleGeometry(0.046, 0.095, 5, 10),
         skinMat,
@@ -908,7 +1245,6 @@ export function createCustomizedCharacter(
       chappalSole.castShadow = true;
       knee.add(chappalSole);
 
-      // Classic Y / V sandal straps across top of foot
       for (const s of [-1, 1]) {
         const strap = new THREE.Mesh(
           new THREE.BoxGeometry(0.018, 0.012, 0.105),
@@ -928,13 +1264,13 @@ export function createCustomizedCharacter(
   const rightLegParts = makeLeg(hipHalfW);
   bodyRoot.add(leftLegParts.hip, rightLegParts.hip);
 
-  // Torso group pivoted at waist with natural sculpted human anatomy (zero boxy blocks!)
+  // Torso group pivoted at waist with clean Pixar silhouette
   const torso = new THREE.Group();
   bodyRoot.add(torso);
 
-  // Sculpted pelvis & lower waist
+  // Sculpted pelvis & trouser waist
   const hipsMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.185, 0.195, 0.18, 16),
+    new THREE.CylinderGeometry(0.175, 0.186, 0.18, 16),
     outfitStyle === 'frock' ? topMat : bottomMat,
   );
   hipsMesh.scale.set(1.04, 1.0, 0.68);
@@ -942,48 +1278,130 @@ export function createCustomizedCharacter(
   hipsMesh.castShadow = true;
   torso.add(hipsMesh);
 
-  // Sculpted contoured upper torso (anatomical waist -> ribcage -> broad chest -> tapered shoulders)
+  // Sculpted contoured upper torso (soft Pixar child/teen taper)
   const torsoLathePts = [
     new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.172, 0.02), // waist
-    new THREE.Vector2(0.184, 0.14), // lower ribcage
-    new THREE.Vector2(isTeen ? 0.218 : 0.205, 0.34), // chest
-    new THREE.Vector2(isTeen ? 0.228 : 0.212, 0.45), // upper chest / shoulders
-    new THREE.Vector2(0.145, 0.515), // trapezius slope
-    new THREE.Vector2(0.088, 0.535), // collar base
+    new THREE.Vector2(0.178, 0.015), // soft relaxed shirt hem
+    new THREE.Vector2(0.174, 0.15), // lower ribcage
+    new THREE.Vector2(isTeen ? 0.2 : 0.19, 0.35), // chest
+    new THREE.Vector2(isTeen ? 0.212 : 0.198, 0.455), // shoulders
+    new THREE.Vector2(0.135, 0.515), // trapezius slope
+    new THREE.Vector2(0.078, 0.535), // collar base
   ];
   const torsoGeo = new THREE.LatheGeometry(torsoLathePts, 18);
   const chestMesh = new THREE.Mesh(torsoGeo, topMat);
-  chestMesh.scale.set(1.0, 1.0, 0.64);
+  chestMesh.scale.set(1.0, 1.0, 0.65);
   chestMesh.position.y = 0.085;
   chestMesh.castShadow = true;
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
-  // Anatomical neck cylinder bridging shoulders seamlessly into head
+  // Slender Pixar neck cylinder bridging polo collar into the expressive head
   const neckMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.068, 0.078, 0.13, 12),
+    new THREE.CylinderGeometry(0.056, 0.066, 0.13, 12),
     skinMat,
   );
   neckMesh.position.y = 0.635;
   neckMesh.castShadow = true;
   torso.add(neckMesh);
 
-  // Crisp folded shirt/kurta collar ring
-  const collar = new THREE.Mesh(
-    new THREE.TorusGeometry(0.095, 0.024, 8, 16),
-    topMat,
-  );
-  collar.rotation.x = Math.PI / 2 + 0.12;
-  collar.scale.set(1.05, 0.9, 1.0);
-  collar.position.set(0, 0.605, 0.01);
-  torso.add(collar);
+  // Crisp folded collar ring (dark navy + white edge trim for school_uniform polo!)
+  if (outfitStyle === 'school_uniform') {
+    const collarBase = new THREE.Mesh(
+      new THREE.TorusGeometry(0.086, 0.024, 8, 18),
+      poloNavyMat,
+    );
+    collarBase.rotation.x = Math.PI / 2 + 0.14;
+    collarBase.scale.set(1.06, 0.92, 1.0);
+    collarBase.position.set(0, 0.608, 0.008);
+    torso.add(collarBase);
 
-  // Outfit-specific traditional 1990s Indian garment details
+    // Crisp white polo collar tipping stripe along the outer collar rim
+    const collarWhiteStripe = new THREE.Mesh(
+      new THREE.TorusGeometry(0.098, 0.006, 6, 18),
+      poloWhiteTrimMat,
+    );
+    collarWhiteStripe.rotation.x = Math.PI / 2 + 0.14;
+    collarWhiteStripe.scale.set(1.06, 0.92, 1.0);
+    collarWhiteStripe.position.set(0, 0.614, 0.01);
+    torso.add(collarWhiteStripe);
+
+    // Sculpted folded front V-neck polo collar wings (left & right lapel flaps)
+    for (const s of [-1, 1]) {
+      const lapel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.072, 0.048, 0.016),
+        poloNavyMat,
+      );
+      lapel.position.set(s * 0.056, 0.562, 0.092);
+      lapel.rotation.set(-0.28, s * 0.34, s * 0.42);
+      torso.add(lapel);
+
+      const lapelStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.074, 0.009, 0.018),
+        poloWhiteTrimMat,
+      );
+      lapelStripe.position.set(s * 0.056, 0.542, 0.096);
+      lapelStripe.rotation.set(-0.28, s * 0.34, s * 0.42);
+      torso.add(lapelStripe);
+    }
+
+    // Relaxed untucked yellow polo shirt hem draping cleanly over navy trousers
+    const poloHem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.194, 0.11, 18),
+      topMat,
+    );
+    poloHem.scale.set(1.02, 1.0, 0.68);
+    poloHem.position.y = 0.068;
+    poloHem.castShadow = true;
+    torso.add(poloHem);
+
+    // Subtle yellow polo front placket & 2 tidy matching buttons
+    const placket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.038, 0.155, 0.012),
+      topMat,
+    );
+    placket.position.set(0, 0.47, 0.125);
+    torso.add(placket);
+
+    const poloBtnMat = new THREE.MeshStandardMaterial({
+      color: 0xf8e7b0,
+      roughness: 0.32,
+    });
+    for (let b = 0; b < 2; b++) {
+      const btn = new THREE.Mesh(
+        new THREE.SphereGeometry(0.0085, 8, 6),
+        poloBtnMat,
+      );
+      btn.position.set(0, 0.49 - b * 0.055, 0.133);
+      torso.add(btn);
+    }
+
+    // Iconic circular gold-and-navy embroidered school crest on left chest!
+    const crestMat = new THREE.MeshStandardMaterial({
+      map: getSchoolCrestTexture(),
+      transparent: true,
+      roughness: 0.68,
+    });
+    const crest = new THREE.Mesh(new THREE.CircleGeometry(0.044, 18), crestMat);
+    crest.position.set(0.092, 0.415, 0.128);
+    crest.rotation.y = 0.28;
+    crest.rotation.x = -0.08;
+    torso.add(crest);
+  } else {
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.086, 0.022, 8, 16),
+      topMat,
+    );
+    collar.rotation.x = Math.PI / 2 + 0.12;
+    collar.scale.set(1.05, 0.9, 1.0);
+    collar.position.set(0, 0.605, 0.01);
+    torso.add(collar);
+  }
+
+  // Outfit-specific garment details for non-school-uniform styles
   if (outfitStyle === 'kurta_pyjama') {
-    // Flowing knee-length kurta hem & embroidered placket down chest
     const kurtaSkirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.255, 0.44, 16),
+      new THREE.CylinderGeometry(0.182, 0.242, 0.44, 16),
       topMat,
     );
     kurtaSkirt.scale.set(1.02, 1.0, 0.68);
@@ -992,15 +1410,14 @@ export function createCustomizedCharacter(
     torso.add(kurtaSkirt);
 
     const placket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.056, 0.27, 0.024),
+      new THREE.BoxGeometry(0.052, 0.26, 0.022),
       trimAccentMat,
     );
-    placket.position.set(0, 0.42, 0.134);
+    placket.position.set(0, 0.42, 0.126);
     torso.add(placket);
   } else if (outfitStyle === 'frock') {
-    // Flared pleated 1990s village cotton frock with waist sash & contrast border
     const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.185, 0.38, 0.49, 18),
+      new THREE.CylinderGeometry(0.178, 0.365, 0.49, 18),
       topMat,
     );
     skirt.scale.set(1.0, 1.0, 0.84);
@@ -1009,7 +1426,7 @@ export function createCustomizedCharacter(
     torso.add(skirt);
 
     const hemTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.355, 0.385, 0.075, 18),
+      new THREE.CylinderGeometry(0.34, 0.37, 0.075, 18),
       bottomMat,
     );
     hemTrim.scale.set(1.0, 1.0, 0.84);
@@ -1017,93 +1434,35 @@ export function createCustomizedCharacter(
     torso.add(hemTrim);
 
     const sash = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.188, 0.194, 0.072, 16),
+      new THREE.CylinderGeometry(0.18, 0.186, 0.07, 16),
       trimAccentMat,
     );
     sash.scale.set(1.02, 1.0, 0.72);
     sash.position.y = 0.12;
     torso.add(sash);
-  } else if (outfitStyle === 'school_uniform') {
-    // Crisp 1990s Indian school tie with knot, belt with brass buckle, and pleated skirt or khaki shorts
-    const tieKnot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.028, 8, 8),
-      trimAccentMat,
-    );
-    tieKnot.position.set(0, 0.56, 0.118);
-    torso.add(tieKnot);
-
-    const tie = new THREE.Mesh(
-      new THREE.BoxGeometry(0.052, 0.32, 0.018),
-      trimAccentMat,
-    );
-    tie.position.set(0, 0.39, 0.132);
-    torso.add(tie);
-
-    const belt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.188, 0.192, 0.055, 16),
-      new THREE.MeshStandardMaterial({ color: 0x261d15, roughness: 0.58 }),
-    );
-    belt.scale.set(1.04, 1.0, 0.69);
-    belt.position.y = 0.105;
-    torso.add(belt);
-
-    const buckle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 0.048, 0.022),
-      new THREE.MeshStandardMaterial({
-        color: 0xd4a64a,
-        roughness: 0.32,
-        metalness: 0.82,
-      }),
-    );
-    buckle.position.set(0, 0.105, 0.138);
-    torso.add(buckle);
-
-    const pocket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.082, 0.086, 0.014),
-      bottomMat,
-    );
-    pocket.position.set(0.1, 0.42, 0.128);
-    torso.add(pocket);
-
-    // Pinafore pleats for girls in school uniform
-    if (
-      preset.hairStyle === 'high_bun' ||
-      preset.hairStyle === 'twin_braids' ||
-      preset.hairStyle === 'bob_band'
-    ) {
-      const uniformSkirt = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.19, 0.33, 0.42, 16),
-        bottomMat,
-      );
-      uniformSkirt.scale.set(1.0, 1.0, 0.8);
-      uniformSkirt.position.y = -0.08;
-      uniformSkirt.castShadow = true;
-      torso.add(uniformSkirt);
-    }
-  } else {
-    // Shirt & Shorts: front button placket, tiny buttons & chest pocket
+  } else if (outfitStyle === 'shirt_shorts') {
     const buttonStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.042, 0.41, 0.016),
+      new THREE.BoxGeometry(0.04, 0.41, 0.015),
       trimAccentMat,
     );
-    buttonStrip.position.set(0, 0.35, 0.132);
+    buttonStrip.position.set(0, 0.35, 0.124);
     torso.add(buttonStrip);
 
     const btnMat = new THREE.MeshStandardMaterial({
       color: 0xf4ecdc,
-      roughness: 0.4,
+      roughness: 0.38,
     });
     for (let b = 0; b < 4; b++) {
       const btn = new THREE.Mesh(
-        new THREE.SphereGeometry(0.011, 6, 6),
+        new THREE.SphereGeometry(0.01, 6, 6),
         btnMat,
       );
-      btn.position.set(0, 0.21 + b * 0.095, 0.142);
+      btn.position.set(0, 0.21 + b * 0.095, 0.134);
       torso.add(btn);
     }
   }
 
-  // Articulated 2-segment realistic arms (deltoid cap -> tapered upperArm -> elbow joint -> tapered forearm -> detailed sculpted hand!)
+  // Articulated 2-segment Pixar arms (soft rounded sleeve + polo navy/white cuff trim + smooth tapered forearm & hand)
   const isLongSleeve = outfitStyle === 'kurta_pyjama';
   const makeArm = (
     xOffset: number,
@@ -1112,70 +1471,85 @@ export function createCustomizedCharacter(
     const shoulder = new THREE.Group();
     shoulder.position.set(xOffset, 0.525, 0);
 
-    // Rounded deltoid sleeve cap seamlessly joining torso
     const deltoid = new THREE.Mesh(
-      new THREE.SphereGeometry(0.072, 10, 8),
+      new THREE.SphereGeometry(0.07, 10, 8),
       topMat,
     );
-    deltoid.scale.set(0.95, 1.0, 0.92);
+    deltoid.scale.set(0.96, 1.0, 0.92);
     deltoid.castShadow = true;
     shoulder.add(deltoid);
 
     const upperArm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.064, 0.056, 0.23, 10),
+      new THREE.CylinderGeometry(0.062, 0.056, 0.21, 12),
       topMat,
     );
-    upperArm.position.y = -0.115;
+    upperArm.position.y = -0.105;
     upperArm.castShadow = true;
     shoulder.add(upperArm);
+
+    // Signature dark navy + white stripe polo sleeve cuff band (matching reference photo!)
+    if (outfitStyle === 'school_uniform') {
+      const sleeveCuff = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.059, 0.059, 0.032, 12),
+        poloNavyMat,
+      );
+      sleeveCuff.position.y = -0.198;
+      shoulder.add(sleeveCuff);
+
+      const sleeveStripe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0605, 0.0605, 0.0085, 12),
+        poloWhiteTrimMat,
+      );
+      sleeveStripe.position.y = -0.198;
+      shoulder.add(sleeveStripe);
+    }
 
     const elbow = new THREE.Group();
     elbow.position.set(0, -0.23, 0);
     shoulder.add(elbow);
 
     const elbowJoint = new THREE.Mesh(
-      new THREE.SphereGeometry(0.051, 8, 8),
+      new THREE.SphereGeometry(0.047, 8, 8),
       isLongSleeve ? topMat : skinMat,
     );
     elbow.add(elbowJoint);
 
     const forearm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.039, 0.245, 10),
+      new THREE.CylinderGeometry(0.046, 0.036, 0.245, 12),
       isLongSleeve ? topMat : skinMat,
     );
     forearm.position.y = -0.122;
     forearm.castShadow = true;
     elbow.add(forearm);
 
-    // Realistic sculpted human hand (palm + angled thumb + tapered curved fingers)
+    // Soft rounded Pixar sculpted hand (smooth palm + curved finger cluster + thumb)
     const handGroup = new THREE.Group();
     handGroup.position.set(0, -0.255, 0);
     elbow.add(handGroup);
 
     const palm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.048, 0.068, 0.032),
+      new THREE.CapsuleGeometry(0.028, 0.026, 5, 8),
       skinMat,
     );
+    palm.scale.set(0.95, 1.0, 0.66);
     palm.position.set(0, -0.025, 0.004);
     handGroup.add(palm);
 
-    // Tapered finger cluster curved naturally inward
     const fingers = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.024, 0.038, 4, 8),
+      new THREE.CapsuleGeometry(0.023, 0.036, 5, 8),
       skinMat,
     );
-    fingers.scale.set(1.05, 1.0, 0.62);
-    fingers.position.set(0, -0.072, 0.012);
-    fingers.rotation.x = 0.22;
+    fingers.scale.set(1.04, 1.0, 0.62);
+    fingers.position.set(0, -0.07, 0.012);
+    fingers.rotation.x = 0.2;
     handGroup.add(fingers);
 
-    // Distinct anatomical thumb angled inward toward body
     const thumb = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.013, 0.028, 4, 6),
+      new THREE.CapsuleGeometry(0.013, 0.026, 4, 6),
       skinMat,
     );
-    thumb.position.set(-side * 0.03, -0.034, 0.022);
-    thumb.rotation.z = side * 0.45;
+    thumb.position.set(-side * 0.03, -0.032, 0.02);
+    thumb.rotation.z = side * 0.48;
     thumb.rotation.x = 0.35;
     handGroup.add(thumb);
 
@@ -1186,7 +1560,7 @@ export function createCustomizedCharacter(
   const rightArmParts = makeArm(shoulderHalfW);
   torso.add(leftArmParts.shoulder, rightArmParts.shoulder);
 
-  // Head + Sculpted Human Facial Features + Hairstyle
+  // Head + Pixar Facial Features + Volumetric Hairstyle
   const head = new THREE.Group();
   head.position.set(0, 0.665, 0);
   torso.add(head);
@@ -1208,22 +1582,22 @@ export function createCustomizedCharacter(
     rightArmParts.elbow,
   );
 
-  // Bright saffron Seeker headband so the seeker is always unmistakable on the village field
+  // Bright saffron Seeker headband scaled cleanly for the Pixar head
   if (isSeeker) {
     const bandMat = new THREE.MeshStandardMaterial({
       color: 0xf4b632,
-      roughness: 0.55,
+      roughness: 0.48,
     });
     const band = new THREE.Mesh(
-      new THREE.TorusGeometry(0.205, 0.03, 8, 18),
+      new THREE.TorusGeometry(0.252, 0.032, 8, 20),
       bandMat,
     );
     band.rotation.x = Math.PI / 2 - 0.1;
-    band.position.set(0, 0.235, 0);
+    band.position.set(0, 0.295, 0);
     head.add(band);
 
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.03), bandMat);
-    tail.position.set(0.04, 0.13, -0.22);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.26, 0.032), bandMat);
+    tail.position.set(0.045, 0.18, -0.27);
     tail.rotation.x = 0.38;
     tail.rotation.z = -0.22;
     head.add(tail);
@@ -1231,13 +1605,13 @@ export function createCustomizedCharacter(
 
   // Comical floating golden dizzy stars shown above head during funny caught animation
   const dizzyStars = new THREE.Group();
-  dizzyStars.position.set(0, 0.45, 0);
+  dizzyStars.position.set(0, 0.54, 0);
   dizzyStars.visible = false;
   const starMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
   for (let s = 0; s < 3; s++) {
     const a = (s / 3) * Math.PI * 2;
     const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), starMat);
-    star.position.set(Math.cos(a) * 0.26, 0, Math.sin(a) * 0.26);
+    star.position.set(Math.cos(a) * 0.3, 0, Math.sin(a) * 0.3);
     dizzyStars.add(star);
   }
   head.add(dizzyStars);
@@ -2007,6 +2381,80 @@ export function createCustomizedCharacter(
         head.rotation.y = THREE.MathUtils.damp(head.rotation.y, headY, k, dt);
         head.rotation.z = THREE.MathUtils.damp(head.rotation.z, headZ, k, dt);
         return;
+      }
+
+      if (state === 'ride_bicycle' || state === 'ride_scooter') {
+        const isBike = state === 'ride_bicycle';
+        const k = 15;
+        const speedNorm = THREE.MathUtils.clamp(moveSpeed / (isBike ? 8.6 : 10.4), 0, 1.2);
+        const turnLean = THREE.MathUtils.clamp(smoothTurnRate * 0.055, -0.22, 0.22);
+        const turnHead = THREE.MathUtils.clamp(smoothTurnRate * 0.085, -0.32, 0.32);
+
+        if (isBike && moveSpeed > 0.2) {
+          rig.walkPhase += dt * (moveSpeed / 0.3) * 0.68;
+        }
+        const pedalSin = Math.sin(rig.walkPhase);
+        const pedalCos = Math.cos(rig.walkPhase);
+
+        const rideBounce =
+          isBike
+            ? Math.sin(rig.walkPhase * 2) * 0.012 * speedNorm
+            : Math.sin(rig.idlePhase * 18) * 0.004 * (0.4 + speedNorm);
+
+        // Seated on saddle/scooter seat with hands firmly gripping handlebars
+        const hipY = (isBike ? 0.74 : 0.66) + rideBounce;
+        const torsoX = isBike ? 0.34 + speedNorm * 0.08 : 0.12 + speedNorm * 0.05;
+        const torsoY = turnLean * 0.35;
+        const torsoZ = -turnLean * 0.65;
+
+        // Legs: alternating pedal strokes on bicycle; relaxed feet on floorboard on scooter
+        const lHipX = isBike ? -0.92 + pedalSin * 0.38 : -1.16;
+        const rHipX = isBike ? -0.92 - pedalSin * 0.38 : -1.16;
+        const lKneeX = isBike ? 1.15 - pedalCos * 0.42 : 1.24;
+        const rKneeX = isBike ? 1.15 + pedalCos * 0.42 : 1.24;
+
+        // Arms extended forward reaching left & right handlebar grips
+        const steerArmShift = THREE.MathUtils.clamp(smoothTurnRate * 0.04, -0.14, 0.14);
+        const lArmX = (isBike ? -1.18 : -1.04) + steerArmShift;
+        const rArmX = (isBike ? -1.18 : -1.04) - steerArmShift;
+        const lArmZ = isBike ? 0.12 : 0.14;
+        const rArmZ = isBike ? -0.12 : -0.14;
+        const lElbowX = isBike ? -0.32 : -0.44;
+        const rElbowX = isBike ? -0.32 : -0.44;
+
+        const headX = isBike ? -0.24 : -0.08;
+        const headY = turnHead;
+        const headZ = -turnLean * 0.35;
+
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, hipY, k, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(
+          bodyRoot.position.z,
+          isBike ? -0.11 : -0.16,
+          k,
+          dt,
+        );
+        torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, torsoX, k, dt);
+        torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, torsoY, k, dt);
+        torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, torsoZ, k, dt);
+        leftLegParts.hip.rotation.x = THREE.MathUtils.damp(leftLegParts.hip.rotation.x, lHipX, k, dt);
+        rightLegParts.hip.rotation.x = THREE.MathUtils.damp(rightLegParts.hip.rotation.x, rHipX, k, dt);
+        leftLegParts.knee.rotation.x = THREE.MathUtils.damp(leftLegParts.knee.rotation.x, lKneeX, k, dt);
+        rightLegParts.knee.rotation.x = THREE.MathUtils.damp(rightLegParts.knee.rotation.x, rKneeX, k, dt);
+        leftArmParts.shoulder.rotation.x = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.x, lArmX, k, dt);
+        rightArmParts.shoulder.rotation.x = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.x, rArmX, k, dt);
+        leftArmParts.shoulder.rotation.z = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.z, lArmZ, k, dt);
+        rightArmParts.shoulder.rotation.z = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.z, rArmZ, k, dt);
+        leftArmParts.elbow.rotation.x = THREE.MathUtils.damp(leftArmParts.elbow.rotation.x, lElbowX, k, dt);
+        rightArmParts.elbow.rotation.x = THREE.MathUtils.damp(rightArmParts.elbow.rotation.x, rElbowX, k, dt);
+        head.rotation.x = THREE.MathUtils.damp(head.rotation.x, headX, k, dt);
+        head.rotation.y = THREE.MathUtils.damp(head.rotation.y, headY, k, dt);
+        head.rotation.z = THREE.MathUtils.damp(head.rotation.z, headZ, k, dt);
+        return;
+      }
+
+      // Reset any riding Z-offset smoothly when off a vehicle
+      if (Math.abs(bodyRoot.position.z) > 0.001) {
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 14, dt);
       }
 
       // Compute movement gait parameters (Idle / Walk / Run / Sneak / Hide-in-Cover)

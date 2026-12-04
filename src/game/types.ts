@@ -8,6 +8,8 @@ export type MatchWinner = 'hiders' | 'seekers' | null;
 
 export type SeekerMode = 'counting' | 'searching' | 'chasing';
 
+export type VehicleType = 'bicycle' | 'scooter';
+
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type AgeGroup = 'child' | 'teen';
@@ -80,7 +82,9 @@ export type CharacterAnimState =
   | 'emote_wave'
   | 'emote_dance'
   | 'emote_clap'
-  | 'emote_cry';
+  | 'emote_cry'
+  | 'ride_bicycle'
+  | 'ride_scooter';
 
 export interface CharacterPreset {
   id: string;
@@ -237,6 +241,10 @@ export interface HudSnapshot {
   canSit: boolean;
   isSitting: boolean;
   seatLabel: string | null;
+  activeVehicle: VehicleType | null;
+  vehicleTimeRemaining: number;
+  vehicleMaxTime: number;
+  canDriveVehicle: boolean;
   nearestDistance: number;
   seekerMode: SeekerMode;
   hidingSpotLabel: string | null;
