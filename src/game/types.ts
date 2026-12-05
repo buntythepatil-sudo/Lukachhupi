@@ -245,6 +245,8 @@ export interface HudSnapshot {
   vehicleTimeRemaining: number;
   vehicleMaxTime: number;
   canDriveVehicle: boolean;
+  nearbyVehicleType: VehicleType | null;
+  nearbyVehicleLabel: string | null;
   nearestDistance: number;
   seekerMode: SeekerMode;
   hidingSpotLabel: string | null;
@@ -283,6 +285,36 @@ export interface CircleCollider {
   blocksSight: boolean;
   topY?: number;
   climbable?: boolean;
+}
+
+export interface MapVehicleSpot {
+  id: string;
+  type: VehicleType;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  homeX: number;
+  homeY: number;
+  homeZ: number;
+  homeRotY: number;
+  mesh: THREE.Object3D;
+  colliderBox?: BoxCollider;
+  colliderCircle?: CircleCollider;
+  origBox?: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    minY?: number;
+    topY?: number;
+  };
+  origCircle?: {
+    x: number;
+    z: number;
+    radius: number;
+  };
 }
 
 export interface HouseInterior {

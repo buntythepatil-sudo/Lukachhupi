@@ -1002,6 +1002,7 @@ export function buildFestivalVillageMap(
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: null,
+    vehicles: ctx.vehicles,
     minimapLayout: {
       worldRadius: 43.0,
       groundTint: '#36232c',

@@ -6,6 +6,7 @@ import {
   HandPumpInteractive,
   HidingSpot,
   HouseInterior,
+  MapVehicleSpot,
   MinimapBuilding,
   MinimapLandmark,
   MinimapRoad,
@@ -27,6 +28,7 @@ export interface MapBuildContext {
   landmarks: MinimapLandmark[];
   seats: SeatSpot[];
   handPumps: HandPumpInteractive[];
+  vehicles: MapVehicleSpot[];
   pondWater: THREE.Mesh | null;
   _boxGeoCache?: Map<string, THREE.BoxGeometry>;
 }
@@ -64,6 +66,7 @@ export function createMapContext(): MapBuildContext {
     landmarks: [],
     seats: [],
     handPumps: [],
+    vehicles: [],
     pondWater: null,
   };
 }
@@ -932,7 +935,7 @@ export function addVintageVehicle(
     }
 
     ctx.group.add(g);
-    ctx.boxes.push({
+    const scooterBox: BoxCollider = {
       minX: x - 0.85,
       maxX: x + 0.85,
       minZ: z - 1.1,
@@ -940,6 +943,30 @@ export function addVintageVehicle(
       blocksSight: true,
       topY: 0.88,
       climbable: true,
+    };
+    ctx.boxes.push(scooterBox);
+    ctx.vehicles.push({
+      id: `map-scooter-${ctx.vehicles.length + 1}`,
+      type: 'scooter',
+      label: 'Vintage Scooter',
+      x,
+      y: 0,
+      z,
+      rotY,
+      homeX: x,
+      homeY: 0,
+      homeZ: z,
+      homeRotY: rotY,
+      mesh: g,
+      colliderBox: scooterBox,
+      origBox: {
+        minX: scooterBox.minX,
+        maxX: scooterBox.maxX,
+        minZ: scooterBox.minZ,
+        maxZ: scooterBox.maxZ,
+        minY: scooterBox.minY,
+        topY: scooterBox.topY,
+      },
     });
     const hideDist = 1.6;
     ctx.hidingSpots.push({

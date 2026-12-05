@@ -164,7 +164,8 @@ function buildScooterWheel(
   return wheel;
 }
 
-function createLicensePlateTexture(): THREE.CanvasTexture {
+function createLicensePlateTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 64;
@@ -533,7 +534,8 @@ function buildVintageScooter(): VehicleRig {
   });
   const plateTex = createLicensePlateTexture();
   const plateMat = new THREE.MeshStandardMaterial({
-    map: plateTex,
+    color: 0xf8fafc,
+    map: plateTex ?? undefined,
     roughness: 0.4,
     metalness: 0.1,
   });
@@ -826,7 +828,7 @@ function buildVintageScooter(): VehicleRig {
       }
     },
     dispose() {
-      plateTex.dispose();
+      plateTex?.dispose();
       root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();
@@ -843,4 +845,27 @@ function buildVintageScooter(): VehicleRig {
 
 export function createVehicleRig(type: VehicleType): VehicleRig {
   return type === 'scooter' ? buildVintageScooter() : buildClassicBicycle();
+}
+
+/**
+ * Builds a parked world vehicle group resting on its kickstand at ground level,
+ * matching the exact drivable 3D bicycle/scooter visuals so mounting feels seamless.
+ */
+export function createParkedVehicleMesh(
+  type: VehicleType,
+  x: number,
+  y: number,
+  z: number,
+  rotY: number,
+): THREE.Group {
+  const wrapper = new THREE.Group();
+  wrapper.name = type === 'scooter' ? 'parked_map_scooter' : 'parked_map_bicycle';
+  wrapper.position.set(x, y, z);
+  wrapper.rotation.y = rotY;
+
+  const rig = createVehicleRig(type);
+  // Natural parked kickstand lean
+  rig.root.rotation.z = type === 'bicycle' ? 0.11 : 0.06;
+  wrapper.add(rig.root);
+  return wrapper;
 }

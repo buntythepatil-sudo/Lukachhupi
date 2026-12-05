@@ -78,6 +78,7 @@ import {
   InteractiveDoor,
   LevelConfig,
   LevelSpawnPoints,
+  MapVehicleSpot,
   MatchWinner,
   MinimapActorDot,
   MinimapFrame,
@@ -425,6 +426,8 @@ export class ChhupanChhupaiEngine {
   private npcSlapCooldown = 0;
   private templeBellCooldown = 0;
   private handPumpCooldown = 0;
+  private mapVehicles: MapVehicleSpot[] = [];
+  private mountedMapVehicle: MapVehicleSpot | null = null;
   private activeVehicle: VehicleType | null = null;
   private activeVehicleRig: VehicleRig | null = null;
   private vehicleTimeRemaining = VEHICLE_MAX_DURATION_SEC;
@@ -895,6 +898,10 @@ export class ChhupanChhupaiEngine {
     this.templeBellCooldown = 0;
     this.handPumps = [];
     this.handPumpCooldown = 0;
+    this.dismountVehicle(false);
+    this.restoreAllMapVehiclesToHome();
+    this.mapVehicles = [];
+    this.mountedMapVehicle = null;
     this.npcSlapCooldown = 0;
     this.activeMapAnimate = null;
     this.mapLodNodes = [];
@@ -978,6 +985,9 @@ export class ChhupanChhupaiEngine {
     this.templeBells = built.templeBells ?? [];
     this.handPumps = built.handPumps ?? [];
     this.mapSeats = built.seats ?? [];
+    this.mapVehicles = built.vehicles ?? [];
+    this.mountedMapVehicle = null;
+    this.restoreAllMapVehiclesToHome();
     this.mapEscalators = built.escalators ?? [];
     this.mapInteractiveDoors = built.interactiveDoors ?? [];
     this.doorWasOpen.clear();
@@ -1347,8 +1357,35 @@ export class ChhupanChhupaiEngine {
     this.audio.resetFootstepTrackers();
   }
 
+  private restoreAllMapVehiclesToHome(): void {
+    for (let i = 0; i < this.mapVehicles.length; i++) {
+      const v = this.mapVehicles[i];
+      v.x = v.homeX;
+      v.y = v.homeY;
+      v.z = v.homeZ;
+      v.rotY = v.homeRotY;
+      v.mesh.position.set(v.homeX, v.homeY, v.homeZ);
+      v.mesh.rotation.y = v.homeRotY;
+      v.mesh.visible = true;
+      if (v.colliderBox && v.origBox) {
+        v.colliderBox.minX = v.origBox.minX;
+        v.colliderBox.maxX = v.origBox.maxX;
+        v.colliderBox.minZ = v.origBox.minZ;
+        v.colliderBox.maxZ = v.origBox.maxZ;
+        v.colliderBox.minY = v.origBox.minY;
+        v.colliderBox.topY = v.origBox.topY;
+      }
+      if (v.colliderCircle && v.origCircle) {
+        v.colliderCircle.x = v.origCircle.x;
+        v.colliderCircle.z = v.origCircle.z;
+        v.colliderCircle.radius = v.origCircle.radius;
+      }
+    }
+  }
+
   private resetVehicleForNewGame(): void {
     this.dismountVehicle(false);
+    this.restoreAllMapVehiclesToHome();
     this.vehicleTimeRemaining = VEHICLE_MAX_DURATION_SEC;
     this.vehicleDriveAudioAccum = 0;
     this.vehicleHornCooldown = 0;
@@ -2979,7 +3016,32 @@ export class ChhupanChhupaiEngine {
     this.emitHud();
   }
 
-  public startDrivingVehicle(type: VehicleType): void {
+  private findNearestMapVehicle(
+    maxRange = 2.8,
+    preferredType?: VehicleType,
+  ): MapVehicleSpot | null {
+    if (!this.playerActor || this.mapVehicles.length === 0) return null;
+    const pos = this.playerActor.rig.root.position;
+    let best: MapVehicleSpot | null = null;
+    let bestDistSq = maxRange * maxRange;
+
+    for (let i = 0; i < this.mapVehicles.length; i++) {
+      const v = this.mapVehicles[i];
+      if (!v.mesh.visible) continue;
+      if (preferredType && v.type !== preferredType) continue;
+      if (Math.abs(v.y - pos.y) > 1.25) continue;
+      const dx = v.x - pos.x;
+      const dz = v.z - pos.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  public startDrivingVehicle(preferredType?: VehicleType): void {
     if (
       this.phase !== 'playing' ||
       !this.playerActor ||
@@ -2990,14 +3052,29 @@ export class ChhupanChhupaiEngine {
       return;
     }
 
-    // Pressing the same active vehicle button parks it and preserves remaining time
-    if (this.activeVehicle === type) {
+    // Pressing the vehicle button while already riding parks it and saves remaining time
+    if (this.activeVehicle) {
       this.dismountVehicle(true);
       return;
     }
 
     if (this.vehicleTimeRemaining <= 0.05) {
       this.showBanner('5s vehicle ride already used in this game!', 2.2);
+      this.emitHud();
+      return;
+    }
+
+    // Must be standing close to a parked bicycle or scooter on the map
+    const nearbySpot = this.findNearestMapVehicle(2.8, preferredType);
+    if (!nearbySpot) {
+      this.showBanner(
+        preferredType === 'scooter'
+          ? 'Walk near a parked scooter on the map to ride!'
+          : preferredType === 'bicycle'
+            ? 'Walk near a parked bicycle on the map to ride!'
+            : 'Walk near a parked cycle or scooter on the map to ride!',
+        2.2,
+      );
       this.emitHud();
       return;
     }
@@ -3013,13 +3090,24 @@ export class ChhupanChhupaiEngine {
     actor.handshakeTimer = 0;
     actor.handshakePartnerId = null;
 
-    // Cleanly replace any existing vehicle rig if switching between bicycle & scooter
+    // Hide the physical map vehicle & temporarily move its static collider out of the way
+    nearbySpot.mesh.visible = false;
+    if (nearbySpot.colliderBox) {
+      nearbySpot.colliderBox.minY = -100;
+      nearbySpot.colliderBox.topY = -99;
+    }
+    if (nearbySpot.colliderCircle) {
+      nearbySpot.colliderCircle.radius = 0;
+    }
+    this.mountedMapVehicle = nearbySpot;
+
     if (this.activeVehicleRig) {
       this.activeVehicleRig.root.parent?.remove(this.activeVehicleRig.root);
       this.activeVehicleRig.dispose();
       this.activeVehicleRig = null;
     }
 
+    const type = nearbySpot.type;
     const rig = createVehicleRig(type);
     actor.rig.root.add(rig.root);
     this.activeVehicle = type;
@@ -3040,21 +3128,73 @@ export class ChhupanChhupaiEngine {
 
   public dismountVehicle(showNotice = false): void {
     const prevVehicle = this.activeVehicle;
+    const mountedSpot = this.mountedMapVehicle;
+
     if (this.activeVehicleRig) {
       this.activeVehicleRig.root.parent?.remove(this.activeVehicleRig.root);
       this.activeVehicleRig.dispose();
       this.activeVehicleRig = null;
     }
     this.activeVehicle = null;
+    this.mountedMapVehicle = null;
     this.vehicleBankAngle = 0;
+
     if (this.playerActor) {
       this.playerActor.rig.root.rotation.z = 0;
     }
+
+    // Park the map vehicle cleanly right beside where the player dismounted
+    if (mountedSpot) {
+      if (this.playerActor) {
+        const p = this.playerActor.rig.root.position;
+        const yaw = this.playerActor.rig.root.rotation.y;
+        const sideOffset = mountedSpot.type === 'scooter' ? 1.05 : 0.85;
+        let parkX = p.x + Math.cos(yaw) * sideOffset;
+        let parkZ = p.z - Math.sin(yaw) * sideOffset;
+        const worldLimit = Math.max(8, this.colliders.worldRadius - 2.0);
+        const r = Math.hypot(parkX, parkZ);
+        if (r > worldLimit && r > 0.001) {
+          parkX = (parkX / r) * worldLimit;
+          parkZ = (parkZ / r) * worldLimit;
+        }
+        // Fallback to exact player spot if side offset hits a solid wall
+        if (isPositionBlockedInWorld(parkX, parkZ, 0.55, this.colliders, p.y)) {
+          parkX = p.x;
+          parkZ = p.z;
+        }
+        mountedSpot.x = parkX;
+        mountedSpot.y = p.y;
+        mountedSpot.z = parkZ;
+        mountedSpot.rotY = yaw;
+        mountedSpot.mesh.position.set(parkX, p.y, parkZ);
+        mountedSpot.mesh.rotation.y = yaw;
+        if (mountedSpot.colliderBox && mountedSpot.origBox) {
+          const halfW = (mountedSpot.origBox.maxX - mountedSpot.origBox.minX) * 0.5;
+          const halfD = (mountedSpot.origBox.maxZ - mountedSpot.origBox.minZ) * 0.5;
+          mountedSpot.colliderBox.minX = parkX - halfW;
+          mountedSpot.colliderBox.maxX = parkX + halfW;
+          mountedSpot.colliderBox.minZ = parkZ - halfD;
+          mountedSpot.colliderBox.maxZ = parkZ + halfD;
+          mountedSpot.colliderBox.minY = mountedSpot.origBox.minY;
+          mountedSpot.colliderBox.topY =
+            mountedSpot.origBox.topY !== undefined
+              ? p.y + mountedSpot.origBox.topY
+              : undefined;
+        }
+        if (mountedSpot.colliderCircle && mountedSpot.origCircle) {
+          mountedSpot.colliderCircle.x = parkX;
+          mountedSpot.colliderCircle.z = parkZ;
+          mountedSpot.colliderCircle.radius = mountedSpot.origCircle.radius;
+        }
+      }
+      mountedSpot.mesh.visible = true;
+    }
+
     if (showNotice && prevVehicle) {
       const finished = this.vehicleTimeRemaining <= 0.05;
       this.showBanner(
         finished
-          ? '5s vehicle boost finished — back on foot!'
+          ? '5s vehicle boost finished — parked!'
           : `${VEHICLE_SPECS[prevVehicle].label} parked (${this.vehicleTimeRemaining.toFixed(1)}s left)`,
         2.0,
       );
@@ -6104,13 +6244,25 @@ export class ChhupanChhupaiEngine {
 
     const vehicleTimeDisplay =
       Math.round(Math.max(0, this.vehicleTimeRemaining) * 10) / 10;
+    const nearbyVehicle =
+      this.phase === 'playing' &&
+      this.playerActor &&
+      !this.playerActor.caught &&
+      this.pendingWinner === null &&
+      !(this.playerActor.role === 'seeker' && this.countdownTimer > 0) &&
+      !this.activeVehicle
+        ? this.findNearestMapVehicle(2.8)
+        : null;
+    const nearbyVehicleType = nearbyVehicle?.type ?? null;
+    const nearbyVehicleLabel = nearbyVehicle?.label ?? null;
     const canDriveVehicle = Boolean(
       this.phase === 'playing' &&
         this.playerActor &&
         !this.playerActor.caught &&
         this.pendingWinner === null &&
         !(this.playerActor.role === 'seeker' && this.countdownTimer > 0) &&
-        (this.activeVehicle !== null || this.vehicleTimeRemaining > 0.05),
+        (this.activeVehicle !== null ||
+          (nearbyVehicle !== null && this.vehicleTimeRemaining > 0.05)),
     );
 
     const roundedDist = Math.round(nearestDistance * 2) / 2;
@@ -6224,6 +6376,8 @@ export class ChhupanChhupaiEngine {
       this.activeVehicle ?? '',
       vehicleTimeDisplay,
       canDriveVehicle,
+      nearbyVehicleType ?? '',
+      nearbyVehicleLabel ?? '',
       roundedDist,
       this.seekerMode,
       hidingSpotLabel ?? '',
@@ -6283,6 +6437,8 @@ export class ChhupanChhupaiEngine {
       vehicleTimeRemaining: vehicleTimeDisplay,
       vehicleMaxTime: VEHICLE_MAX_DURATION_SEC,
       canDriveVehicle,
+      nearbyVehicleType,
+      nearbyVehicleLabel,
       nearestDistance: roundedDist,
       seekerMode: this.seekerMode,
       hidingSpotLabel,
@@ -7001,7 +7157,7 @@ export class ChhupanChhupaiEngine {
       this.tryToggleSit();
     } else if (e.code === 'KeyV' && !e.repeat) {
       e.preventDefault();
-      this.startDrivingVehicle('bicycle');
+      this.startDrivingVehicle();
     } else if (e.code === 'KeyN' && !e.repeat) {
       e.preventDefault();
       this.startDrivingVehicle('scooter');

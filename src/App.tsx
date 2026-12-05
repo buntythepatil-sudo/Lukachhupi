@@ -65,7 +65,11 @@ import {
 import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
 import { TouchJoystick } from './components/TouchJoystick';
-import { WhatsAppInviteButton } from './components/WhatsAppInviteButton';
+import {
+  WhatsAppInviteButton,
+  WhatsAppLogoIcon,
+  WhatsAppRoomInvitePanel,
+} from './components/WhatsAppInviteButton';
 import {
   auth,
   checkGoogleRedirectResult,
@@ -264,6 +268,8 @@ const INITIAL_HUD: HudSnapshot = {
   vehicleTimeRemaining: 5,
   vehicleMaxTime: 5,
   canDriveVehicle: false,
+  nearbyVehicleType: null,
+  nearbyVehicleLabel: null,
   nearestDistance: 12,
   seekerMode: 'counting',
   hidingSpotLabel: null,
@@ -422,6 +428,7 @@ export default function App() {
     Record<string, PlayerLiveStatus>
   >({});
   const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(null);
   const [createRoomPin, setCreateRoomPin] = useState('');
   const [joinRoomPin, setJoinRoomPin] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -497,10 +504,26 @@ export default function App() {
         .slice(0, 6);
       if (cleaned.length >= 4) {
         setJoinCodeInput(cleaned);
+        setInvitedRoomCode(cleaned);
         setStartScreen('online');
       }
     }
   }, []);
+
+  // Clear the incoming ?room= invite banner once the player enters a room
+  useEffect(() => {
+    if (!onlineRoom) return;
+    setInvitedRoomCode(null);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('room')) {
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // Ignore history errors in restricted frames
+    }
+  }, [onlineRoom?.code]);
 
   useEffect(() => {
     engineRef.current?.setStartShowcaseMode(
@@ -1904,9 +1927,9 @@ export default function App() {
     });
   };
 
-  const handleJoinRoom = (e?: React.FormEvent) => {
+  const handleJoinRoom = (e?: React.FormEvent, overrideCode?: string) => {
     if (e) e.preventDefault();
-    const cleaned = joinCodeInput.trim().toUpperCase();
+    const cleaned = (overrideCode ?? joinCodeInput).trim().toUpperCase();
     if (cleaned.length < 4) {
       setRoomError('Enter a valid room code to join.');
       return;
@@ -1922,6 +1945,19 @@ export default function App() {
         cleanedPin || undefined,
       );
     });
+  };
+
+  const handleDismissInvitedRoom = () => {
+    setInvitedRoomCode(null);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('room')) {
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // Ignore history errors in restricted frames
+    }
   };
 
   const handleToggleRoomLock = () => {
@@ -3236,38 +3272,34 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      {...makeTouchActionProps('ride-bicycle', () =>
-                        handleDriveVehicle('bicycle'),
-                      )}
-                      aria-label={`Ride Bicycle (${hud.vehicleTimeRemaining.toFixed(1)}s left)`}
-                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-emerald-300/60 bg-[#13382e]/92 hover:bg-[#194a3d] active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold tracking-wide text-emerald-50 shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
-                    >
-                      <Bike className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
-                      <span>CYCLE</span>
-                      <span className="text-[10px] font-semibold text-emerald-200/90 tabular-nums">
-                        {Math.ceil(hud.vehicleTimeRemaining)}s
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      {...makeTouchActionProps('ride-scooter', () =>
-                        handleDriveVehicle('scooter'),
-                      )}
-                      aria-label={`Ride Scooter (${hud.vehicleTimeRemaining.toFixed(1)}s left)`}
-                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[42px] rounded-xl border border-sky-300/65 bg-[#12334a]/92 hover:bg-[#194463] active:scale-[0.97] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold tracking-wide text-sky-50 shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer"
-                    >
-                      <Gauge className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
-                      <span>SCOOTER</span>
-                      <span className="text-[10px] font-semibold text-sky-200/90 tabular-nums">
-                        {Math.ceil(hud.vehicleTimeRemaining)}s
-                      </span>
-                    </button>
-                  </div>
-                ))}
+                ) : hud.nearbyVehicleType ? (
+                  <button
+                    type="button"
+                    {...makeTouchActionProps('ride-nearby-vehicle', () =>
+                      handleDriveVehicle(hud.nearbyVehicleType!),
+                    )}
+                    aria-label={`Ride ${hud.nearbyVehicleLabel ?? hud.nearbyVehicleType} (${hud.vehicleTimeRemaining.toFixed(1)}s left)`}
+                    className={`inline-flex items-center justify-center gap-1.5 min-w-[116px] sm:min-w-[132px] min-h-[42px] sm:min-h-[46px] rounded-xl border active:scale-[0.97] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold tracking-wide shadow-lg transition-colors whitespace-nowrap shrink-0 touch-none select-none cursor-pointer ${
+                      hud.nearbyVehicleType === 'scooter'
+                        ? 'border-sky-300/75 bg-[#12334a]/94 hover:bg-[#194463] text-sky-50'
+                        : 'border-emerald-300/75 bg-[#13382e]/94 hover:bg-[#194a3d] text-emerald-50'
+                    }`}
+                  >
+                    {hud.nearbyVehicleType === 'scooter' ? (
+                      <Gauge className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Bike className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {hud.nearbyVehicleType === 'scooter'
+                        ? 'RIDE SCOOTER'
+                        : 'RIDE CYCLE'}
+                    </span>
+                    <span className="text-[11px] font-semibold opacity-90 tabular-nums">
+                      {Math.ceil(hud.vehicleTimeRemaining)}s
+                    </span>
+                  </button>
+                ) : null)}
 
               {hud.canRingTempleBell && (
                 <button
@@ -3494,26 +3526,38 @@ export default function App() {
                       : 'bottom-[74px] sm:bottom-[88px]'
                   }`}
                 >
-                  <div className="flex items-center justify-between border-b border-amber-100/12 pb-2">
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-amber-100/12 pb-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <MessageSquare
-                        className="w-4 h-4 text-amber-300"
+                        className="w-4 h-4 text-amber-300 shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="text-xs font-bold text-amber-50">
+                      <span className="text-xs font-bold text-amber-50 truncate">
                         {hud.playerCaught
                           ? `Spectator Chat (${onlineRoom.code})`
                           : `Room Chat (${onlineRoom.code})`}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowChatDrawer(false)}
-                      aria-label="Close chat"
-                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-amber-100/75 hover:bg-[#2c1f16] hover:text-amber-50 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" aria-hidden="true" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <WhatsAppInviteButton
+                        compact
+                        roomCode={onlineRoom.code}
+                        hostName={displayChosenName}
+                        mapName={getLevelConfig(onlineRoom.levelId).name}
+                        hasPasscode={onlineRoom.hasPasscode}
+                        playerCount={onlineRoom.players.length}
+                        maxPlayers={MAX_ROOM_PLAYERS}
+                        label="WhatsApp"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowChatDrawer(false)}
+                        aria-label="Close chat"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-amber-100/75 hover:bg-[#2c1f16] hover:text-amber-50 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
 
                   {hud.playerCaught ? (
@@ -4471,6 +4515,42 @@ export default function App() {
 
                   {!isInOnlineRoom ? (
                     <>
+                      {invitedRoomCode && (
+                        <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/65 p-2.5 sm:p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#1b9c4b] text-white shrink-0">
+                                <WhatsAppLogoIcon className="w-4 h-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[11px] sm:text-xs font-bold text-emerald-100">
+                                  You&apos;re Invited to Room {invitedRoomCode}!
+                                </div>
+                                <p className="text-[10px] text-emerald-200/80 leading-snug">
+                                  Tap below to jump straight into your friend&apos;s room (enter PIN below if locked).
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleDismissInvitedRoom}
+                              aria-label="Dismiss room invite"
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-md text-emerald-200/70 hover:bg-emerald-900/60 hover:text-white cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleJoinRoom(undefined, invitedRoomCode)}
+                            className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#1b9c4b] hover:bg-[#22b358] active:scale-[0.98] px-3 py-1.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-300"
+                          >
+                            <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>Join Room {invitedRoomCode} Now</span>
+                          </button>
+                        </div>
+                      )}
+
                       <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/85 p-2.5 sm:p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] sm:text-xs font-bold text-amber-50">
@@ -4661,11 +4741,14 @@ export default function App() {
                         </div>
 
                         <div className="mt-2">
-                          <WhatsAppInviteButton
+                          <WhatsAppRoomInvitePanel
                             roomCode={onlineRoom.code}
+                            hostName={displayChosenName}
                             mapName={getLevelConfig(onlineRoom.levelId).name}
                             hasPasscode={onlineRoom.hasPasscode}
-                            label={`Invite via WhatsApp (${onlineRoom.code})`}
+                            roomPin={isOnlineHost ? createRoomPin : undefined}
+                            playerCount={onlineRoom.players.length}
+                            maxPlayers={MAX_ROOM_PLAYERS}
                           />
                         </div>
 
@@ -5486,16 +5569,29 @@ export default function App() {
 
                 {/* Quick button back to active room if player edited character while waiting */}
                 {startScreen !== 'online' && isInOnlineRoom && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenStartSection('online')}
-                    className="mt-2 sm:mt-3 shrink-0 w-full inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs sm:text-sm font-bold text-[#1d140e] transition-colors cursor-pointer"
-                  >
-                    <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      Back to Room {onlineRoom.code} ({onlineRoom.players.length}/{MAX_ROOM_PLAYERS})
-                    </span>
-                  </button>
+                  <div className="mt-2 sm:mt-3 shrink-0 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStartSection('online')}
+                      className="flex-1 min-w-0 inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-[#1d140e] transition-colors cursor-pointer"
+                    >
+                      <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        Back to Room {onlineRoom.code} ({onlineRoom.players.length}/{MAX_ROOM_PLAYERS})
+                      </span>
+                    </button>
+                    <WhatsAppInviteButton
+                      compact
+                      roomCode={onlineRoom.code}
+                      hostName={displayChosenName}
+                      mapName={getLevelConfig(onlineRoom.levelId).name}
+                      hasPasscode={onlineRoom.hasPasscode}
+                      playerCount={onlineRoom.players.length}
+                      maxPlayers={MAX_ROOM_PLAYERS}
+                      label="WhatsApp"
+                      className="min-h-[40px] sm:min-h-[44px] shrink-0"
+                    />
+                  </div>
                 )}
               </div>
             )}
@@ -5702,6 +5798,17 @@ export default function App() {
 
             {isInOnlineRoom ? (
               <div className="mt-3 space-y-2">
+                {onlineRoom.players.length < MAX_ROOM_PLAYERS && (
+                  <WhatsAppInviteButton
+                    roomCode={onlineRoom.code}
+                    hostName={displayChosenName}
+                    mapName={getLevelConfig(onlineRoom.levelId).name}
+                    hasPasscode={onlineRoom.hasPasscode}
+                    playerCount={onlineRoom.players.length}
+                    maxPlayers={MAX_ROOM_PLAYERS}
+                    label={`Invite Friends on WhatsApp (${onlineRoom.code})`}
+                  />
+                )}
                 {isOnlineHost ? (
                   <>
                     <button

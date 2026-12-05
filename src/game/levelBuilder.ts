@@ -32,8 +32,177 @@ import {
   buildRioDeJaneiroMap,
   buildStatueOfLibertyMap,
 } from './modernMapsPart3';
+import { isPositionBlockedInWorld } from './collisionSolver';
 import { VillageTextureSet } from './textures';
+import { MapVehicleSpot, VehicleType } from './types';
+import { createParkedVehicleMesh } from './vehicles';
 import { buildIndianVillage, VillageBuildResult } from './village';
+
+function isInsideWaterRect(
+  x: number,
+  z: number,
+  built: VillageBuildResult,
+): boolean {
+  const waterRects = built.minimapLayout.waterRects ?? [];
+  for (let i = 0; i < waterRects.length; i++) {
+    const r = waterRects[i];
+    if (
+      Math.abs(x - r.x) <= r.width * 0.5 + 1.2 &&
+      Math.abs(z - r.z) <= r.length * 0.5 + 1.2
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNearSpawnPoint(
+  x: number,
+  z: number,
+  built: VillageBuildResult,
+): boolean {
+  const sp = built.spawnPoints;
+  if (!sp) return false;
+  if (Math.hypot(x - sp.seeker[0], z - sp.seeker[1]) < 2.8) return true;
+  for (let i = 0; i < sp.hiders.length; i++) {
+    if (Math.hypot(x - sp.hiders[i][0], z - sp.hiders[i][1]) < 2.4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Ensures every playable level (1–25) has real physical parked bicycles and scooters
+ * placed cleanly on open ground spots so players can walk up to a map vehicle to ride it.
+ */
+function ensureMapParkedVehicles(
+  built: VillageBuildResult,
+  levelId: number,
+): VillageBuildResult {
+  const vehicles: MapVehicleSpot[] = built.vehicles ? [...built.vehicles] : [];
+  const targetBicycles = levelId <= 15 ? 2 : 1;
+  const targetScooters = 1;
+
+  const existingBicycles = vehicles.filter((v) => v.type === 'bicycle').length;
+  const existingScooters = vehicles.filter((v) => v.type === 'scooter').length;
+  const needed: VehicleType[] = [];
+  for (let i = existingBicycles; i < targetBicycles; i++) needed.push('bicycle');
+  for (let i = existingScooters; i < targetScooters; i++) needed.push('scooter');
+
+  if (needed.length === 0) {
+    built.vehicles = vehicles;
+    return built;
+  }
+
+  // Build deterministic candidate anchors from ground-level patrol points + mild street-edge offsets
+  const candidates: Array<{ x: number; z: number; rotY: number }> = [];
+  const offsets: Array<[number, number]> = [
+    [1.8, 0.9],
+    [-1.8, -0.9],
+    [0.9, -1.8],
+    [-0.9, 1.8],
+    [0, 0],
+  ];
+  const groundPatrols = built.patrolPoints.filter((p) => p.y <= 0.05);
+  for (let i = 0; i < groundPatrols.length; i++) {
+    const p = groundPatrols[i];
+    const [ox, oz] = offsets[(i + levelId) % offsets.length];
+    candidates.push({
+      x: p.x + ox,
+      z: p.z + oz,
+      rotY: ((i * 1.17 + levelId * 0.63) % (Math.PI * 2)) - Math.PI,
+    });
+  }
+  // Fallback courtyard offsets if patrol points are sparse
+  candidates.push(
+    { x: 4.2, z: 6.2, rotY: 0.45 },
+    { x: -4.8, z: 5.4, rotY: -0.6 },
+    { x: 6.5, z: -5.2, rotY: 1.3 },
+    { x: -6.5, z: -5.5, rotY: -1.2 },
+  );
+
+  const worldLimit = Math.max(8, built.colliders.worldRadius - 3.5);
+
+  for (const vehicleType of needed) {
+    let placed = false;
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (Math.hypot(c.x, c.z) > worldLimit) continue;
+      if (isInsideWaterRect(c.x, c.z, built)) continue;
+      if (isNearSpawnPoint(c.x, c.z, built)) continue;
+      if (isPositionBlockedInWorld(c.x, c.z, 1.05, built.colliders, 0)) continue;
+
+      let tooClose = false;
+      for (let j = 0; j < vehicles.length; j++) {
+        if (Math.hypot(c.x - vehicles[j].x, c.z - vehicles[j].z) < 6.0) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      const mesh = createParkedVehicleMesh(vehicleType, c.x, 0, c.z, c.rotY);
+      built.group.add(mesh);
+      vehicles.push({
+        id: `level-${levelId}-${vehicleType}-${vehicles.length + 1}`,
+        type: vehicleType,
+        label: vehicleType === 'scooter' ? 'Vintage Scooter' : 'Classic Bicycle',
+        x: c.x,
+        y: 0,
+        z: c.z,
+        rotY: c.rotY,
+        homeX: c.x,
+        homeY: 0,
+        homeZ: c.z,
+        homeRotY: c.rotY,
+        mesh,
+      });
+      placed = true;
+      break;
+    }
+
+    // Secondary relaxed pass if tight map had all spots < 6m apart
+    if (!placed) {
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        if (Math.hypot(c.x, c.z) > worldLimit) continue;
+        if (isInsideWaterRect(c.x, c.z, built)) continue;
+        if (isPositionBlockedInWorld(c.x, c.z, 0.65, built.colliders, 0)) continue;
+
+        let tooClose = false;
+        for (let j = 0; j < vehicles.length; j++) {
+          if (Math.hypot(c.x - vehicles[j].x, c.z - vehicles[j].z) < 3.0) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+
+        const mesh = createParkedVehicleMesh(vehicleType, c.x, 0, c.z, c.rotY);
+        built.group.add(mesh);
+        vehicles.push({
+          id: `level-${levelId}-${vehicleType}-${vehicles.length + 1}`,
+          type: vehicleType,
+          label: vehicleType === 'scooter' ? 'Vintage Scooter' : 'Classic Bicycle',
+          x: c.x,
+          y: 0,
+          z: c.z,
+          rotY: c.rotY,
+          homeX: c.x,
+          homeY: 0,
+          homeZ: c.z,
+          homeRotY: c.rotY,
+          mesh,
+        });
+        break;
+      }
+    }
+  }
+
+  built.vehicles = vehicles;
+  return built;
+}
 
 /**
  * Builds the 3D environment, colliders, hiding spots, patrol points,
@@ -43,57 +212,84 @@ export function buildLevelMap(
   levelId: number,
   textures: VillageTextureSet,
 ): VillageBuildResult {
+  let built: VillageBuildResult;
   switch (levelId) {
     case 2:
-      return buildSchoolCampusMap(textures);
+      built = buildSchoolCampusMap(textures);
+      break;
     case 3:
-      return buildMangoFarmMap(textures);
+      built = buildMangoFarmMap(textures);
+      break;
     case 4:
-      return buildOldMarketMap(textures);
+      built = buildOldMarketMap(textures);
+      break;
     case 5:
-      return buildRailwayColonyMap(textures);
+      built = buildRailwayColonyMap(textures);
+      break;
     case 6:
-      return buildHauntedHaveliMap(textures);
+      built = buildHauntedHaveliMap(textures);
+      break;
     case 7:
-      return buildRiverVillageMap(textures);
+      built = buildRiverVillageMap(textures);
+      break;
     case 8:
-      return buildFestivalVillageMap(textures);
+      built = buildFestivalVillageMap(textures);
+      break;
     case 9:
-      return buildHillStationMap(textures);
+      built = buildHillStationMap(textures);
+      break;
     case 10:
-      return buildDesertFortMap(textures);
+      built = buildDesertFortMap(textures);
+      break;
     case 11:
-      return buildTeaEstateMap(textures);
+      built = buildTeaEstateMap(textures);
+      break;
     case 12:
-      return buildCoastalLighthouseMap(textures);
+      built = buildCoastalLighthouseMap(textures);
+      break;
     case 13:
-      return buildPalaceGardensMap(textures);
+      built = buildPalaceGardensMap(textures);
+      break;
     case 14:
-      return buildGrandMelaMap(textures);
+      built = buildGrandMelaMap(textures);
+      break;
     case 15:
-      return buildSnowHamletMap(textures);
+      built = buildSnowHamletMap(textures);
+      break;
     case 16:
-      return buildStatueOfUnityMap(textures);
+      built = buildStatueOfUnityMap(textures);
+      break;
     case 17:
-      return buildCricketStadiumMap(textures);
+      built = buildCricketStadiumMap(textures);
+      break;
     case 18:
-      return buildIndiaGateMap(textures);
+      built = buildIndiaGateMap(textures);
+      break;
     case 19:
-      return buildInternationalAirportMap(textures);
+      built = buildInternationalAirportMap(textures);
+      break;
     case 20:
-      return buildUniversityCampusMap(textures);
+      built = buildUniversityCampusMap(textures);
+      break;
     case 21:
-      return buildIndianWeddingMap(textures);
+      built = buildIndianWeddingMap(textures);
+      break;
     case 22:
-      return buildHypermarketMap(textures);
+      built = buildHypermarketMap(textures);
+      break;
     case 23:
-      return buildLuxuryMegaMallMap(textures);
+      built = buildLuxuryMegaMallMap(textures);
+      break;
     case 24:
-      return buildStatueOfLibertyMap(textures);
+      built = buildStatueOfLibertyMap(textures);
+      break;
     case 25:
-      return buildRioDeJaneiroMap(textures);
+      built = buildRioDeJaneiroMap(textures);
+      break;
     case 1:
     default:
-      return buildIndianVillage(textures);
+      built = buildIndianVillage(textures);
+      break;
   }
+  return ensureMapParkedVehicles(built, levelId);
 }

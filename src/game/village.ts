@@ -9,6 +9,7 @@ import {
   HouseInterior,
   InteractiveDoor,
   LevelSpawnPoints,
+  MapVehicleSpot,
   SeatSpot,
   TempleBellInteractive,
   VillageColliders,
@@ -43,6 +44,7 @@ export interface VillageBuildResult {
   templeBells?: TempleBellInteractive[];
   handPumps?: HandPumpInteractive[];
   seats?: SeatSpot[];
+  vehicles?: MapVehicleSpot[];
   escalators?: EscalatorZone[];
   interactiveDoors?: InteractiveDoor[];
   animate?: (elapsed: number, dt: number) => void;
@@ -1554,16 +1556,38 @@ export function buildIndianVillage(
     }
   }
 
+  const vehicles: MapVehicleSpot[] = [];
   const bicycleSpecs = [
     { x: -7.0, z: -6.8, rot: 0.5, color: 0x1c2124 },
     { x: -17.4, z: -22.2, rot: -0.4, color: 0x1e4d3a },
     { x: 24.4, z: -1.8, rot: 1.4, color: 0x203a5e },
     { x: 16.8, z: 7.4, rot: 0.2, color: 0x6b2420 },
   ];
-  for (const b of bicycleSpecs) {
+  for (let i = 0; i < bicycleSpecs.length; i++) {
+    const b = bicycleSpecs[i];
     const bike = buildBicycle(b.x, b.z, b.rot, b.color);
     group.add(bike.group);
     circles.push(bike.collider);
+    vehicles.push({
+      id: `village-bicycle-${i + 1}`,
+      type: 'bicycle',
+      label: 'Village Bicycle',
+      x: b.x,
+      y: 0,
+      z: b.z,
+      rotY: b.rot,
+      homeX: b.x,
+      homeY: 0,
+      homeZ: b.z,
+      homeRotY: b.rot,
+      mesh: bike.group,
+      colliderCircle: bike.collider,
+      origCircle: {
+        x: bike.collider.x,
+        z: bike.collider.z,
+        radius: bike.collider.radius,
+      },
+    });
   }
 
   // Parked 1995 village scooter along North Cross Lane (natural vehicle cover)
@@ -1573,6 +1597,7 @@ export function buildIndianVillage(
       group,
       boxes,
       hidingSpots,
+      vehicles,
     },
     'scooter',
     -4.2,
@@ -1670,6 +1695,7 @@ export function buildIndianVillage(
     templeBells: temple.templeBells ?? [],
     handPumps,
     seats,
+    vehicles,
   };
 }
 

@@ -990,6 +990,7 @@ export function buildSchoolCampusMap(
     templeBells,
     handPumps: ctx.handPumps,
     seats: ctx.seats,
+    vehicles: ctx.vehicles,
     minimapLayout: {
       worldRadius: 42.5,
       groundTint: '#433726',
@@ -1968,6 +1969,7 @@ export function buildRailwayColonyMap(
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: null,
+    vehicles: ctx.vehicles,
     minimapLayout: {
       worldRadius: 43.0,
       groundTint: '#36322b',
