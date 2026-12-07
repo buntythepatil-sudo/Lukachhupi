@@ -1,14 +1,47 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface TouchJoystickProps {
   onMove: (x: number, y: number) => void;
 }
 
+const JOYSTICK_DEADZONE = 0.08;
+
 export function TouchJoystick({ onMove }: TouchJoystickProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const [active, setActive] = useState(false);
+
+  const resetStick = () => {
+    if (pointerIdRef.current !== null) {
+      pointerIdRef.current = null;
+    }
+    setActive(false);
+    setKnob({ x: 0, y: 0 });
+    onMoveRef.current(0, 0);
+  };
+
+  useEffect(() => {
+    const handleGlobalReset = () => {
+      if (pointerIdRef.current !== null) {
+        resetStick();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.hidden && pointerIdRef.current !== null) {
+        resetStick();
+      }
+    };
+    window.addEventListener('blur', handleGlobalReset);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('blur', handleGlobalReset);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      onMoveRef.current(0, 0);
+    };
+  }, []);
 
   const updateFromClientPoint = (clientX: number, clientY: number) => {
     const el = baseRef.current;
@@ -19,17 +52,28 @@ export function TouchJoystick({ onMove }: TouchJoystickProps) {
 
     const maxRadius = rect.width * 0.33 || 34;
 
-    let dx = clientX - cx;
-    let dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
+    const rawDx = clientX - cx;
+    const rawDy = clientY - cy;
+    const dist = Math.hypot(rawDx, rawDy);
 
-    if (dist > maxRadius) {
-      dx = (dx / dist) * maxRadius;
-      dy = (dy / dist) * maxRadius;
+    if (dist === 0) {
+      setKnob({ x: 0, y: 0 });
+      onMove(0, 0);
+      return;
     }
 
-    setKnob({ x: dx, y: dy });
-    onMove(dx / maxRadius, dy / maxRadius);
+    const ux = rawDx / dist;
+    const uy = rawDy / dist;
+    const clampedDist = Math.min(dist, maxRadius);
+    setKnob({ x: ux * clampedDist, y: uy * clampedDist });
+
+    const normMag = clampedDist / maxRadius;
+    if (normMag < JOYSTICK_DEADZONE) {
+      onMove(0, 0);
+      return;
+    }
+    const rescaled = (normMag - JOYSTICK_DEADZONE) / (1 - JOYSTICK_DEADZONE);
+    onMove(ux * rescaled, uy * rescaled);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -57,10 +101,7 @@ export function TouchJoystick({ onMove }: TouchJoystickProps) {
   const releaseStick = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (pointerIdRef.current !== e.pointerId) return;
-    pointerIdRef.current = null;
-    setActive(false);
-    setKnob({ x: 0, y: 0 });
-    onMove(0, 0);
+    resetStick();
   };
 
   return (

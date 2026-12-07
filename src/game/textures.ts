@@ -20,6 +20,7 @@ export interface VillageTextureSet {
   wood: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
   surfaceBump: THREE.CanvasTexture;
+  microDetailBump: THREE.CanvasTexture;
   waterNormal: THREE.CanvasTexture;
   cloud: THREE.CanvasTexture;
   sunHalo: THREE.CanvasTexture;
@@ -104,14 +105,40 @@ function createGroundTexture(anisotropy: number): THREE.CanvasTexture {
   }
 
   // Subtle dry grass tufts and village earth grain
-  ctx.strokeStyle = 'rgba(102, 120, 56, 0.24)';
-  ctx.lineWidth = 1.2;
-  for (let i = 0; i < 180; i++) {
+  ctx.strokeStyle = 'rgba(86, 102, 48, 0.3)';
+  ctx.lineWidth = 1.25;
+  for (let i = 0; i < 240; i++) {
     const gx = rand() * 512;
     const gy = rand() * 512;
     ctx.beginPath();
     ctx.moveTo(gx, gy);
-    ctx.lineTo(gx - 2 + rand() * 4, gy - 4 - rand() * 4);
+    ctx.lineTo(gx - 2 + rand() * 4, gy - 4 - rand() * 4.5);
+    ctx.stroke();
+  }
+
+  // Crisp PUBG-style scattered gravel pebbles & hairline dry-soil micro-cracks
+  for (let i = 0; i < 420; i++) {
+    const px = rand() * 512;
+    const py = rand() * 512;
+    const pr = 0.8 + rand() * 1.9;
+    ctx.fillStyle =
+      rand() > 0.45 ? 'rgba(84, 62, 40, 0.34)' : 'rgba(202, 180, 146, 0.28)';
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(72, 50, 30, 0.22)';
+  ctx.lineWidth = 0.9;
+  for (let i = 0; i < 55; i++) {
+    let cx = rand() * 512;
+    let cy = rand() * 512;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 3; s++) {
+      cx += (rand() - 0.5) * 22;
+      cy += (rand() - 0.5) * 22;
+      ctx.lineTo(cx, cy);
+    }
     ctx.stroke();
   }
 
@@ -169,13 +196,23 @@ function createStreetTexture(anisotropy: number): THREE.CanvasTexture {
   ctx.fillRect(62, 0, 18, 512);
   ctx.fillRect(176, 0, 18, 512);
 
-  // Fine grit and pebbles
-  for (let i = 0; i < 1200; i++) {
+  // Fine grit, weathered road cracks, and pebbles for crisp PUBG ground clarity
+  for (let i = 0; i < 1650; i++) {
     const x = rand() * 256;
     const y = rand() * 512;
     ctx.fillStyle =
-      rand() > 0.5 ? 'rgba(246, 226, 188, 0.24)' : 'rgba(116, 78, 44, 0.22)';
-    ctx.fillRect(x, y, 2, 2);
+      rand() > 0.5 ? 'rgba(238, 220, 184, 0.26)' : 'rgba(92, 62, 36, 0.28)';
+    ctx.fillRect(x, y, 1.8, 1.8);
+  }
+  ctx.strokeStyle = 'rgba(76, 52, 32, 0.2)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 28; i++) {
+    const sx = 24 + rand() * 208;
+    const sy = rand() * 512;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (rand() - 0.5) * 24, sy + 10 + rand() * 22);
+    ctx.stroke();
   }
 
   return configureTexture(canvas, anisotropy, 1, 6, true);
@@ -669,6 +706,40 @@ function createSurfaceBumpTexture(anisotropy: number): THREE.CanvasTexture {
 }
 
 /**
+ * High-frequency tileable micro-grain bump texture for PUBG-style tactile
+ * surface relief across concrete, brick, wood, fabric, and terrain materials.
+ */
+function createMicroDetailBumpTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const rand = seededRand(20261);
+
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      const macro =
+        Math.sin(u * 4 + Math.cos(v * 3)) * 16 +
+        Math.cos(v * 5 - Math.sin(u * 4)) * 14 +
+        Math.sin(u * 9 - v * 7) * 10 +
+        Math.cos(u * 13 + v * 11) * 7;
+      const grit = (rand() - 0.5) * 52;
+      const val = Math.max(0, Math.min(255, Math.round(128 + macro + grit)));
+      const idx = (y * size + x) * 4;
+      data[idx] = val;
+      data[idx + 1] = val;
+      data[idx + 2] = val;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  return configureTexture(canvas, anisotropy, 4, 4, false);
+}
+
+/**
  * Seamless periodic tangent-space water ripple normal map for pond, river & wells.
  */
 function createWaterNormalTexture(anisotropy: number): THREE.CanvasTexture {
@@ -726,11 +797,30 @@ function createCloudTexture(): THREE.CanvasTexture {
     [130, 76, 46, 0.38],
   ];
 
+  // Soft cool-slate cloud base for volumetric PUBG daylight depth
   for (const [cx, cy, r, alpha] of puffs) {
-    const grad = ctx.createRadialGradient(cx, cy - r * 0.15, r * 0.1, cx, cy, r);
-    grad.addColorStop(0, `rgba(255, 251, 242, ${alpha})`);
-    grad.addColorStop(0.55, `rgba(255, 246, 232, ${alpha * 0.55})`);
-    grad.addColorStop(1, 'rgba(255, 242, 224, 0)');
+    const baseGrad = ctx.createRadialGradient(
+      cx,
+      cy + r * 0.22,
+      r * 0.1,
+      cx,
+      cy + r * 0.22,
+      r * 0.96,
+    );
+    baseGrad.addColorStop(0, `rgba(148, 164, 184, ${(alpha * 0.5).toFixed(3)})`);
+    baseGrad.addColorStop(1, 'rgba(148, 164, 184, 0)');
+    ctx.fillStyle = baseGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy + r * 0.22, r * 0.96, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sunlit bright cloud crown
+  for (const [cx, cy, r, alpha] of puffs) {
+    const grad = ctx.createRadialGradient(cx, cy - r * 0.18, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, `rgba(255, 253, 248, ${Math.min(0.68, alpha * 1.15).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(246, 250, 255, ${(alpha * 0.52).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(240, 246, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -748,11 +838,11 @@ function createCloudTexture(): THREE.CanvasTexture {
  */
 function createSunHaloTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(128, 128);
-  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(255, 248, 220, 0.92)');
-  grad.addColorStop(0.28, 'rgba(255, 226, 165, 0.48)');
-  grad.addColorStop(0.65, 'rgba(255, 200, 125, 0.14)');
-  grad.addColorStop(1, 'rgba(255, 190, 110, 0)');
+  const grad = ctx.createRadialGradient(64, 64, 3, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 252, 236, 0.96)');
+  grad.addColorStop(0.22, 'rgba(255, 236, 184, 0.52)');
+  grad.addColorStop(0.58, 'rgba(255, 214, 145, 0.14)');
+  grad.addColorStop(1, 'rgba(255, 200, 125, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
 
@@ -764,10 +854,11 @@ function createSunHaloTexture(): THREE.CanvasTexture {
 
 function createContactShadowTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(128, 128);
-  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(38, 24, 14, 0.58)');
-  grad.addColorStop(0.55, 'rgba(38, 24, 14, 0.24)');
-  grad.addColorStop(1, 'rgba(38, 24, 14, 0)');
+  const grad = ctx.createRadialGradient(64, 64, 5, 64, 64, 58);
+  grad.addColorStop(0, 'rgba(18, 16, 14, 0.72)');
+  grad.addColorStop(0.48, 'rgba(22, 18, 15, 0.34)');
+  grad.addColorStop(0.82, 'rgba(24, 20, 16, 0.08)');
+  grad.addColorStop(1, 'rgba(24, 20, 16, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
 
@@ -806,6 +897,7 @@ export function createVillageTextures(
   const wood = createWoodTexture(anisotropy);
   const bark = createBarkTexture(anisotropy);
   const surfaceBump = createSurfaceBumpTexture(anisotropy);
+  const microDetailBump = createMicroDetailBumpTexture(anisotropy);
   const waterNormal = createWaterNormalTexture(anisotropy);
   const cloud = createCloudTexture();
   const sunHalo = createSunHaloTexture();
@@ -831,6 +923,7 @@ export function createVillageTextures(
     wood,
     bark,
     surfaceBump,
+    microDetailBump,
     waterNormal,
   ];
 
@@ -856,6 +949,7 @@ export function createVillageTextures(
     wood,
     bark,
     surfaceBump,
+    microDetailBump,
     waterNormal,
     cloud,
     sunHalo,

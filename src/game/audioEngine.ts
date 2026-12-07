@@ -189,8 +189,17 @@ export class VillageAudioEngine {
     } else if (levelId === 15) {
       this.orchardWindTimer = 2.0 + Math.random() * 2.4;
       this.birdTimer = 3.2 + Math.random() * 3.5;
-    } else if (levelId === 16 || levelId === 18 || levelId === 24 || levelId === 25) {
-      // Iconic outdoor monuments & waterfronts (Statue of Unity, India Gate, Liberty, Rio): breeze, birds & tourist chatter
+    } else if (
+      levelId === 16 ||
+      levelId === 18 ||
+      levelId === 24 ||
+      levelId === 25 ||
+      levelId === 26 ||
+      levelId === 27 ||
+      levelId === 28 ||
+      levelId === 29
+    ) {
+      // Iconic outdoor monuments & waterfronts (Statue of Unity, India Gate, Liberty, Rio, Paris, Sydney, Dubai, Venice): breeze, birds & tourist chatter
       this.riverFlowTimer = 1.0 + Math.random() * 1.4;
       this.birdTimer = 1.4 + Math.random() * 2.0;
       this.marketChatterTimer = 2.6 + Math.random() * 2.8;
@@ -198,8 +207,8 @@ export class VillageAudioEngine {
       // Cricket Stadium: crowd swell, cheers & stadium PA chime announcements
       this.marketChatterTimer = 1.2 + Math.random() * 1.8;
       this.stationChimeTimer = 6.5 + Math.random() * 5.0;
-    } else if (levelId === 19 || levelId === 22 || levelId === 23) {
-      // International Airport, Hypermarket & Luxury Mall: concourse buzz & soft PA/scanner chimes
+    } else if (levelId === 19 || levelId === 22 || levelId === 23 || levelId === 30) {
+      // International Airport, Hypermarket, Luxury Mall & Shibuya Tokyo: lively concourse/crossing buzz & soft station chimes
       this.marketChatterTimer = 2.0 + Math.random() * 2.4;
       this.stationChimeTimer = 8.0 + Math.random() * 7.0;
       this.marketClinkTimer = 3.2 + Math.random() * 3.6;
@@ -287,6 +296,17 @@ export class VillageAudioEngine {
 
   public unlock(): void {
     this.ensureReady();
+  }
+
+  public setBackgroundPaused(paused: boolean): void {
+    if (this.disposed || !this.ctx) return;
+    if (paused) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (!this.settings.muted && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
   }
 
   private handleFirstGesture = (): void => {
@@ -1885,8 +1905,15 @@ export class VillageAudioEngine {
       }
     }
 
-    // Levels 16, 24, 25: Waterfront monuments & Rio de Janeiro coast — ocean/river waves, birds & lively city buzz
-    if (this.activeLevelId === 16 || this.activeLevelId === 24 || this.activeLevelId === 25) {
+    // Levels 16, 24, 25, 26, 27, 28: Waterfront monuments & skyline plazas — breeze, birds & lively city buzz
+    if (
+      this.activeLevelId === 16 ||
+      this.activeLevelId === 24 ||
+      this.activeLevelId === 25 ||
+      this.activeLevelId === 26 ||
+      this.activeLevelId === 27 ||
+      this.activeLevelId === 28
+    ) {
       this.riverFlowTimer -= dt;
       if (this.riverFlowTimer <= 0) {
         this.riverFlowTimer = 3.2 + Math.random() * 2.4;
@@ -4338,6 +4365,55 @@ export class VillageAudioEngine {
     }
   }
 
+  /** Dramatic steam train whistle blast + metallic bumper impact when struck by a moving train */
+  public playTrainHit(): void {
+    if (!this.ensureReady() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Heavy metallic bumper thud
+    const thud = this.ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(155, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+    const thudEnv = this.ctx.createGain();
+    thudEnv.gain.setValueAtTime(0.0001, now);
+    thudEnv.gain.linearRampToValueAtTime(0.55, now + 0.012);
+    thudEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    thud.connect(thudEnv);
+    thudEnv.connect(this.sfxGain);
+    thud.start(now);
+    thud.stop(now + 0.36);
+
+    // 2. Classic two-tone Indian steam locomotive warning whistle
+    const whistleFreqs = [493.88, 622.25]; // B4 + D#5 harmonic chime
+    for (const freq of whistleFreqs) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + 0.02);
+      osc.frequency.linearRampToValueAtTime(freq * 0.96, now + 0.65);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1850;
+      lp.Q.value = 1.6;
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now + 0.02);
+      env.gain.linearRampToValueAtTime(0.24, now + 0.06);
+      env.gain.setValueAtTime(0.22, now + 0.42);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+
+      osc.connect(lp);
+      lp.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now + 0.02);
+      osc.stop(now + 0.74);
+    }
+
+    // 3. Also trigger the playful "out" chime slightly delayed
+    this.playTagCaught();
+  }
+
   /** Playful "Dhappa!" hand-tag slap + funny cartoon caught boing & dizzy star chimes */
   public playTagCaught(): void {
     if (!this.ensureReady() || !this.ctx || !this.sfxGain) return;
@@ -4548,6 +4624,265 @@ export class VillageAudioEngine {
       osc.start(now);
       osc.stop(now + 0.13);
     }
+  }
+
+  private lastFunnyCueAt = new Map<string, number>();
+
+  /**
+   * Harmless, playful spatialized procedural Web Audio sound cues for funny NPC
+   * gags, animals, spinning chairs, pigeons, mall photo booths, and stadium waves.
+   */
+  public playFunnyWorldCue(
+    kind:
+      | 'laugh'
+      | 'selfie_flash'
+      | 'slip'
+      | 'wave'
+      | 'dance'
+      | 'pigeon_flutter'
+      | 'chair_spin'
+      | 'crowd_wave'
+      | 'trolley_rattle'
+      | 'beach_bounce'
+      | 'dog_tail'
+      | 'goat_munch',
+    distance: number,
+  ): void {
+    if (this.disposed || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') {
+      return;
+    }
+    const maxRange = kind === 'crowd_wave' ? 68 : 24;
+    if (this.settings.sfxVolume <= 0.001 || !Number.isFinite(distance) || distance >= maxRange) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const minCd = kind === 'chair_spin' ? 0.55 : kind === 'crowd_wave' ? 4.5 : 1.4;
+    const prev = this.lastFunnyCueAt.get(kind) ?? -99;
+    if (now - prev < minCd) return;
+    this.lastFunnyCueAt.set(kind, now);
+
+    const atten = Math.pow(Math.max(0, 1 - distance / maxRange), 1.55);
+    const vol = Math.min(0.24, 0.16 * atten);
+    if (vol < 0.004) return;
+
+    if (kind === 'laugh') {
+      // Three cheerful bouncy "ha-ha-ha" vocal formant pops
+      const pitches = [440, 520, 480];
+      for (let i = 0; i < pitches.length; i++) {
+        const t = now + i * 0.11;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(pitches[i], t);
+        osc.frequency.exponentialRampToValueAtTime(pitches[i] * 0.78, t + 0.085);
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1150, t);
+        bp.Q.setValueAtTime(2.6, t);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.9, t + 0.015);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+        osc.connect(bp);
+        bp.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.11);
+      }
+      return;
+    }
+
+    if (kind === 'selfie_flash') {
+      // Crisp mechanical camera shutter click + tiny sparkle chime
+      if (this.whiteNoise) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.whiteNoise;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(2600, now);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(vol * 1.15, now + 0.003);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+        src.connect(hp);
+        hp.connect(env);
+        env.connect(this.sfxGain);
+        src.start(now, Math.random() * 0.5, 0.055);
+      }
+      const ping = this.ctx.createOscillator();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(1560, now + 0.025);
+      ping.frequency.exponentialRampToValueAtTime(2090, now + 0.1);
+      const pEnv = this.ctx.createGain();
+      pEnv.gain.setValueAtTime(0.0001, now + 0.025);
+      pEnv.gain.linearRampToValueAtTime(vol * 0.45, now + 0.035);
+      pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      ping.connect(pEnv);
+      pEnv.connect(this.sfxGain);
+      ping.start(now + 0.025);
+      ping.stop(now + 0.13);
+      return;
+    }
+
+    if (kind === 'slip') {
+      // Classic gentle cartoon slide-whistle whoop up then down
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(280, now + 0.34);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol * 0.85, now + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+      osc.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.38);
+      return;
+    }
+
+    if (kind === 'pigeon_flutter') {
+      // Rapid soft wing-flap bursts using filtered pink/white noise
+      const noiseBuf = this.pinkNoise ?? this.whiteNoise;
+      if (!noiseBuf) return;
+      for (let i = 0; i < 4; i++) {
+        const t = now + i * 0.068;
+        const src = this.ctx.createBufferSource();
+        src.buffer = noiseBuf;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(720 + i * 90, t);
+        bp.Q.setValueAtTime(1.4, t);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.95, t + 0.015);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(this.sfxGain);
+        src.start(t, Math.random() * 0.6, 0.07);
+      }
+      return;
+    }
+
+    if (kind === 'chair_spin') {
+      // Playful swivel chair gentle whirr-squeak
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(290, now);
+      osc.frequency.exponentialRampToValueAtTime(430, now + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.22);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol * 0.55, now + 0.025);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      osc.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.26);
+      return;
+    }
+
+    if (kind === 'crowd_wave') {
+      // Stadium wave cheer swell (band-passed noise rising & falling)
+      const noiseBuf = this.pinkNoise ?? this.whiteNoise;
+      if (!noiseBuf) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(520, now);
+      bp.frequency.exponentialRampToValueAtTime(1180, now + 0.65);
+      bp.frequency.exponentialRampToValueAtTime(560, now + 1.45);
+      bp.Q.setValueAtTime(0.9, now);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol * 1.1, now + 0.55);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(this.sfxGain);
+      src.start(now, Math.random() * 0.4, 1.6);
+      return;
+    }
+
+    if (kind === 'trolley_rattle') {
+      // Soft shopping cart wheel rattle click-clack
+      if (this.whiteNoise) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.whiteNoise;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(980, now);
+        bp.Q.setValueAtTime(2.5, now);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(vol * 0.55, now + 0.02);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(this.sfxGain);
+        src.start(now, Math.random() * 0.8, 0.26);
+      }
+      return;
+    }
+
+    if (kind === 'beach_bounce') {
+      // Hollow bouncy beach-ball "boing!"
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(360, now + 0.08);
+      osc.frequency.exponentialRampToValueAtTime(185, now + 0.19);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol * 0.8, now + 0.01);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
+      osc.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.22);
+      return;
+    }
+
+    if (kind === 'dog_tail') {
+      // Happy playful puppy double-yap while chasing tail!
+      for (let i = 0; i < 2; i++) {
+        const t = now + i * 0.13;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(520 + i * 50, t);
+        osc.frequency.exponentialRampToValueAtTime(340, t + 0.085);
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1400, t);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.65, t + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        osc.connect(lp);
+        lp.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.1);
+      }
+      return;
+    }
+
+    // Default gentle cheerful pop (wave, dance, goat_munch)
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    const baseF = kind === 'goat_munch' ? 240 : kind === 'dance' ? 392 : 523;
+    osc.frequency.setValueAtTime(baseF, now);
+    osc.frequency.exponentialRampToValueAtTime(baseF * 1.28, now + 0.11);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(vol * 0.55, now + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(env);
+    env.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
   }
 
   public dispose(): void {

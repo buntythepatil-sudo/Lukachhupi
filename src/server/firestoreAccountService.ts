@@ -10,7 +10,7 @@ const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
 const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,32}$/;
 const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
 const HEX64_PATTERN = /^[a-f0-9]{64}$/;
-const TOTAL_LEVELS = 25;
+const TOTAL_LEVELS = 30;
 const MAX_STAT_VALUE = 1_000_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TOKEN_PREFIX = 'fsa1.';
@@ -81,15 +81,111 @@ function getFirestoreConfig(): FirebaseAppletConfig {
   return cachedConfig;
 }
 
-// Ephemeral fallback key when ACCOUNT_SESSION_SECRET env var is unset
-const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+const DEV_SECRET_DIR = path.resolve(__dirname, '..', '..', '.data');
+const DEV_SECRET_FILE = path.resolve(DEV_SECRET_DIR, '.dev-session-secret');
+const MIN_PRODUCTION_SECRET_LENGTH = 32;
+const MIN_DEV_SECRET_LENGTH = 16;
+const PLACEHOLDER_SECRET_PATTERN =
+  /^(replace_with|change_me|your_|my_|example|placeholder|test_secret|dev_secret)/i;
+
+let cachedSessionKey: Buffer | null = null;
+let warnedAboutDevSecret = false;
+
+/**
+ * Validates and resolves the 256-bit AES-GCM session encryption key.
+ * - In production (NODE_ENV=production): ACCOUNT_SESSION_SECRET is mandatory
+ *   and must be at least 32 characters long (non-placeholder).
+ * - In local development/test: uses ACCOUNT_SESSION_SECRET if provided; otherwise
+ *   persists a stable random 32-byte key in .data/.dev-session-secret (0600) so
+ *   sessions survive dev restarts instead of silently regenerating a new key on
+ *   every boot.
+ */
+export function resolveSessionEncryptionKey(): Buffer {
+  if (cachedSessionKey) return cachedSessionKey;
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const envSecret =
+    typeof process.env.ACCOUNT_SESSION_SECRET === 'string'
+      ? process.env.ACCOUNT_SESSION_SECRET.trim()
+      : '';
+
+  if (isProd) {
+    if (
+      envSecret.length < MIN_PRODUCTION_SECRET_LENGTH ||
+      PLACEHOLDER_SECRET_PATTERN.test(envSecret)
+    ) {
+      throw new Error(
+        `FATAL: ACCOUNT_SESSION_SECRET environment variable is required in production (minimum ${MIN_PRODUCTION_SECRET_LENGTH} characters, non-placeholder). Generate one with: openssl rand -hex 32. Refusing to start with an insecure or ephemeral session key.`,
+      );
+    }
+    cachedSessionKey = crypto
+      .createHash('sha256')
+      .update(envSecret, 'utf8')
+      .digest();
+    return cachedSessionKey;
+  }
+
+  if (envSecret.length >= MIN_DEV_SECRET_LENGTH) {
+    cachedSessionKey = crypto
+      .createHash('sha256')
+      .update(envSecret, 'utf8')
+      .digest();
+    return cachedSessionKey;
+  }
+
+  // Non-production persistent local dev secret so server restarts do not drop sessions
+  try {
+    if (fs.existsSync(DEV_SECRET_FILE)) {
+      const storedHex = fs.readFileSync(DEV_SECRET_FILE, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/i.test(storedHex)) {
+        cachedSessionKey = Buffer.from(storedHex, 'hex');
+      }
+    }
+    if (!cachedSessionKey) {
+      fs.mkdirSync(DEV_SECRET_DIR, { recursive: true, mode: 0o700 });
+      const generated = crypto.randomBytes(32);
+      fs.writeFileSync(DEV_SECRET_FILE, generated.toString('hex'), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      cachedSessionKey = generated;
+    }
+  } catch {
+    // Fallback if filesystem is read-only in a sandboxed test runner
+    const deterministicDevSeed = `gully1995:dev-readonly:${process.cwd()}`;
+    cachedSessionKey = crypto
+      .createHash('sha256')
+      .update(deterministicDevSeed, 'utf8')
+      .digest();
+  }
+
+  if (!warnedAboutDevSecret && process.env.NODE_ENV !== 'test') {
+    warnedAboutDevSecret = true;
+    console.warn(
+      '[Security] ACCOUNT_SESSION_SECRET is not set. Using a persistent local development secret (.data/.dev-session-secret). Set ACCOUNT_SESSION_SECRET (32+ chars) before deploying to production.',
+    );
+  }
+
+  return cachedSessionKey;
+}
+
+/**
+ * Call during server startup to fail fast in production if ACCOUNT_SESSION_SECRET
+ * is missing or weak.
+ */
+export function validateSessionKeyConfiguration(): void {
+  resolveSessionEncryptionKey();
+}
+
+/**
+ * Test-only helper to reset the cached key when verifying NODE_ENV / env var handling.
+ */
+export function resetCachedSessionKeyForTests(): void {
+  cachedSessionKey = null;
+}
 
 function getSessionEncryptionKey(): Buffer {
-  const envSecret = process.env.ACCOUNT_SESSION_SECRET;
-  if (typeof envSecret === 'string' && envSecret.trim().length >= 16) {
-    return crypto.createHash('sha256').update(envSecret.trim()).digest();
-  }
-  return EPHEMERAL_FALLBACK_KEY;
+  return resolveSessionEncryptionKey();
 }
 
 // Sliding-window rate limiting to prevent credential brute-forcing
@@ -564,13 +660,24 @@ export async function registerFirestoreAccount(params: {
   const profileKey = crypto.randomBytes(32).toString('hex');
   const authProofId = deriveAuthProofId(normalized.usernameLower, password);
 
+  // Security: Always initialize new accounts with clean server-side zeroed progression
+  // (never trust client-submitted wins, stars, or unlocked levels on registration).
   const initialProfile = sanitizeAccountProfileFields(
     uid,
     normalized.usernameLower,
     {
-      ...(params.initialProfile ?? {}),
       username: normalized.username,
       avatarId,
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      timesAsSeeker: 0,
+      successfulHidingRounds: 0,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+      unlockedLevel: 1,
+      completedLevels: [],
+      levelStars: {},
     },
     normalized.username,
   );
@@ -779,6 +886,12 @@ export async function fetchFirestoreAccountProfile(
   return decodeProfileDoc(docSnap.fields, session.uid, session.usernameLower);
 }
 
+/**
+ * Updates ONLY client-editable cosmetic identity fields (`username`, `avatarId`).
+ * Progression statistics (wins, losses, streaks, stars, unlocked levels) are NEVER
+ * writable via client profile PATCH requests — they are only incremented through
+ * server-verified match completions (`recordVerifiedMatchOutcomeToFirestoreAccount`).
+ */
 export async function saveFirestoreAccountProfile(
   session: VerifiedFirestoreAccountSession,
   rawUpdate: Record<string, unknown>,
@@ -791,7 +904,14 @@ export async function saveFirestoreAccountProfile(
     session.usernameLower,
     {
       ...existing,
-      ...rawUpdate,
+      username:
+        typeof rawUpdate.username === 'string'
+          ? rawUpdate.username
+          : existing.username,
+      avatarId:
+        typeof rawUpdate.avatarId === 'string'
+          ? rawUpdate.avatarId
+          : existing.avatarId,
     },
     existing.username,
   );
@@ -806,9 +926,139 @@ export async function saveFirestoreAccountProfile(
         fields: encoded,
       },
       updateMask: {
+        fieldPaths: ['username', 'avatarId'],
+      },
+      currentDocument: { exists: true },
+      updateTransforms: [
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+  ]);
+
+  if (!commitRes.ok) {
+    const errText = await commitRes.text().catch(() => '');
+    console.error('Firestore account profile update failed:', commitRes.status, errText);
+    throw new Error('Could not save profile to Firestore.');
+  }
+
+  return merged;
+}
+
+export interface VerifiedMatchProgressionInput {
+  levelId: number;
+  playerRole: 'hider' | 'seeker';
+  playerWon: boolean;
+  playerCaught: boolean;
+  timeRemaining: number;
+  remainingHiders: number;
+  totalHiders: number;
+}
+
+function computeServerEarnedStars(input: VerifiedMatchProgressionInput): number {
+  if (!input.playerWon) return 0;
+  if (input.playerRole === 'seeker') {
+    const rem = Number.isFinite(input.timeRemaining) ? input.timeRemaining : 0;
+    if (rem >= 75) return 3;
+    if (rem >= 35) return 2;
+    return 1;
+  }
+  if (!input.playerCaught) {
+    const total = Math.max(1, Math.min(8, Math.floor(input.totalHiders || 1)));
+    const highTeamThreshold = Math.max(2, total - 1);
+    if (input.remainingHiders >= highTeamThreshold) return 3;
+    return 2;
+  }
+  return 1;
+}
+
+/**
+ * Authoritatively records a single server-verified match outcome onto a Firestore
+ * account profile (incrementing stats by at most +1 per verified match and unlocking
+ * the next sequential level when winning the player's current frontier level).
+ */
+export async function recordVerifiedMatchOutcomeToFirestoreAccount(
+  session: VerifiedFirestoreAccountSession,
+  input: VerifiedMatchProgressionInput,
+): Promise<FirestoreAccountProfileData | null> {
+  const existing = await fetchFirestoreAccountProfile(session);
+  if (!existing) return null;
+
+  const levelId = clampInt(input.levelId, 1, TOTAL_LEVELS);
+  const earnedStars = computeServerEarnedStars(input);
+  const nextPlayed = clampInt(existing.matchesPlayed + 1, 0, MAX_STAT_VALUE);
+  const nextWon = clampInt(
+    existing.matchesWon + (input.playerWon ? 1 : 0),
+    0,
+    nextPlayed,
+  );
+  const nextLost = clampInt(
+    existing.matchesLost + (input.playerWon ? 0 : 1),
+    0,
+    Math.max(0, nextPlayed - nextWon),
+  );
+  const nextAsSeeker = clampInt(
+    existing.timesAsSeeker + (input.playerRole === 'seeker' ? 1 : 0),
+    0,
+    nextPlayed,
+  );
+  const hidSuccessfully =
+    input.playerRole === 'hider' && input.playerWon && !input.playerCaught;
+  const nextSuccessfulHide = clampInt(
+    existing.successfulHidingRounds + (hidSuccessfully ? 1 : 0),
+    0,
+    nextPlayed,
+  );
+  const nextStreak = input.playerWon
+    ? clampInt(existing.currentWinStreak + 1, 0, nextWon)
+    : 0;
+  const nextBestStreak = Math.max(existing.bestWinStreak, nextStreak);
+
+  const nextCompleted = new Set<number>(existing.completedLevels);
+  const nextStars: Record<string, number> = { ...existing.levelStars };
+  let nextUnlocked = existing.unlockedLevel;
+
+  if (input.playerWon) {
+    nextCompleted.add(levelId);
+    const key = String(levelId);
+    const prevStars = nextStars[key] ?? 0;
+    if (earnedStars > prevStars) {
+      nextStars[key] = earnedStars;
+    }
+    if (levelId === existing.unlockedLevel && existing.unlockedLevel < TOTAL_LEVELS) {
+      nextUnlocked = existing.unlockedLevel + 1;
+    }
+  }
+
+  const updated = sanitizeAccountProfileFields(
+    session.uid,
+    session.usernameLower,
+    {
+      ...existing,
+      matchesPlayed: nextPlayed,
+      matchesWon: nextWon,
+      matchesLost: nextLost,
+      timesAsSeeker: nextAsSeeker,
+      successfulHidingRounds: nextSuccessfulHide,
+      currentWinStreak: nextStreak,
+      bestWinStreak: nextBestStreak,
+      unlockedLevel: nextUnlocked,
+      completedLevels: Array.from(nextCompleted),
+      levelStars: nextStars,
+    },
+    existing.username,
+  );
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+  const encoded = encodeProfileFields(updated);
+
+  const commitRes = await firestoreCommit([
+    {
+      update: {
+        name: `${docPathPrefix}/accountProfiles/${session.profileKey}`,
+        fields: encoded,
+      },
+      updateMask: {
         fieldPaths: [
-          'username',
-          'avatarId',
           'matchesPlayed',
           'matchesWon',
           'matchesLost',
@@ -830,11 +1080,15 @@ export async function saveFirestoreAccountProfile(
 
   if (!commitRes.ok) {
     const errText = await commitRes.text().catch(() => '');
-    console.error('Firestore account profile update failed:', commitRes.status, errText);
-    throw new Error('Could not save profile to Firestore.');
+    console.error(
+      'Firestore verified match progression update failed:',
+      commitRes.status,
+      errText,
+    );
+    return null;
   }
 
-  return merged;
+  return updated;
 }
 
 export async function deleteFirestoreAccount(

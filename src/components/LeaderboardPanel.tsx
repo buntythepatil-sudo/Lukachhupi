@@ -19,8 +19,10 @@ import {
   LeaderboardSnapshot,
 } from '../game/leaderboardService';
 import { TOTAL_LEVELS } from '../game/levels';
+import { estimateRankFromWins } from '../game/rankAndMissions';
 import { AccountAuthForm } from './AccountAuthForm';
 import { ProfileAvatar } from './ProfileAvatar';
+import { RankEmblem } from './RankEmblem';
 
 interface LeaderboardPanelProps {
   firebaseUser: FirebaseUser | null;
@@ -396,6 +398,18 @@ export function LeaderboardPanel({
                     </span>
                   </div>
 
+                  <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] tabular-nums">
+                    {(() => {
+                      const tier = estimateRankFromWins(entry.wins);
+                      return (
+                        <span className={`inline-flex items-center gap-0.5 font-bold ${tier.tier.textClass}`}>
+                          <RankEmblem tierId={tier.tier.id} size="xs" />
+                          <span>{tier.shortLabel}</span>
+                        </span>
+                      );
+                    })()}
+                  </div>
+
                   <div className="mt-0.5 flex items-center justify-center gap-0.5 text-[10px] text-amber-100/65 tabular-nums">
                     <MapPin className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                     <span>
@@ -455,9 +469,19 @@ export function LeaderboardPanel({
                               </span>
                             )}
                           </div>
-                          <div className="text-[10.5px] text-amber-100/60 tabular-nums">
-                            {entry.completedLevelsCount}/{TOTAL_LEVELS} levels
-                            completed
+                          <div className="text-[10.5px] text-amber-100/60 tabular-nums flex items-center gap-1">
+                            {(() => {
+                              const tier = estimateRankFromWins(entry.wins);
+                              return (
+                                <span className={`font-semibold ${tier.tier.textClass}`}>
+                                  {tier.shortLabel}
+                                </span>
+                              );
+                            })()}
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {entry.completedLevelsCount}/{TOTAL_LEVELS} maps
+                            </span>
                           </div>
                         </div>
                       </div>

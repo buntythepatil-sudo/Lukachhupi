@@ -282,6 +282,24 @@ export function buildHypermarketMap(textures: VillageTextureSet): VillageBuildRe
     color: 0x334155,
     label: 'Staff Break Sofa',
   });
+  buildInteractiveSeat(ctx, extras, {
+    id: 'vm_staff_spin_chair',
+    x: 25.4,
+    z: -29.8,
+    rotY: -Math.PI / 2,
+    kind: 'spin_chair',
+    color: 0x15803d,
+    label: 'Manager Spinning Chair',
+  });
+  buildInteractiveSeat(ctx, extras, {
+    id: 'vm_helpdesk_spin_chair',
+    x: 0,
+    z: 29.8,
+    rotY: Math.PI,
+    kind: 'spin_chair',
+    color: 0x0284c7,
+    label: 'Help Desk Swivel Chair',
+  });
 
   // Promotional Bulk Pallet Displays in cross-aisle
   for (const [px, pz] of [[-31, -6], [31, -6], [-31, 8], [31, 8]]) {
@@ -681,6 +699,27 @@ export function buildLuxuryMegaMallMap(textures: VillageTextureSet): VillageBuil
     color: 0x1e3a5f,
     frameColor: 0xd4a84f,
     label: 'Grand Atrium Sofa',
+  });
+  buildInteractiveSeat(ctx, extras, {
+    id: 'lux_concierge_spin_chair',
+    x: 6.2,
+    z: 9.2,
+    rotY: -Math.PI / 2,
+    kind: 'spin_chair',
+    color: 0x9f1239,
+    frameColor: 0xd4a84f,
+    label: 'Concierge Swivel Chair',
+  });
+  buildInteractiveSeat(ctx, extras, {
+    id: 'lux_cinema_spin_chair',
+    x: 5.5,
+    z: 27.5,
+    floorY: F2,
+    rotY: Math.PI,
+    kind: 'spin_chair',
+    color: 0x881337,
+    frameColor: 0xd4a84f,
+    label: 'VIP Swivel Lounge Chair',
   });
 
   // Decorative Luxury Planters & Sculpture Plinths (Hiding spots)

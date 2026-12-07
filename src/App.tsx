@@ -26,6 +26,7 @@ import {
   EyeOff,
   Flag,
   Gauge,
+  Gift,
   Hand,
   Handshake,
   Link2,
@@ -43,6 +44,7 @@ import {
   SlidersHorizontal,
   Smile,
   Star,
+  Target,
   Trophy,
   Unlock,
   User,
@@ -64,12 +66,32 @@ import {
 } from './components/PlayerProfilePanel';
 import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
+import {
+  RankAndMissionsPanel,
+  RankPanelTab,
+} from './components/RankAndMissionsPanel';
+import { RankEmblem } from './components/RankEmblem';
 import { TouchJoystick } from './components/TouchJoystick';
 import {
   WhatsAppInviteButton,
   WhatsAppLogoIcon,
   WhatsAppRoomInvitePanel,
 } from './components/WhatsAppInviteButton';
+import {
+  applyMatchToRankAndMissions,
+  claimDailyMissionReward,
+  claimRpMilestoneReward,
+  computePubgRankInfo,
+  computeRpLevelInfo,
+  countClaimableRewards,
+  ensureDailyMissionsFresh,
+  equipUnlockedRpTitle,
+  loadRankAndMissionsState,
+  MatchProgressionUpdate,
+  MAX_RP_LEVEL,
+  RankAndMissionsState,
+  saveRankAndMissionsState,
+} from './game/rankAndMissions';
 import {
   auth,
   checkGoogleRedirectResult,
@@ -150,6 +172,7 @@ import {
 import {
   clearFirestoreAccountToken,
   deleteFirestoreAccountClient,
+  fetchFirestoreAccountProfileClient,
   FirestoreAccountSessionUser,
   loginWithFirestoreAccount,
   registerWithFirestoreAccount,
@@ -173,6 +196,7 @@ import {
   saveCloudProfileIdentity,
   saveLocalPlayerProfile,
   savePendingSyncDelta,
+  sanitizePlayerProfile,
   subscribeToCloudProfile,
 } from './game/playerProfile';
 import {
@@ -206,19 +230,36 @@ import {
   HudSnapshot,
   MinimapFrame,
   OutfitStyle,
+  PubgGraphicStyle,
   TeamRole,
   VehicleType,
 } from './game/types';
+import {
+  getPubgStylePreset,
+  loadInitialGraphicsStyle,
+  PUBG_GRAPHIC_STYLE_LIST,
+  PUBG_QUALITY_OPTIONS,
+} from './game/pubgGraphics';
 
-const GRAPHICS_QUALITY_OPTIONS: Array<{
-  id: GraphicsQuality;
-  label: string;
-  shortLabel: string;
-}> = [
-  { id: 'low', label: 'Low', shortLabel: 'Low' },
-  { id: 'medium', label: 'Medium', shortLabel: 'Med' },
-  { id: 'high', label: 'High', shortLabel: 'High' },
-];
+const GRAPHICS_QUALITY_OPTIONS = PUBG_QUALITY_OPTIONS;
+
+const PUBG_CANVAS_FILTER_CLASS: Record<PubgGraphicStyle, string> = {
+  realistic: '[filter:contrast(1.08)_saturate(0.95)_brightness(1.01)]',
+  classic: '[filter:contrast(1.04)_saturate(1.02)]',
+  colorful: '[filter:contrast(1.07)_saturate(1.15)_brightness(1.02)]',
+  movie: '[filter:contrast(1.15)_saturate(0.85)_brightness(0.98)]',
+};
+
+const PUBG_VIGNETTE_CLASS: Record<PubgGraphicStyle, string> = {
+  realistic:
+    'bg-[radial-gradient(ellipse_at_center,transparent_58%,rgba(8,11,16,0.34)_100%)]',
+  classic:
+    'bg-[radial-gradient(ellipse_at_center,transparent_64%,rgba(12,10,8,0.22)_100%)]',
+  colorful:
+    'bg-[radial-gradient(ellipse_at_center,transparent_68%,rgba(8,14,20,0.18)_100%)]',
+  movie:
+    'bg-[radial-gradient(ellipse_at_center,transparent_50%,rgba(6,8,12,0.52)_100%)]',
+};
 
 const INITIAL_PROFILE: PlayerStatsProfile = loadLocalPlayerProfile();
 
@@ -281,6 +322,7 @@ const INITIAL_HUD: HudSnapshot = {
   cameraSettings: createDefaultCameraSettings(),
   audioSettings: createDefaultAudioSettings(),
   graphicsQuality: 'medium',
+  graphicsStyle: loadInitialGraphicsStyle(),
   currentLevelId: 1,
   unlockedLevel: INITIAL_PROFILE.unlockedLevel,
   newlyUnlockedLevel: null,
@@ -352,7 +394,9 @@ export default function App() {
     | 'friends'
     | 'privacy'
     | 'leaderboard'
+    | 'ranks'
   >('menu');
+  const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('missions');
   const [privacyReturnScreen, setPrivacyReturnScreen] = useState<
     'menu' | 'settings' | 'friends'
   >('settings');
@@ -373,6 +417,17 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [offerRedirectFallback, setOfferRedirectFallback] = useState(false);
   const [lastMatchEarnedStars, setLastMatchEarnedStars] = useState(0);
+  const [rankAndMissions, setRankAndMissions] = useState<RankAndMissionsState>(() =>
+    loadRankAndMissionsState('guest', INITIAL_PROFILE),
+  );
+  const rankAndMissionsRef = useRef<RankAndMissionsState>(rankAndMissions);
+  const [lastMatchProgression, setLastMatchProgression] =
+    useState<MatchProgressionUpdate | null>(null);
+  const [progressionToast, setProgressionToast] = useState<{
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const progressionToastTimerRef = useRef<number | null>(null);
   const cloudCreatedAtRef = useRef<Timestamp | undefined>(undefined);
   const lastRecordedMatchIdRef = useRef<number>(0);
 
@@ -912,6 +967,85 @@ export default function App() {
     });
   }, [firebaseUser, firestoreAccount, onlineRoom?.code]);
 
+  const activeProgressionScope =
+    firebaseUser?.uid ?? firestoreAccount?.uid ?? 'guest';
+
+  const showProgressionNotice = useCallback(
+    (title: string, subtitle: string, durationMs = 4200) => {
+      setProgressionToast({ title, subtitle });
+      if (progressionToastTimerRef.current !== null) {
+        window.clearTimeout(progressionToastTimerRef.current);
+      }
+      progressionToastTimerRef.current = window.setTimeout(() => {
+        setProgressionToast(null);
+        progressionToastTimerRef.current = null;
+      }, durationMs);
+    },
+    [],
+  );
+
+  // Keep PUBG Rank, RP Pass & Daily Missions loaded per active account scope and refreshed on date rollover
+  useEffect(() => {
+    const loaded = ensureDailyMissionsFresh(
+      loadRankAndMissionsState(activeProgressionScope, profileRef.current),
+    );
+    rankAndMissionsRef.current = loaded;
+    setRankAndMissions(loaded);
+    saveRankAndMissionsState(loaded, activeProgressionScope);
+  }, [activeProgressionScope]);
+
+  const handleClaimDailyMission = useCallback(
+    (missionId: string) => {
+      engineRef.current?.playUiClick();
+      const outcome = claimDailyMissionReward(
+        rankAndMissionsRef.current,
+        missionId,
+      );
+      if (!outcome.claimedMission) return;
+      rankAndMissionsRef.current = outcome.nextState;
+      setRankAndMissions(outcome.nextState);
+      saveRankAndMissionsState(outcome.nextState, activeProgressionScope);
+      showProgressionNotice(
+        `Daily Mission Claimed!`,
+        `${outcome.claimedMission.title} · +${outcome.starsAwarded} ★ & +${outcome.rpAwarded} RP`,
+      );
+    },
+    [activeProgressionScope, showProgressionNotice],
+  );
+
+  const handleClaimRpReward = useCallback(
+    (rpLevel: number) => {
+      engineRef.current?.playUiClick();
+      const outcome = claimRpMilestoneReward(
+        rankAndMissionsRef.current,
+        rpLevel,
+      );
+      if (!outcome.claimedReward) return;
+      rankAndMissionsRef.current = outcome.nextState;
+      setRankAndMissions(outcome.nextState);
+      saveRankAndMissionsState(outcome.nextState, activeProgressionScope);
+      const titleSuffix = outcome.claimedReward.titleReward
+        ? ` & "${outcome.claimedReward.titleReward}" title`
+        : '';
+      showProgressionNotice(
+        `RP ${rpLevel} Reward Claimed!`,
+        `+${outcome.starsAwarded} ★${titleSuffix}`,
+      );
+    },
+    [activeProgressionScope, showProgressionNotice],
+  );
+
+  const handleEquipRpTitle = useCallback(
+    (title: string | null) => {
+      engineRef.current?.playUiClick();
+      const next = equipUnlockedRpTitle(rankAndMissionsRef.current, title);
+      rankAndMissionsRef.current = next;
+      setRankAndMissions(next);
+      saveRankAndMissionsState(next, activeProgressionScope);
+    },
+    [activeProgressionScope],
+  );
+
   // Record ended match outcome once per matchId into local, cloud profile & verified leaderboard
   useEffect(() => {
     const result = hud.matchResult;
@@ -926,27 +1060,101 @@ export default function App() {
     setLastMatchEarnedStars(earnedStars);
     applyResolvedProfile(nextProfile);
 
+    // Update PUBG Rank Rating, RP Pass & Daily Mission progress
+    const scope = auth.currentUser?.uid ?? firestoreAccountRef.current?.uid ?? 'guest';
+    const progression = applyMatchToRankAndMissions(
+      rankAndMissionsRef.current,
+      result,
+      nextProfile.currentWinStreak,
+    );
+    rankAndMissionsRef.current = progression.nextState;
+    setRankAndMissions(progression.nextState);
+    saveRankAndMissionsState(progression.nextState, scope);
+    setLastMatchProgression(progression);
+
+    if (progression.newlyCompletedMissions.length > 0) {
+      const m = progression.newlyCompletedMissions[0];
+      showProgressionNotice(
+        `Daily Mission Complete: ${m.title}`,
+        `Claim +${m.starReward} ★ & +${m.rpReward} RP!`,
+        5200,
+      );
+    } else if (progression.promoted) {
+      showProgressionNotice(
+        progression.tierPromoted ? `Tier Promoted: ${progression.nextRank.label}!` : `Ranked Up to ${progression.nextRank.label}!`,
+        `+${progression.rankDelta} pts · +${progression.rpGained} RP`,
+        4800,
+      );
+    } else if (progression.rpLeveledUp) {
+      showProgressionNotice(
+        `RP Rank Up: RP ${progression.nextRpLevel}!`,
+        `Check RP Pass to claim milestone rewards.`,
+        4500,
+      );
+    }
+
     const activeUser = auth.currentUser;
     const activeFirestoreAcc = firestoreAccountRef.current;
     if (!result.isOnline) {
       const sessionId = activeSoloSessionIdRef.current;
       activeSoloSessionIdRef.current = null;
       if ((activeUser || activeFirestoreAcc) && sessionId) {
+        if (activeFirestoreAcc) {
+          setSyncState('syncing');
+        }
         void completeVerifiedSoloMatch({
           sessionId,
           outcome: result.playerWon ? 'win' : 'loss',
           remainingHiders: result.remainingHiders,
           caughtCount: result.caughtCount,
+          timeRemaining: result.timeRemaining,
+          totalHiders: result.totalHiders,
+          playerCaught: result.playerCaught,
           username: nextProfile.username,
           avatarId: nextProfile.avatarId,
-        }).then((res) => {
-          if (res.credited) {
-            setLeaderboardRefreshToken((n) => n + 1);
-          }
-        });
+        })
+          .then((res) => {
+            if (res.credited) {
+              setLeaderboardRefreshToken((n) => n + 1);
+            }
+            if (activeFirestoreAcc) {
+              if (res.profile) {
+                applyResolvedProfile(
+                  sanitizePlayerProfile({
+                    ...res.profile,
+                    identityCustomized: true,
+                  }),
+                );
+                setSyncState('synced');
+                setSyncError(null);
+              } else {
+                setSyncState('synced');
+              }
+            }
+          })
+          .catch(() => {
+            if (activeFirestoreAcc) {
+              setSyncState('error');
+              setSyncError('Match saved locally; cloud sync will retry later.');
+            }
+          });
       }
-    } else if (result.playerWon) {
-      setLeaderboardRefreshToken((n) => n + 1);
+    } else {
+      if (result.playerWon) {
+        setLeaderboardRefreshToken((n) => n + 1);
+      }
+      if (activeFirestoreAcc) {
+        // Refresh server-authoritative Firestore profile after online match end
+        window.setTimeout(() => {
+          void fetchFirestoreAccountProfileClient()
+            .then((fresh) => {
+              applyResolvedProfile(fresh);
+              setSyncState('synced');
+              setSyncError(null);
+            })
+            .catch(() => {});
+        }, 700);
+      }
     }
 
     if (activeUser) {
@@ -973,19 +1181,7 @@ export default function App() {
           setSyncState('error');
           setSyncError('Match saved locally; cloud sync queued.');
         });
-    } else if (activeFirestoreAcc) {
-      setSyncState('syncing');
-      void syncFirestoreAccountProfileClient(nextProfile)
-        .then((synced) => {
-          applyResolvedProfile(synced);
-          setSyncState('synced');
-          setSyncError(null);
-        })
-        .catch(() => {
-          setSyncState('error');
-          setSyncError('Match saved locally; tap Sync to retry Firestore save.');
-        });
-    } else {
+    } else if (!activeFirestoreAcc) {
       const prevDelta = loadPendingSyncDelta();
       savePendingSyncDelta(
         appendMatchToSyncDelta(
@@ -1123,13 +1319,14 @@ export default function App() {
       (targetId) => mpClient.sendTagAttempt(targetId),
       (targetId) => mpClient.sendHiderSlap(targetId),
       (targetId) => mpClient.sendHandshake(targetId),
+      () => mpClient.sendTrainHit(),
     );
 
     return () => {
       if (safetyTimerRef.current !== null) {
         window.clearTimeout(safetyTimerRef.current);
       }
-      engine.setOnlineCallbacks(null, null, null, null);
+      engine.setOnlineCallbacks(null, null, null, null, null);
       mpClient.dispose();
       mpClientRef.current = null;
       engine.dispose();
@@ -1755,7 +1952,8 @@ export default function App() {
       | 'profile'
       | 'friends'
       | 'privacy'
-      | 'leaderboard',
+      | 'leaderboard'
+      | 'ranks',
   ) => {
     engineRef.current?.playUiClick();
     if (section === 'privacy') {
@@ -1766,6 +1964,12 @@ export default function App() {
       );
     }
     setStartScreen(section);
+  };
+
+  const handleOpenRanksTab = (tab: RankPanelTab) => {
+    engineRef.current?.playUiClick();
+    setRankPanelTab(tab);
+    setStartScreen('ranks');
   };
 
   const handleQuitGame = () => {
@@ -1888,6 +2092,10 @@ export default function App() {
 
   const handleGraphicsQualityChange = (quality: GraphicsQuality) => {
     engineRef.current?.setGraphicsQuality(quality);
+  };
+
+  const handleGraphicsStyleChange = (style: PubgGraphicStyle) => {
+    engineRef.current?.setGraphicsStyle(style);
   };
 
   const handleAudioSettingChange = (partial: Partial<AudioSettings>) => {
@@ -2124,10 +2332,20 @@ export default function App() {
     nextLevelConfig !== null &&
     isLevelUnlocked(nextLevelConfig.id, hud.unlockedLevel);
 
+  const activePubgStyle = getPubgStylePreset(hud.graphicsStyle);
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#1b140f]">
       {/* Isolated WebGL canvas mount — never re-created by React HUD state */}
-      <div ref={canvasMountRef} className="w-full h-full" />
+      <div
+        ref={canvasMountRef}
+        className={`w-full h-full ${PUBG_CANVAS_FILTER_CLASS[hud.graphicsStyle]}`}
+      />
+      {/* Subtle PUBG-style edge vignette over the 3D scene (non-interactive, no backdrop-filter) */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-[1] ${PUBG_VIGNETTE_CLASS[hud.graphicsStyle]}`}
+      />
 
       {/* Graceful WebGL error fallback */}
       {hud.webglError && (
@@ -2791,32 +3009,64 @@ export default function App() {
                 </div>
 
                 {/* Graphics Quality Selector */}
-                <div className="border-t border-amber-100/12 pt-3">
-                  <div className="flex items-center justify-between text-amber-100/90 font-medium mb-1.5">
-                    <span>Graphics Quality</span>
-                    <span className="font-mono text-[11px] uppercase text-amber-300">
-                      {hud.graphicsQuality}
-                    </span>
+                <div className="border-t border-amber-100/12 pt-3 space-y-2.5">
+                  <div>
+                    <div className="flex items-center justify-between text-amber-100/90 font-medium mb-1.5">
+                      <span>Graphics Quality</span>
+                      <span className="font-mono text-[11px] uppercase text-amber-300">
+                        {GRAPHICS_QUALITY_OPTIONS.find((o) => o.id === hud.graphicsQuality)?.label ??
+                          hud.graphicsQuality}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
+                        const active = hud.graphicsQuality === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleGraphicsQualityChange(opt.id)}
+                            aria-pressed={active}
+                            className={`min-h-[30px] rounded-lg border px-2 py-1 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                              active
+                                ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                : 'bg-[#140d09] text-amber-100/75 border-amber-100/20 hover:border-amber-200/40'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
-                      const active = hud.graphicsQuality === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleGraphicsQualityChange(opt.id)}
-                          aria-pressed={active}
-                          className={`min-h-[30px] rounded-lg border px-2 py-1 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
-                            active
-                              ? 'bg-amber-500 text-[#1d140e] border-amber-200'
-                              : 'bg-[#140d09] text-amber-100/75 border-amber-100/20 hover:border-amber-200/40'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+
+                  <div>
+                    <div className="flex items-center justify-between text-amber-100/90 font-medium mb-1.5">
+                      <span>Style</span>
+                      <span className="font-mono text-[11px] uppercase text-amber-300">
+                        {activePubgStyle.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {PUBG_GRAPHIC_STYLE_LIST.map((preset) => {
+                        const active = hud.graphicsStyle === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleGraphicsStyleChange(preset.id)}
+                            aria-pressed={active}
+                            className={`min-h-[28px] rounded-lg border px-1 py-1 text-[10px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                              active
+                                ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                : 'bg-[#140d09] text-amber-100/75 border-amber-100/20 hover:border-amber-200/40'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -3736,14 +3986,55 @@ export default function App() {
         </>
       )}
 
+      {/* Floating Daily Mission & PUBG Rank / RP Notification Toast */}
+      {progressionToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto fixed top-3 left-1/2 z-50 w-[min(92vw,390px)] -translate-x-1/2 rounded-xl border border-amber-300/65 bg-[#1b110a]/96 px-3.5 py-2.5 shadow-2xl"
+        >
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Gift
+                className="w-4 h-4 text-amber-300 shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-amber-200 truncate">
+                  {progressionToast.title}
+                </div>
+                <div className="text-[11px] text-amber-50/90 truncate">
+                  {progressionToast.subtitle}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setProgressionToast(null)}
+              aria-label="Dismiss notification"
+              className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-amber-200/75 hover:text-amber-50 hover:bg-amber-200/10 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Start Phase: Beautiful 9:16 Portrait 3D Main Menu + Connected Game Screens */}
-      {hud.phase === 'start' && !hud.webglError && (
+      {hud.phase === 'start' && !hud.webglError && (() => {
+        const currentRankInfo = computePubgRankInfo(rankAndMissions.rankPoints);
+        const currentRpInfo = computeRpLevelInfo(rankAndMissions.rpTotal);
+        const claimableCounts = countClaimableRewards(rankAndMissions);
+        const totalCombinedStars =
+          getTotalEarnedStars(playerProfile) + rankAndMissions.bonusStars;
+
+        return (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden">
           <div className="relative flex h-full w-full max-w-[430px] flex-col justify-between px-3 pt-3 pb-3 sm:px-4 sm:pt-4 sm:pb-4">
             {/* MAIN MENU SCREEN */}
             {startScreen === 'menu' ? (
               <>
-                {/* Top Profile Shortcut + Audio Toggle + Title Lockup */}
+                {/* Top Profile Shortcut + Daily Task Icon + Audio Toggle + Title Lockup */}
                 <header className="pointer-events-auto flex flex-col items-center shrink-0">
                   <div className="flex w-full items-center justify-between gap-2">
                     <button
@@ -3769,49 +4060,68 @@ export default function App() {
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[9.5px] font-mono tabular-nums text-amber-300/95">
-                          <span>{playerProfile.matchesWon}W</span>
+                          <span className={currentRankInfo.tier.textClass}>
+                            {currentRankInfo.shortLabel}
+                          </span>
+                          <span className="text-sky-300">
+                            RP {currentRpInfo.level}
+                          </span>
                           <span className="inline-flex items-center gap-0.5">
                             <Star
                               className="w-2.5 h-2.5 fill-amber-300 text-amber-300"
                               aria-hidden="true"
                             />
-                            {getTotalEarnedStars(playerProfile)}
-                          </span>
-                          <span className="text-amber-100/70 font-sans">
-                            · Stats
+                            {totalCombinedStars}
                           </span>
                         </div>
                       </div>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={handleToggleMute}
-                      title={hud.audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
-                      aria-label={hud.audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
-                      aria-pressed={hud.audioSettings.muted}
-                      className={`inline-flex items-center justify-center gap-1 min-w-[36px] min-h-[38px] rounded-xl border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 shrink-0 ${
-                        hud.audioSettings.muted
-                          ? 'bg-amber-500/25 text-amber-200 border-amber-300'
-                          : 'bg-[#1b120c]/82 hover:bg-[#2a1c13] text-amber-50 border-amber-200/25'
-                      }`}
-                    >
-                      {hud.audioSettings.muted ? (
-                        <VolumeX className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Volume2 className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
-                      )}
-                      <span className="text-[10px] whitespace-nowrap">
-                        {hud.audioSettings.muted ? 'Muted' : 'Music'}
-                      </span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRanksTab('missions')}
+                        title="Daily Missions & Rank"
+                        aria-label="Open Daily Missions and Rank"
+                        className="relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-xl border border-amber-300/35 bg-[#1b120c]/85 hover:bg-[#2a1c13] text-amber-300 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 shrink-0"
+                      >
+                        <Target className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        {claimableCounts.total > 0 && (
+                          <span className="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-[16px] h-[16px] rounded-full bg-amber-400 px-1 font-mono text-[9.5px] font-extrabold text-[#1c1108] shadow">
+                            {claimableCounts.total}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleMute}
+                        title={hud.audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+                        aria-label={hud.audioSettings.muted ? 'Unmute audio' : 'Mute audio'}
+                        aria-pressed={hud.audioSettings.muted}
+                        className={`inline-flex items-center justify-center gap-1 min-w-[36px] min-h-[38px] rounded-xl border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 shrink-0 ${
+                          hud.audioSettings.muted
+                            ? 'bg-amber-500/25 text-amber-200 border-amber-300'
+                            : 'bg-[#1b120c]/82 hover:bg-[#2a1c13] text-amber-50 border-amber-200/25'
+                        }`}
+                      >
+                        {hud.audioSettings.muted ? (
+                          <VolumeX className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
+                        )}
+                        <span className="text-[10px] whitespace-nowrap">
+                          {hud.audioSettings.muted ? 'Muted' : 'Music'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
                   <h1 className="font-display mt-1.5 text-center text-[21px] sm:text-[25px] font-bold tracking-wide text-amber-50 leading-tight text-balance drop-shadow-[0_3px_12px_rgba(16,9,4,0.95)]">
                     GULLY CHHUPAN CHHUPAI 1995
                   </h1>
 
-                  <p className="mt-1 text-center text-[11px] sm:text-xs font-medium text-amber-100/95 truncate max-w-full drop-shadow-[0_2px_8px_rgba(16,9,4,0.95)]">
+                  <p className="mt-0.5 text-center text-[11px] sm:text-xs font-medium text-amber-100/95 truncate max-w-full drop-shadow-[0_2px_8px_rgba(16,9,4,0.95)]">
                     Level {activeLevel.id} · {activeLevel.name} · {displayChosenName}
                   </p>
                 </header>
@@ -4010,6 +4320,7 @@ export default function App() {
                     {startScreen === 'friends' && 'Friends'}
                     {startScreen === 'privacy' && 'Privacy & Safety'}
                     {startScreen === 'leaderboard' && 'Global Leaderboard'}
+                    {startScreen === 'ranks' && 'Rank, RP & Missions'}
                   </h2>
 
                   <button
@@ -4042,6 +4353,8 @@ export default function App() {
                       syncState={syncState}
                       syncError={syncError}
                       authBusy={authBusy}
+                      rankAndMissions={rankAndMissions}
+                      onOpenRankAndMissions={() => handleOpenRanksTab('rank')}
                       onUpdateIdentity={handleUpdateProfileIdentity}
                       onCreateFirestoreAccount={handleCreateFirestoreAccount}
                       onSignInFirestoreAccount={handleSignInFirestoreAccount}
@@ -4053,6 +4366,20 @@ export default function App() {
                       }
                       onSignOutGoogle={handleGoogleSignOut}
                       onManualSync={handleManualProfileSync}
+                    />
+                  )}
+
+                  {/* SUB-SCREEN 0E: PUBG-Style Rank Tiers, RP Pass & Daily Missions */}
+                  {startScreen === 'ranks' && (
+                    <RankAndMissionsPanel
+                      state={rankAndMissions}
+                      initialTab={rankPanelTab}
+                      matchesWon={playerProfile.matchesWon}
+                      matchesPlayed={playerProfile.matchesPlayed}
+                      totalStars={totalCombinedStars}
+                      onClaimMission={handleClaimDailyMission}
+                      onClaimRpReward={handleClaimRpReward}
+                      onEquipTitle={handleEquipRpTitle}
                     />
                   )}
 
@@ -4309,31 +4636,59 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Start Screen Compact Graphics Quality Switcher */}
-                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#150e0a]/75 border border-amber-100/12 px-2.5 py-1.5 text-[10px] sm:text-[11px]">
-                    <span className="font-semibold text-amber-100/85 whitespace-nowrap">
-                      Graphics
-                    </span>
-                    <div className="grid grid-cols-3 gap-1 w-[156px] sm:w-[192px]">
-                      {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
-                        const active = hud.graphicsQuality === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => handleGraphicsQualityChange(opt.id)}
-                            aria-pressed={active}
-                            className={`min-h-[24px] sm:min-h-[26px] rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
-                              active
-                                ? 'bg-amber-500 text-[#1d140e] border-amber-200'
-                                : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
-                            }`}
-                          >
-                            <span className="sm:hidden">{opt.shortLabel}</span>
-                            <span className="hidden sm:inline">{opt.label}</span>
-                          </button>
-                        );
-                      })}
+                  {/* Start Screen Compact PUBG Graphics Quality & Style Switcher */}
+                  <div className="mt-2 space-y-1.5 rounded-lg bg-[#150e0a]/75 border border-amber-100/12 px-2.5 py-1.5 text-[10px] sm:text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-100/85 whitespace-nowrap">
+                        Graphics
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 w-[168px] sm:w-[206px]">
+                        {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
+                          const active = hud.graphicsQuality === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleGraphicsQualityChange(opt.id)}
+                              aria-pressed={active}
+                              className={`min-h-[24px] sm:min-h-[26px] rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                                active
+                                  ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                  : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
+                              }`}
+                            >
+                              <span className="sm:hidden">{opt.shortLabel}</span>
+                              <span className="hidden sm:inline">{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-100/85 whitespace-nowrap">
+                        Style
+                      </span>
+                      <div className="grid grid-cols-4 gap-1 w-[168px] sm:w-[206px]">
+                        {PUBG_GRAPHIC_STYLE_LIST.map((preset) => {
+                          const active = hud.graphicsStyle === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleGraphicsStyleChange(preset.id)}
+                              aria-pressed={active}
+                              className={`min-h-[22px] sm:min-h-[24px] rounded-md border px-1 py-0.5 text-[9px] sm:text-[10px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                                active
+                                  ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                  : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
+                              }`}
+                            >
+                              <span className="sm:hidden">{preset.shortLabel}</span>
+                              <span className="hidden sm:inline">{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -5361,38 +5716,78 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Graphics Quality Section */}
-                      <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/85 p-3">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="font-bold text-amber-200">
-                            Graphics Quality
-                          </span>
-                          <span className="font-mono text-[11px] uppercase text-amber-300">
-                            {hud.graphicsQuality}
-                          </span>
+                      {/* PUBG Graphics Quality & Style Section */}
+                      <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/85 p-3 space-y-3">
+                        <div>
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="font-bold text-amber-200">
+                              Graphics Quality
+                            </span>
+                            <span className="font-mono text-[11px] uppercase text-amber-300">
+                              {GRAPHICS_QUALITY_OPTIONS.find((o) => o.id === hud.graphicsQuality)?.label ??
+                                hud.graphicsQuality}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
+                              const active = hud.graphicsQuality === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    engineRef.current?.playUiClick();
+                                    handleGraphicsQualityChange(opt.id);
+                                  }}
+                                  aria-pressed={active}
+                                  className={`min-h-[34px] rounded-lg border px-2 py-1 text-xs font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                                    active
+                                      ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                      : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {GRAPHICS_QUALITY_OPTIONS.map((opt) => {
-                            const active = hud.graphicsQuality === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => {
-                                  engineRef.current?.playUiClick();
-                                  handleGraphicsQualityChange(opt.id);
-                                }}
-                                aria-pressed={active}
-                                className={`min-h-[34px] rounded-lg border px-2 py-1 text-xs font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
-                                  active
-                                    ? 'bg-amber-500 text-[#1d140e] border-amber-200'
-                                    : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
+
+                        <div className="border-t border-amber-100/10 pt-2.5">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="font-bold text-amber-200">
+                              Style
+                            </span>
+                            <span className="font-mono text-[11px] uppercase text-amber-300">
+                              {activePubgStyle.label}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {PUBG_GRAPHIC_STYLE_LIST.map((preset) => {
+                              const active = hud.graphicsStyle === preset.id;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => {
+                                    engineRef.current?.playUiClick();
+                                    handleGraphicsStyleChange(preset.id);
+                                  }}
+                                  aria-pressed={active}
+                                  className={`min-h-[32px] rounded-lg border px-1.5 py-1 text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
+                                    active
+                                      ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                                      : 'bg-[#1e140e] text-amber-100/75 border-amber-100/15 hover:border-amber-200/40'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="mt-1.5 text-[10px] text-amber-100/65">
+                            {activePubgStyle.description}
+                          </p>
                         </div>
                       </div>
 
@@ -5597,7 +5992,8 @@ export default function App() {
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Quit Confirmation Modal (shown on browsers where programmatic window.close is restricted) */}
       {showQuitModal && (
@@ -5670,6 +6066,91 @@ export default function App() {
                 </span>
               </div>
             )}
+
+            {/* Post-Match PUBG Rank Rating, RP Gained & Daily Mission Progress */}
+            {lastMatchProgression && (() => {
+              const rpAfter = computeRpLevelInfo(rankAndMissions.rpTotal);
+              const readyMissions = rankAndMissions.dailyMissions.filter(
+                (m) => !m.claimed && m.progress >= m.target,
+              );
+              const deltaPositive = lastMatchProgression.rankDelta >= 0;
+              return (
+                <div className="mt-2.5 rounded-xl border border-amber-200/25 bg-[#150e0a]/92 p-2.5 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <RankEmblem
+                        tierId={lastMatchProgression.nextRank.tier.id}
+                        division={lastMatchProgression.nextRank.division}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-xs font-extrabold truncate ${lastMatchProgression.nextRank.tier.textClass}`}>
+                            {lastMatchProgression.nextRank.label}
+                          </span>
+                          {lastMatchProgression.promoted && (
+                            <span className="text-[10px] font-extrabold text-amber-300">
+                              · RANK UP!
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-amber-100/70 tabular-nums">
+                          {lastMatchProgression.nextRank.points} pts · RP {rpAfter.level}/{MAX_RP_LEVEL}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 tabular-nums">
+                      <div
+                        className={`text-xs font-extrabold ${
+                          deltaPositive ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {deltaPositive
+                          ? `+${lastMatchProgression.rankDelta}`
+                          : lastMatchProgression.rankDelta}{' '}
+                        pts
+                      </div>
+                      <div className="text-[10.5px] font-bold text-sky-300">
+                        +{lastMatchProgression.rpGained} RP
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-amber-100/12">
+                    <div
+                      className="h-full rounded-full bg-amber-300 transition-all duration-300"
+                      style={{
+                        width: `${Math.round(lastMatchProgression.nextRank.progressRatio * 100)}%`,
+                      }}
+                    />
+                  </div>
+
+                  {readyMissions.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-amber-100/12 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] font-bold text-amber-300 truncate">
+                          Mission Complete: {readyMissions[0].title}
+                        </div>
+                        <div className="text-[10px] text-amber-100/75 tabular-nums">
+                          Reward: +{readyMissions[0].starReward} ★ · +{readyMissions[0].rpReward} RP
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleClaimDailyMission(readyMissions[0].id)
+                        }
+                        className="inline-flex items-center justify-center gap-1 min-h-[34px] rounded-lg bg-amber-400 hover:bg-amber-300 px-2.5 py-1 text-[11px] font-extrabold text-[#1c1108] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Gift className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Claim</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {hud.newlyUnlockedLevel !== null && (
               <div className="mt-2.5 rounded-lg bg-emerald-950/75 border border-emerald-400/35 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-emerald-200">

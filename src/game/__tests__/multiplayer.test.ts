@@ -2,6 +2,7 @@ import http from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createMultiplayerHub } from '../../../server.ts';
+import { mintFirestoreSessionToken } from '../../server/firestoreAccountService';
 import type {
   ClientToServerMessage,
   MultiplayerRoomSnapshot,
@@ -804,6 +805,121 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
       expect(Number.isFinite(sp.z)).toBe(true);
       expect(sp.y).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it('synchronizes interactive seatId (benches, swings, spinning chairs) across players and clears on dismount', async () => {
+    const host = await createHostedRoom('SeatHost');
+    const guest = await joinExistingRoom(host.room.code, 'SeatGuest');
+
+    host.client.send({ type: 'start_match' });
+    await Promise.all([
+      host.client.nextMessage((m) => m.type === 'room_state' && m.room?.phase === 'playing'),
+      guest.client.nextMessage((m) => m.type === 'room_state' && m.room?.phase === 'playing'),
+    ]);
+    await host.client.nextMessage(
+      (m) => m.type === 'match_event' && m.eventKind === 'seek_start',
+      1500,
+    );
+
+    // Guest sits on a spinning office chair
+    guest.client.send({
+      type: 'player_state',
+      state: {
+        x: 2,
+        y: 0,
+        z: 3,
+        rotY: 1.2,
+        moveSpeed: 0,
+        isHiding: false,
+        animState: 'sitting',
+        seatId: 'air_sky_spin_w',
+      },
+    });
+
+    const satBroadcast = await host.client.nextMessage(
+      (m) =>
+        m.type === 'player_positions' &&
+        Array.isArray(m.positions) &&
+        m.positions.some((p) => p.id === guest.playerId && p.seatId === 'air_sky_spin_w'),
+      1500,
+    );
+    const satSnap = satBroadcast.positions!.find((p) => p.id === guest.playerId)!;
+    expect(satSnap.animState).toBe('sitting');
+    expect(satSnap.seatId).toBe('air_sky_spin_w');
+
+    // Guest dismounts cleanly -> seatId clears to null
+    guest.client.send({
+      type: 'player_state',
+      state: {
+        x: 2.5,
+        y: 0,
+        z: 3.5,
+        rotY: 1.2,
+        moveSpeed: 2.1,
+        isHiding: false,
+        animState: 'walk',
+        seatId: null,
+      },
+    });
+
+    const stoodBroadcast = await host.client.nextMessage(
+      (m) =>
+        m.type === 'player_positions' &&
+        Array.isArray(m.positions) &&
+        m.positions.some((p) => p.id === guest.playerId && p.seatId === null),
+      1500,
+    );
+    const stoodSnap = stoodBroadcast.positions!.find((p) => p.id === guest.playerId)!;
+    expect(stoodSnap.seatId).toBeNull();
+  });
+
+  it('blocks the same verified account from joining a room twice while active and lets it retake seat after disconnect', async () => {
+    const authToken = mintFirestoreSessionToken({
+      uid: 'fs_fedcba9876543210fedcba98',
+      username: 'DuplicateCheck',
+      usernameLower: 'duplicatecheck',
+      profileKey: 'c'.repeat(64),
+      authProofId: 'd'.repeat(64),
+    });
+
+    const host = await createHostedRoom('HostDup');
+    const roomCode = host.room.code;
+
+    const firstTab = await connectClient();
+    firstTab.send({
+      type: 'join_room',
+      roomCode,
+      customization: makeCustomization('DuplicateCheck'),
+      authToken,
+    });
+    const firstJoined = await firstTab.nextMessage((m) => m.type === 'room_joined');
+    expect(firstJoined.room?.players).toHaveLength(2);
+
+    // Second concurrent tab with the exact same verified account must be rejected
+    const secondTab = await connectClient();
+    secondTab.send({
+      type: 'join_room',
+      roomCode,
+      customization: makeCustomization('DuplicateCheck'),
+      authToken,
+    });
+    const dupErr = await secondTab.nextMessage((m) => m.type === 'error');
+    expect(dupErr.message).toMatch(/already connected/i);
+    expect(hub.rooms.get(roomCode)?.players.size).toBe(2);
+
+    // Disconnect first tab, then join from second tab within grace window: must cleanly retake seat without creating a duplicate player
+    await firstTab.close();
+    await delay(40);
+
+    secondTab.send({
+      type: 'join_room',
+      roomCode,
+      customization: makeCustomization('DuplicateCheck'),
+      authToken,
+    });
+    const resumed = await secondTab.nextMessage((m) => m.type === 'room_joined');
+    expect(resumed.playerId).toBe(firstJoined.playerId);
+    expect(resumed.room?.players).toHaveLength(2);
   });
 });
 

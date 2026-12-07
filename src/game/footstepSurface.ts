@@ -139,7 +139,7 @@ function isOnRoad(
   return false;
 }
 
-const STONE_ROAD_LEVELS = new Set([4, 5, 6, 8, 9, 10, 13, 16, 18, 19, 20, 21, 22, 23, 24, 25]);
+const STONE_ROAD_LEVELS = new Set([4, 5, 6, 8, 9, 10, 13, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]);
 const WOOD_INTERIOR_LEVELS = new Set([3, 7, 9, 11, 12, 15]);
 const GRASS_DEFAULT_LEVELS = new Set([1, 2, 3, 6, 7, 9, 11, 13, 16, 17, 18, 20, 21, 24]);
 const MODERN_INDOOR_CORRIDOR_LEVELS = new Set([19, 22, 23]);
@@ -171,9 +171,9 @@ export function detectFootstepEnvironment(
         b.rotY,
       )
     ) {
-      // Level 11 (Monsoon Tea Estate) has arched stone bridges; others (River Village, Lighthouse pier, Snow Hamlet) are wood
-      return levelId === 11
-        ? { surface: 'stone', indoors: false, echoLevel: 0.08 }
+      // Level 11 (Monsoon Tea Estate), Level 29 (Venice Rialto), Level 30 (Shibuya Skywalk) have stone/marble bridges
+      return levelId === 11 || levelId === 29 || levelId === 30
+        ? { surface: 'stone', indoors: false, echoLevel: 0.1 }
         : { surface: 'wood', indoors: false, echoLevel: 0.08 };
     }
   }

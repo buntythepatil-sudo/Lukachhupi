@@ -40,6 +40,7 @@ export interface OnlinePlayerState {
   moveSpeed: number;
   animState: CharacterAnimState;
   expression?: FacialExpression;
+  seatId?: string | null;
 }
 
 export interface ChatMessagePayload {
@@ -90,6 +91,7 @@ export interface PlayerTransformPayload {
   isHiding: boolean;
   animState: CharacterAnimState;
   expression?: FacialExpression;
+  seatId?: string | null;
 }
 
 export interface ClientToServerMessage {
@@ -109,6 +111,7 @@ export interface ClientToServerMessage {
     | 'try_tag'
     | 'try_slap_hider'
     | 'try_handshake'
+    | 'train_hit'
     | 'send_chat'
     | 'send_emote'
     | 'report_player'
@@ -166,6 +169,7 @@ export interface ServerToClientMessage {
     isHiding: boolean;
     animState: CharacterAnimState;
     expression?: FacialExpression;
+    seatId?: string | null;
     liveStatus: PlayerLiveStatus;
   }>;
   eventKind?:

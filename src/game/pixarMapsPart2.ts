@@ -325,11 +325,15 @@ export function buildGrandMelaMap(textures: VillageTextureSet): VillageBuildResu
   ctx.buildings.push({ x: 0, z: -22.5, width: 7.0, depth: 5.8, rotY: 0, kind: 'temple' });
   ctx.hidingSpots.push({ x: 0, z: -27.2, label: 'Behind the Giant Ferris Wheel', kind: 'gully' });
 
-  // HERO SET-PIECE 2: Spinning 8-Horse Merry-Go-Round Carousel (East Center at 16.5, 0)!
-  anim.addCarousel(ctx.group, 16.5, 0);
-  ctx.circles.push({ x: 16.5, z: 0, radius: 4.5, blocksSight: true });
+  // HERO SET-PIECE 2: Climbable & Rideable Spinning 8-Horse Merry-Go-Round Carousel (East Center at 16.5, 0)!
+  const carouselPlatform = anim.addCarousel(ctx.group, 16.5, 0);
+  // Two gentle climbable circular steps (0.27m -> 0.52m, both <= 0.30m MAX_STEP_UP_HEIGHT) + solid golden center pillar
+  ctx.circles.push({ x: 16.5, z: 0, radius: 4.55, topY: 0.27, climbable: true, blocksSight: false });
+  ctx.circles.push({ x: 16.5, z: 0, radius: 4.15, topY: 0.52, climbable: true, blocksSight: false });
+  ctx.circles.push({ x: 16.5, z: 0, radius: 0.98, blocksSight: true });
   ctx.buildings.push({ x: 16.5, z: 0, width: 9.0, depth: 9.0, rotY: 0, kind: 'market' });
   ctx.hidingSpots.push({ x: 22.0, z: 0, label: 'Behind the Spinning Carousel', kind: 'gully' });
+  ctx.hidingSpots.push({ x: 18.6, z: 0, label: 'Aboard the Spinning Merry-Go-Round', kind: 'gully' });
 
   // 6 Enterable Colorful Striped Carnival Pavilions & Mela Booths
   const floorMat = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0x7d5336, roughness: 0.85 });
@@ -442,6 +446,7 @@ export function buildGrandMelaMap(textures: VillageTextureSet): VillageBuildResu
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: null,
+    rotatingPlatforms: [carouselPlatform],
     animate: (elapsed, dt) => anim.update(elapsed, dt),
     minimapLayout: {
       worldRadius: 42.5,

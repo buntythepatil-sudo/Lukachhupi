@@ -39,7 +39,7 @@ const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
 const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,32}$/;
 const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
 const HEX64_PATTERN = /^[a-f0-9]{64}$/;
-const TOTAL_LEVELS = 25;
+const TOTAL_LEVELS = 30;
 const MAX_STAT_VALUE = 1_000_000;
 const PBKDF2_ITERATIONS = 210_000;
 
@@ -351,9 +351,18 @@ async function registerDirectFirestoreAccount(params: {
     uid,
     usernameLower,
     {
-      ...params.initialProfile,
       username,
       avatarId,
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      timesAsSeeker: 0,
+      successfulHidingRounds: 0,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+      unlockedLevel: 1,
+      completedLevels: [],
+      levelStars: {},
     },
     username,
   );
@@ -554,18 +563,6 @@ export async function registerWithFirestoreAccount(params: {
         username: params.username,
         password: params.password,
         avatarId: params.avatarId,
-        initialProfile: {
-          matchesPlayed: params.initialProfile.matchesPlayed,
-          matchesWon: params.initialProfile.matchesWon,
-          matchesLost: params.initialProfile.matchesLost,
-          timesAsSeeker: params.initialProfile.timesAsSeeker,
-          successfulHidingRounds: params.initialProfile.successfulHidingRounds,
-          currentWinStreak: params.initialProfile.currentWinStreak,
-          bestWinStreak: params.initialProfile.bestWinStreak,
-          unlockedLevel: params.initialProfile.unlockedLevel,
-          completedLevels: params.initialProfile.completedLevels,
-          levelStars: params.initialProfile.levelStars,
-        },
       }),
     });
 
@@ -701,24 +698,11 @@ export async function syncFirestoreAccountProfileClient(
     await updateDoc(doc(db, 'accountProfiles', session.profileKey), {
       username: validated.username,
       avatarId: validated.avatarId,
-      matchesPlayed: validated.matchesPlayed,
-      matchesWon: validated.matchesWon,
-      matchesLost: validated.matchesLost,
-      timesAsSeeker: validated.timesAsSeeker,
-      successfulHidingRounds: validated.successfulHidingRounds,
-      currentWinStreak: validated.currentWinStreak,
-      bestWinStreak: validated.bestWinStreak,
-      unlockedLevel: validated.unlockedLevel,
-      completedLevels: validated.completedLevels,
-      levelStars: validated.levelStars,
       updatedAt: serverTimestamp(),
     });
     session.username = validated.username;
     session.avatarId = validated.avatarId;
-    return sanitizePlayerProfile({
-      ...validated,
-      identityCustomized: true,
-    });
+    return fetchFirestoreAccountProfileClient();
   }
 
   if (!inMemoryAccountToken) {
@@ -733,16 +717,6 @@ export async function syncFirestoreAccountProfileClient(
     body: JSON.stringify({
       username: profile.username,
       avatarId: profile.avatarId,
-      matchesPlayed: profile.matchesPlayed,
-      matchesWon: profile.matchesWon,
-      matchesLost: profile.matchesLost,
-      timesAsSeeker: profile.timesAsSeeker,
-      successfulHidingRounds: profile.successfulHidingRounds,
-      currentWinStreak: profile.currentWinStreak,
-      bestWinStreak: profile.bestWinStreak,
-      unlockedLevel: profile.unlockedLevel,
-      completedLevels: profile.completedLevels,
-      levelStars: profile.levelStars,
     }),
   });
   const data = (await res.json().catch(() => ({}))) as AccountApiResponse;

@@ -44,6 +44,7 @@ const HEARTBEAT_INTERVAL_MS = 5000;
 const STALE_WATCHDOG_CHECK_MS = 3000;
 const STALE_SOCKET_TIMEOUT_MS = 12500;
 const MAX_BUFFERED_POSITION_BYTES = 32 * 1024;
+const MAX_RECONNECT_ATTEMPTS = 8;
 
 const DEDUPABLE_QUEUE_TYPES = new Set<ClientToServerMessage['type']>([
   'create_room',
@@ -177,6 +178,27 @@ export class MultiplayerClient {
     if (this.disposed) return;
     if (this.reconnectTimer !== null) return;
     if (!this.roomCode && this.pendingQueue.length === 0) return;
+
+    if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      const wasInRoom = Boolean(this.roomCode);
+      this.roomCode = null;
+      this.localPlayerId = null;
+      this.reconnectToken = null;
+      this.pendingQueue = [];
+      this.reconnectAttempts = 0;
+      this.rttMs = null;
+      this.emitMeta();
+      this.setStatus('disconnected');
+      if (wasInRoom) {
+        this.callbacks.onRoomChange(null, null);
+      }
+      this.callbacks.onError(
+        wasInRoom
+          ? 'Lost connection to the multiplayer room. Check your internet and rejoin with the room code.'
+          : 'Unable to reach the multiplayer server right now. Check your internet and try again.',
+      );
+      return;
+    }
 
     const baseDelay = Math.min(
       5000,
@@ -360,11 +382,17 @@ export class MultiplayerClient {
         break;
       }
       case 'room_left': {
+        const hadActiveRoom = Boolean(this.roomCode);
         this.roomCode = null;
         this.localPlayerId = null;
         this.reconnectToken = null;
         this.pendingQueue = [];
         this.callbacks.onRoomChange(null, null);
+        if (hadActiveRoom) {
+          this.callbacks.onError(
+            'Your multiplayer room session expired or the room closed.',
+          );
+        }
         break;
       }
       case 'error': {
@@ -435,6 +463,12 @@ export class MultiplayerClient {
     avatarId?: string,
     passcode?: string,
   ): void {
+    if (this.isOffline) {
+      this.callbacks.onError(
+        'You are offline. Connect to the internet to create a multiplayer room.',
+      );
+      return;
+    }
     this.sendOrQueue({
       type: 'create_room',
       customization,
@@ -454,6 +488,12 @@ export class MultiplayerClient {
     avatarId?: string,
     passcode?: string,
   ): void {
+    if (this.isOffline) {
+      this.callbacks.onError(
+        'You are offline. Connect to the internet to join a multiplayer room.',
+      );
+      return;
+    }
     this.sendOrQueue({
       type: 'join_room',
       roomCode,
@@ -559,6 +599,11 @@ export class MultiplayerClient {
   public sendHandshake(targetPlayerId?: string): void {
     if (!this.roomCode) return;
     this.sendRaw({ type: 'try_handshake', targetPlayerId });
+  }
+
+  public sendTrainHit(): void {
+    if (!this.roomCode) return;
+    this.sendRaw({ type: 'train_hit' });
   }
 
   public sendChat(text: string, isQuickChat = false): void {

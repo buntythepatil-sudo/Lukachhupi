@@ -8,6 +8,8 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { getFirestoreAccountToken } from './firestoreAccountClient';
+import { TOTAL_LEVELS } from './levels';
+import { PlayerStatsProfile } from './playerProfile';
 import { TeamRole } from './types';
 
 export type LeaderboardPeriod = 'daily' | 'weekly' | 'all_time';
@@ -87,7 +89,10 @@ async function fetchFirestoreLeaderboardEntries(
       const levels = Array.isArray(d.completedLevels)
         ? d.completedLevels.filter(
             (n: unknown): n is number =>
-              typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 8,
+              typeof n === 'number' &&
+              Number.isInteger(n) &&
+              n >= 1 &&
+              n <= TOTAL_LEVELS,
           )
         : [];
       const updatedMs =
@@ -225,9 +230,16 @@ export async function completeVerifiedSoloMatch(params: {
   outcome: 'win' | 'loss';
   remainingHiders: number;
   caughtCount: number;
+  timeRemaining?: number;
+  totalHiders?: number;
+  playerCaught?: boolean;
   username: string;
   avatarId: string;
-}): Promise<{ verified: boolean; credited: boolean }> {
+}): Promise<{
+  verified: boolean;
+  credited: boolean;
+  profile?: Partial<PlayerStatsProfile>;
+}> {
   if ((!auth.currentUser && !getFirestoreAccountToken()) || !params.sessionId) {
     return { verified: false, credited: false };
   }
@@ -242,10 +254,12 @@ export async function completeVerifiedSoloMatch(params: {
     const data = (await response.json()) as {
       verified?: unknown;
       credited?: unknown;
+      profile?: Partial<PlayerStatsProfile>;
     };
     return {
       verified: Boolean(data.verified),
       credited: Boolean(data.credited),
+      profile: data.profile,
     };
   } catch {
     return { verified: false, credited: false };

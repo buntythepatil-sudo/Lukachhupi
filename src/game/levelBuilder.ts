@@ -32,6 +32,15 @@ import {
   buildRioDeJaneiroMap,
   buildStatueOfLibertyMap,
 } from './modernMapsPart3';
+import { buildEiffelTowerParisMap } from './eiffelTowerMap';
+import {
+  buildBurjKhalifaDubaiMap,
+  buildSydneyOperaHouseMap,
+} from './worldLandmarksMaps';
+import {
+  buildShibuyaTokyoMap,
+  buildVeniceGrandCanalMap,
+} from './cinematicWorldMaps';
 import { isPositionBlockedInWorld } from './collisionSolver';
 import { VillageTextureSet } from './textures';
 import { MapVehicleSpot, VehicleType } from './types';
@@ -285,6 +294,21 @@ export function buildLevelMap(
       break;
     case 25:
       built = buildRioDeJaneiroMap(textures);
+      break;
+    case 26:
+      built = buildEiffelTowerParisMap(textures);
+      break;
+    case 27:
+      built = buildSydneyOperaHouseMap(textures);
+      break;
+    case 28:
+      built = buildBurjKhalifaDubaiMap(textures);
+      break;
+    case 29:
+      built = buildVeniceGrandCanalMap(textures);
+      break;
+    case 30:
+      built = buildShibuyaTokyoMap(textures);
       break;
     case 1:
     default:

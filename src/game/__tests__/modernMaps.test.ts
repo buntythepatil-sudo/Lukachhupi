@@ -4,6 +4,9 @@ import { buildLevelMap } from '../levelBuilder';
 import { LEVEL_CONFIGS, TOTAL_LEVELS, isLevelUnlocked } from '../levels';
 import {
   computeEscalatorTransport,
+  computeRotatingPlatformTransport,
+  resolveMovingTrainCollisions,
+  sampleEscalatorSurfaceY,
   updateInteractiveDoors,
   stepSwingSeatMotion,
 } from '../interactivePhysics';
@@ -92,10 +95,10 @@ beforeAll(() => {
   textures = createVillageTextures(fakeRenderer);
 });
 
-describe('10 New Modern 3D Maps (Levels 16–25)', () => {
-  it('registers all 25 maps with Levels 1–8 sequential unlock and Levels 9–25 immediately unlocked', () => {
-    expect(TOTAL_LEVELS).toBe(25);
-    expect(LEVEL_CONFIGS.length).toBe(25);
+describe('Modern 3D Maps (Levels 16–30)', () => {
+  it('registers all 30 maps with Levels 1–8 sequential unlock and Levels 9–30 immediately unlocked', () => {
+    expect(TOTAL_LEVELS).toBe(30);
+    expect(LEVEL_CONFIGS.length).toBe(30);
 
     // Existing Levels 1–8 preserve sequential unlock rules
     expect(isLevelUnlocked(1, 1)).toBe(true);
@@ -103,8 +106,8 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
     expect(isLevelUnlocked(8, 7)).toBe(false);
     expect(isLevelUnlocked(8, 8)).toBe(true);
 
-    // Levels 16–25 remain immediately unlocked, with mapPreview metadata on all 10 new maps
-    for (let id = 16; id <= 25; id++) {
+    // Levels 16–30 remain immediately unlocked, with mapPreview metadata on all modern maps
+    for (let id = 16; id <= 30; id++) {
       const cfg = LEVEL_CONFIGS.find((l) => l.id === id);
       expect(cfg, `Missing LevelConfig for L${id}`).toBeDefined();
       expect(cfg!.alwaysUnlocked).toBe(true);
@@ -115,8 +118,8 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
     }
   });
 
-  it('builds every new map (L16–L25) cleanly with hiding spots, patrol points, seats, 10 hider spawns, and Android-safe geometry budgets', () => {
-    for (let levelId = 16; levelId <= 25; levelId++) {
+  it('builds every new map (L16–L30) cleanly with hiding spots, patrol points, seats, 10 hider spawns, and Android-safe geometry budgets', () => {
+    for (let levelId = 16; levelId <= 30; levelId++) {
       const world = buildLevelMap(levelId, textures);
       const seats = world.seats ?? [];
       expect(world.colliders.boxes.length, `L${levelId} colliders`).toBeGreaterThan(15);
@@ -248,7 +251,7 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
   });
 
   it('includes playable swings that oscillate smoothly with seated players', () => {
-    for (const swingMapId of [16, 18, 20, 21, 23, 25]) {
+    for (const swingMapId of [16, 18, 20, 21, 23, 25, 26, 27, 28, 29, 30]) {
       const world = buildLevelMap(swingMapId, textures);
       const swings = (world.seats ?? []).filter((s) => s.kind === 'swing');
       expect(swings.length, `L${swingMapId} missing playable swing`).toBeGreaterThanOrEqual(1);
@@ -271,7 +274,7 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
   });
 
   it('tags architectural detail groups with LOD metadata and delivers natural indoor echoes & fast 60-tick animation budgets', () => {
-    for (let levelId = 16; levelId <= 25; levelId++) {
+    for (let levelId = 16; levelId <= 30; levelId++) {
       const world = buildLevelMap(levelId, textures);
 
       let lodCount = 0;
@@ -495,6 +498,173 @@ describe('10 New Modern 3D Maps (Levels 16–25)', () => {
     }
     expect(rioClimber.y).toBeGreaterThanOrEqual(3.15);
     expect(rioClimber.z).toBeLessThan(-11.4);
+
+    // Level 26 (Eiffel Tower – Paris): solid piers, open walk-under central arch, climbable 1st-floor deck, Seine river barrier
+    const parisWorld = buildLevelMap(26, textures);
+    expect(parisWorld.minimapLayout.waterRects?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(parisWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    // Seine embankment blocks walking into the river across the full width
+    for (let sx = -40; sx <= 40; sx += 8) {
+      expect(
+        isPositionBlockedInWorld(sx, -35.8, 0.36, parisWorld.colliders, 0),
+        `L26 Seine embankment must block at x=${sx}`,
+      ).toBe(true);
+    }
+    // Eiffel corner masonry piers are solid while the central arch underneath at (0, -10) is walkable!
+    expect(isPositionBlockedInWorld(-7.2, -17.2, 0.36, parisWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(7.2, -2.8, 0.36, parisWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(0, -10, 0.36, parisWorld.colliders, 0)).toBe(false);
+    // Climbing Eiffel south stairs reaches the y = 4.2m First-Floor Observation Deck smoothly
+    const parisClimber = new THREE.Vector3(0, 0, 2.2);
+    for (let step = 0; step < 50; step++) {
+      const res = moveAndCollideHorizontal(parisClimber, 0, -0.15, 0.36, parisWorld.colliders);
+      parisClimber.y = res.supportY;
+    }
+    expect(parisClimber.y).toBeGreaterThanOrEqual(4.15);
+    expect(parisClimber.z).toBeLessThan(-3.2);
+
+    // Level 27 (Sydney Opera House): harbour seawall blocks water, monumental podium steps climb to y = 3.2m
+    const sydneyWorld = buildLevelMap(27, textures);
+    expect(sydneyWorld.minimapLayout.waterRects?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(sydneyWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    for (let sx = -40; sx <= 40; sx += 8) {
+      expect(
+        isPositionBlockedInWorld(sx, -35.2, 0.36, sydneyWorld.colliders, 0),
+        `L27 Sydney Harbour seawall must block at x=${sx}`,
+      ).toBe(true);
+    }
+    const sydneyClimber = new THREE.Vector3(0, 0, -1.2);
+    for (let step = 0; step < 50; step++) {
+      const res = moveAndCollideHorizontal(sydneyClimber, 0, -0.15, 0.36, sydneyWorld.colliders);
+      sydneyClimber.y = res.supportY;
+    }
+    expect(sydneyClimber.y).toBeGreaterThanOrEqual(3.15);
+    expect(sydneyClimber.z).toBeLessThan(-7.0);
+
+    // Level 28 (Burj Khalifa – Dubai): twin fountain lagoons block entry, promenade bridge clear, podium stairs climb to y = 4.0m
+    const dubaiWorld = buildLevelMap(28, textures);
+    expect(dubaiWorld.minimapLayout.waterRects?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(dubaiWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    expect(isPositionBlockedInWorld(-12, 14, 0.36, dubaiWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(12, 14, 0.36, dubaiWorld.colliders, 0)).toBe(true);
+    expect(isPositionBlockedInWorld(0, 14, 0.36, dubaiWorld.colliders, 0)).toBe(false);
+    const dubaiClimber = new THREE.Vector3(0, 0, -0.2);
+    for (let step = 0; step < 50; step++) {
+      const res = moveAndCollideHorizontal(dubaiClimber, 0, -0.15, 0.36, dubaiWorld.colliders);
+      dubaiClimber.y = res.supportY;
+    }
+    expect(dubaiClimber.y).toBeGreaterThanOrEqual(3.95);
+    expect(dubaiClimber.z).toBeLessThan(-6.0);
+
+    // Level 29 (Venice Grand Canal – Italy): canal blocks ground entry, Rialto Bridge climbs cleanly to y = 3.2m over water
+    const veniceWorld = buildLevelMap(29, textures);
+    expect(veniceWorld.minimapLayout.waterRects?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(veniceWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    expect(isPositionBlockedInWorld(0, -20, 0.36, veniceWorld.colliders, 0)).toBe(true);
+    const rialtoClimber = new THREE.Vector3(0, 0, -8.5);
+    for (let step = 0; step < 90; step++) {
+      const res = moveAndCollideHorizontal(rialtoClimber, 0, -0.15, 0.36, veniceWorld.colliders);
+      rialtoClimber.y = res.supportY;
+    }
+    expect(rialtoClimber.y).toBeGreaterThanOrEqual(3.15);
+    expect(rialtoClimber.z).toBeLessThan(-18.5);
+
+    // Level 30 (Shibuya Crossing – Tokyo): ground passage under Skywalk is clear, West stairs climb cleanly to y = 3.6m Skywalk
+    const tokyoWorld = buildLevelMap(30, textures);
+    expect(tokyoWorld.houseInteriors.length).toBeGreaterThanOrEqual(4);
+    expect(isPositionBlockedInWorld(0, -14, 0.36, tokyoWorld.colliders, 0)).toBe(false);
+    const skywalkClimber = new THREE.Vector3(-19.2, 0, -14);
+    for (let step = 0; step < 75; step++) {
+      const res = moveAndCollideHorizontal(skywalkClimber, 0.15, 0, 0.36, tokyoWorld.colliders);
+      skywalkClimber.y = res.supportY;
+    }
+    expect(skywalkClimber.y).toBeGreaterThanOrEqual(3.55);
+    expect(skywalkClimber.x).toBeGreaterThan(-11.5);
+  });
+
+  it('enforces solid moving train OBB collisions (L9), climbable Airport escalators (L19), and climbable spinning Merry-Go-Round (L14)', () => {
+    // 1. Level 9 (Shimla Hill Station): moving toy train is solid (never hollow) and reports hits
+    const shimla = buildLevelMap(9, textures);
+    const trainHazards = shimla.trainHazards ?? [];
+    expect(trainHazards.length).toBeGreaterThanOrEqual(1);
+    expect(trainHazards[0].cars.length).toBe(3);
+
+    // Advance train along track and test solid push-out at engine center
+    shimla.animate?.(4.5, 0.05);
+    const engineCar = trainHazards[0].cars[0];
+    const struckPos = new THREE.Vector3(engineCar.x, 0.1, engineCar.z);
+    const trainHit = resolveMovingTrainCollisions(struckPos, 0.36, trainHazards);
+    expect(trainHit.hit).toBe(true);
+    expect(trainHit.hitCar?.isEngine).toBe(true);
+    // Actor is pushed cleanly outside the solid locomotive (not left inside hollow center)
+    const afterDist = Math.hypot(struckPos.x - engineCar.x, struckPos.z - engineCar.z);
+    expect(afterDist).toBeGreaterThanOrEqual(engineCar.halfWidth + 0.3);
+
+    // 2. Level 19 (International Airport): working UP & DOWN escalators climb cleanly to Sky-Lounge Mezzanine (y = 4.6m)
+    const airport = buildLevelMap(19, textures);
+    const airEscs = airport.escalators ?? [];
+    expect(airEscs.length).toBeGreaterThanOrEqual(2);
+    const airUp = airEscs.find((e) => e.direction === 'up')!;
+    const airDown = airEscs.find((e) => e.direction === 'down')!;
+    expect(airUp).toBeDefined();
+    expect(airDown).toBeDefined();
+
+    // Walk + ride up the Airport Up Escalator to Floor 2 Sky-Lounge
+    const airClimber = new THREE.Vector3(airUp.startX, airUp.startY, airUp.startZ);
+    for (let step = 0; step < 120; step++) {
+      const res = computeEscalatorTransport(airClimber, airEscs, 0.05);
+      if (res.onEscalator) {
+        const col = moveAndCollideHorizontal(
+          airClimber,
+          res.deltaX,
+          res.deltaZ - 0.08,
+          0.36,
+          airport.colliders,
+        );
+        const surfY = sampleEscalatorSurfaceY(airClimber, airEscs);
+        airClimber.y = Math.max(col.supportY, surfY ?? res.targetY);
+      } else {
+        break;
+      }
+    }
+    expect(airClimber.y).toBeGreaterThanOrEqual(4.5);
+
+    // Walk smoothly onto the Airport Baggage Claim Luggage Conveyor Belt (y = 0 -> 0.84m) and ride along with the suitcases
+    const bagPlatforms = airport.rotatingPlatforms ?? [];
+    expect(bagPlatforms.length).toBeGreaterThanOrEqual(1);
+    const bagRider = new THREE.Vector3(24.8, 0, 14);
+    for (let step = 0; step < 22; step++) {
+      const col = moveAndCollideHorizontal(bagRider, 0.12, 0, 0.36, airport.colliders);
+      bagRider.y = col.supportY;
+    }
+    expect(bagRider.y).toBeCloseTo(0.84, 2);
+    const beltMove = computeRotatingPlatformTransport(bagRider, bagPlatforms, 0.1);
+    expect(beltMove.onPlatform).toBe(true);
+    expect(Math.hypot(beltMove.deltaX, beltMove.deltaZ)).toBeGreaterThan(0.1);
+    expect(beltMove.deltaYaw).toBe(0);
+
+    // 3. Level 14 (Grand Village Mela): climbable & spinning Merry-Go-Round Carousel at (16.5, 0)
+    const mela = buildLevelMap(14, textures);
+    const platforms = mela.rotatingPlatforms ?? [];
+    expect(platforms.length).toBeGreaterThanOrEqual(1);
+
+    // Walk smoothly from outside the carousel (x = 11.4, z = 0) up onto the spinning wooden deck (y = 0.52m)
+    const rider = new THREE.Vector3(11.4, 0, 0);
+    for (let step = 0; step < 30; step++) {
+      const col = moveAndCollideHorizontal(rider, 0.12, 0, 0.36, mela.colliders);
+      rider.y = col.supportY;
+    }
+    expect(rider.y).toBeCloseTo(0.52, 2);
+    expect(Math.hypot(rider.x - 16.5, rider.z)).toBeLessThan(3.8);
+
+    // Standing on the deck spins the rider tangentially around (16.5, 0)
+    const spinStep = computeRotatingPlatformTransport(rider, platforms, 0.1);
+    expect(spinStep.onPlatform).toBe(true);
+    expect(Math.hypot(spinStep.deltaX, spinStep.deltaZ)).toBeGreaterThan(0.05);
+    expect(spinStep.deltaYaw).toBeGreaterThan(0);
+
+    // Central golden column at (16.5, 0) remains solid so riders don't clip through the core
+    expect(isPositionBlockedInWorld(16.5, 0, 0.36, mela.colliders, 0.52)).toBe(true);
   });
 });
 

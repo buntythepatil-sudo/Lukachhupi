@@ -282,8 +282,8 @@ export function buildHillStationMap(textures: VillageTextureSet): VillageBuildRe
   addGlowingStringLights(ctx, [-9, 4.4, -8], [9, 4.4, -8], 10, [0xffe07a, 0xff8a65, 0x90e0ef]);
   addGlowingStringLights(ctx, [-9, 4.4, 8], [9, 4.4, 8], 10, [0xffe07a, 0x90e0ef, 0xffb3c6]);
 
-  // Scenic Perimeter Toy Steam Train Loop (radius 36m — dramatic, safe outside core cottages!)
-  anim.addToyTrainLoop(ctx.group, {
+  // Scenic Perimeter Toy Steam Train Loop (radius 35.5m — solid & eliminates anyone struck!)
+  const toyTrainHazard = anim.addToyTrainLoop(ctx.group, {
     centerX: 0,
     centerZ: 0,
     radiusX: 35.5,
@@ -362,6 +362,7 @@ export function buildHillStationMap(textures: VillageTextureSet): VillageBuildRe
     hidingSpots: ctx.hidingSpots,
     houseInteriors: ctx.houseInteriors,
     pondWater: null,
+    trainHazards: [toyTrainHazard],
     animate: (elapsed, dt) => anim.update(elapsed, dt),
     minimapLayout: {
       worldRadius: 42.0,

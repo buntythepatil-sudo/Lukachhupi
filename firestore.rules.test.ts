@@ -23,7 +23,10 @@ const firebaseConfig = JSON.parse(
   readFileSync(new URL('./firebase-applet-config.json', import.meta.url), 'utf8'),
 ) as { projectId: string };
 
-const PROJECT_ID = firebaseConfig.projectId || 'woven-advantage-blcf1';
+const PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID ||
+  firebaseConfig.projectId ||
+  'demo-gully-1995';
 
 const PLAYER_A_UID = 'playerA';
 const PLAYER_B_UID = 'playerB';
@@ -1194,4 +1197,201 @@ describe('9. Global leaderboard & verified matches tamper protection', () => {
     );
   });
 });
+
+describe('10. Firestore accountProfiles initial-zero & monotonic progression enforcement', () => {
+  const PROFILE_KEY = 'a'.repeat(64);
+  const ACCOUNT_UID = 'fs_' + 'b'.repeat(24);
+  const HANDLE = 'villagehero';
+
+  async function seedZeroedAccountProfile() {
+    const batch = dbUnauth().batch();
+    batch.set(dbUnauth().doc(`accountHandles/${HANDLE}`), {
+      usernameLower: HANDLE,
+      username: 'VillageHero',
+      uid: ACCOUNT_UID,
+      avatarId: 'raju',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`), {
+      uid: ACCOUNT_UID,
+      usernameLower: HANDLE,
+      username: 'VillageHero',
+      avatarId: 'raju',
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      timesAsSeeker: 0,
+      successfulHidingRounds: 0,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+      unlockedLevel: 1,
+      completedLevels: [],
+      levelStars: {},
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  it('denies creating an accountProfile with forged wins, stars, or unlockedLevel > 1 and blocks collection listing', async () => {
+    const batch = dbUnauth().batch();
+    batch.set(dbUnauth().doc(`accountHandles/${HANDLE}`), {
+      usernameLower: HANDLE,
+      username: 'VillageHero',
+      uid: ACCOUNT_UID,
+      avatarId: 'raju',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`), {
+      uid: ACCOUNT_UID,
+      usernameLower: HANDLE,
+      username: 'VillageHero',
+      avatarId: 'raju',
+      matchesPlayed: 10,
+      matchesWon: 10,
+      matchesLost: 0,
+      timesAsSeeker: 5,
+      successfulHidingRounds: 5,
+      currentWinStreak: 10,
+      bestWinStreak: 10,
+      unlockedLevel: 25,
+      completedLevels: [1, 2, 3],
+      levelStars: { '1': 3, '2': 3 },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(batch.commit());
+
+    // Capability-keyed /accountProfiles collection must never be listable
+    await assertFails(dbUnauth().collection('accountProfiles').limit(5).get());
+    await assertFails(dbA().collection('accountProfiles').limit(5).get());
+  });
+
+  it('allows zeroed creation, identity-only updates, and rejects immutable-field or non-match stat tampering', async () => {
+    await seedZeroedAccountProfile();
+
+    // Identity-only update succeeds
+    await assertSucceeds(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        username: 'HeroRenamed',
+        avatarId: 'meena',
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Modifying immutable identity fields (uid, usernameLower) fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        uid: 'fs_' + 'c'.repeat(24),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        usernameLower: 'otherhandle',
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Modifying unlockedLevel, stars, or completedLevels without playing (+1 matchesPlayed) fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        unlockedLevel: 2,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        levelStars: { '1': 3 },
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        completedLevels: [1],
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Bulk stat jump (> +1) fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 10,
+        matchesWon: 10,
+        unlockedLevel: 25,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('allows a single +1 verified match progression update and blocks decrements, >+1 jumps, and invalid stars/levels', async () => {
+    await seedZeroedAccountProfile();
+
+    // Single legitimate +1 match win update succeeds
+    await assertSucceeds(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 1,
+        matchesWon: 1,
+        timesAsSeeker: 1,
+        currentWinStreak: 1,
+        bestWinStreak: 1,
+        unlockedLevel: 2,
+        completedLevels: [1],
+        levelStars: { '1': 3 },
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Decrementing matchesPlayed or wins fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 0,
+        matchesWon: 0,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Jumping unlockedLevel by +2 in a single match fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 2,
+        matchesWon: 2,
+        currentWinStreak: 2,
+        bestWinStreak: 2,
+        unlockedLevel: 4,
+        completedLevels: [1, 2],
+        levelStars: { '1': 3, '2': 3 },
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Invalid star rating (> 3) or out-of-range level (> 30) fails
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 2,
+        matchesWon: 2,
+        currentWinStreak: 2,
+        bestWinStreak: 2,
+        unlockedLevel: 3,
+        completedLevels: [1, 2],
+        levelStars: { '1': 3, '2': 4 },
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`).update({
+        matchesPlayed: 2,
+        matchesWon: 2,
+        currentWinStreak: 2,
+        bestWinStreak: 2,
+        unlockedLevel: 3,
+        completedLevels: [1, 31],
+        levelStars: { '1': 3, '2': 2 },
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+});
+
+
 

@@ -21,9 +21,16 @@ import {
   PlayerStatsProfile,
   PROFILE_USERNAME_MAX_LENGTH,
 } from '../game/playerProfile';
+import {
+  computePubgRankInfo,
+  computeRpLevelInfo,
+  MAX_RP_LEVEL,
+  RankAndMissionsState,
+} from '../game/rankAndMissions';
 import { AccountAuthForm } from './AccountAuthForm';
 import { PerformanceRadarChart } from './PerformanceRadarChart';
 import { PROFILE_AVATAR_OPTIONS, ProfileAvatar } from './ProfileAvatar';
+import { RankEmblem } from './RankEmblem';
 
 export type ProfileSyncState = 'offline' | 'syncing' | 'synced' | 'error';
 
@@ -41,6 +48,8 @@ interface PlayerProfilePanelProps {
   onSignInGoogleRedirect?: () => void;
   onSignOutGoogle: () => void;
   onManualSync: () => void;
+  rankAndMissions?: RankAndMissionsState;
+  onOpenRankAndMissions?: () => void;
 }
 
 export function PlayerProfilePanel({
@@ -57,6 +66,8 @@ export function PlayerProfilePanel({
   onSignInGoogleRedirect,
   onSignOutGoogle,
   onManualSync,
+  rankAndMissions,
+  onOpenRankAndMissions,
 }: PlayerProfilePanelProps) {
   const hasCloudAccount = Boolean(firebaseUser || firestoreAccount);
   const [draftName, setDraftName] = useState(profile.username);
@@ -66,9 +77,17 @@ export function PlayerProfilePanel({
     setDraftName(profile.username);
   }, [profile.username]);
 
-  const totalEarnedStars = getTotalEarnedStars(profile);
+  const mapEarnedStars = getTotalEarnedStars(profile);
+  const bonusStars = rankAndMissions?.bonusStars ?? 0;
+  const totalEarnedStars = mapEarnedStars + bonusStars;
   const maxStars = TOTAL_LEVELS * 3;
   const completedCount = profile.completedLevels.length;
+  const rankInfo = rankAndMissions
+    ? computePubgRankInfo(rankAndMissions.rankPoints)
+    : null;
+  const rpInfo = rankAndMissions
+    ? computeRpLevelInfo(rankAndMissions.rpTotal)
+    : null;
   const winRate =
     profile.matchesPlayed > 0
       ? Math.round((profile.matchesWon / profile.matchesPlayed) * 100)
@@ -280,6 +299,48 @@ export function PlayerProfilePanel({
         )}
       </div>
 
+      {/* 2b. PUBG Competitive Rank & RP Summary */}
+      {rankAndMissions && rankInfo && rpInfo && (
+        <div className="rounded-xl border border-amber-300/30 bg-[#150e0a]/92 p-2.5 sm:p-3">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <RankEmblem
+                tierId={rankInfo.tier.id}
+                division={rankInfo.division}
+                size="md"
+              />
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold text-amber-200/75">
+                  Season {rankAndMissions.seasonNumber} Rank &amp; RP
+                </div>
+                <div className={`text-sm font-extrabold leading-tight truncate ${rankInfo.tier.textClass}`}>
+                  {rankInfo.label}
+                </div>
+                <div className="text-[10.5px] text-amber-100/75 tabular-nums">
+                  {rankInfo.points} pts · RP {rpInfo.level}/{MAX_RP_LEVEL}
+                  {bonusStars > 0 ? ` · +${bonusStars} ★ bonus` : ''}
+                </div>
+                {rankAndMissions.equippedTitle && (
+                  <div className="text-[10px] font-semibold text-amber-300/90 truncate">
+                    Title: {rankAndMissions.equippedTitle}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {onOpenRankAndMissions && (
+              <button
+                type="button"
+                onClick={onOpenRankAndMissions}
+                className="inline-flex items-center justify-center min-h-[36px] rounded-lg border border-amber-300/40 bg-[#261910] hover:bg-[#352215] px-2.5 py-1 text-[11px] font-bold text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View Rank
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3. Player Statistics Summary */}
       <div className="rounded-xl border border-amber-100/15 bg-[#150e0a]/90 p-2.5 sm:p-3">
         <div className="flex items-center justify-between mb-2">
@@ -376,10 +437,16 @@ export function PlayerProfilePanel({
             </span>
             <span className="inline-flex items-center gap-0.5 text-amber-300 font-bold">
               <Star className="w-3 h-3 fill-amber-300" aria-hidden="true" />
-              {totalEarnedStars}/{maxStars}
+              {mapEarnedStars}/{maxStars}
+              {bonusStars > 0 ? ` (+${bonusStars})` : ''}
             </span>
           </div>
         </div>
+        {bonusStars > 0 && (
+          <div className="mb-2 text-[10px] text-amber-200/75 tabular-nums">
+            Total Stars: {totalEarnedStars} ({mapEarnedStars} from maps + {bonusStars} from Daily Missions &amp; RP)
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-1.5">
           {LEVEL_CONFIGS.map((lvl) => {

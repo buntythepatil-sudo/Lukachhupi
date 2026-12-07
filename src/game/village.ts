@@ -10,6 +10,8 @@ import {
   InteractiveDoor,
   LevelSpawnPoints,
   MapVehicleSpot,
+  MovingTrainHazard,
+  RotatingPlatformZone,
   SeatSpot,
   TempleBellInteractive,
   VillageColliders,
@@ -46,6 +48,8 @@ export interface VillageBuildResult {
   seats?: SeatSpot[];
   vehicles?: MapVehicleSpot[];
   escalators?: EscalatorZone[];
+  trainHazards?: MovingTrainHazard[];
+  rotatingPlatforms?: RotatingPlatformZone[];
   interactiveDoors?: InteractiveDoor[];
   animate?: (elapsed: number, dt: number) => void;
 }

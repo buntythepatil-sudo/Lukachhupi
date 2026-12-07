@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "gully-chhupan-chhupai-1995",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Gully Chhupan Chhupai 1995 — 3D Indian village hide-and-seek game with 25 levels, real-time multiplayer, and Firebase progression.",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,7 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore \"npx vitest run firestore.rules.test.ts\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-gully-1995 \"FIREBASE_PROJECT_ID=demo-gully-1995 npx vitest run firestore.rules.test.ts\""
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

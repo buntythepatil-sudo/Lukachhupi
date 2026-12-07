@@ -141,6 +141,13 @@ function createNpcReactionBubbleSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
+export type FunnyNpcActivity = 'dance' | 'selfie' | 'laugh' | 'slip' | 'wave' | 'talk';
+
+export type NpcFunnySoundCallback = (
+  kind: 'laugh' | 'selfie_flash' | 'slip' | 'wave' | 'dance' | 'dog_tail' | 'goat_munch',
+  distance: number,
+) => void;
+
 interface WalkerNpc {
   kind: 'walker' | 'cyclist';
   rig: VillagerRig;
@@ -154,6 +161,11 @@ interface WalkerNpc {
   currentSpeed: number;
   pauseTimer: number;
   pauseCooldown: number;
+  funnyActivity: FunnyNpcActivity | null;
+  funnyDuration: number;
+  lastFunnyActivity: FunnyNpcActivity | null;
+  funnySeed: number;
+  funnySoundPlayed: boolean;
   radius: number;
   minQuality: QualityTier;
   lodOffset: number;
@@ -167,6 +179,13 @@ interface StationaryNpc {
   x: number;
   z: number;
   rotY: number;
+  funnyActivity: FunnyNpcActivity | null;
+  funnyTimer: number;
+  funnyDuration: number;
+  funnyCooldown: number;
+  lastFunnyActivity: FunnyNpcActivity | null;
+  funnySeed: number;
+  canDoFunny: boolean;
   minQuality: QualityTier;
   lodOffset: number;
   accumDt: number;
@@ -2117,6 +2136,386 @@ function getBlueprintForLevel(levelId: number): MapNpcBlueprint {
         ],
       };
 
+    // LEVEL 26: Eiffel Tower – Paris (Tourists, café patrons, strolling locals & park pets)
+    case 26:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.24,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: 4 },
+              { x: 12, z: 4 },
+              { x: 12, z: -22 },
+              { x: -12, z: -22 },
+            ],
+          },
+          {
+            archetype: 'woman',
+            prop: 'basket',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -16, z: 12 },
+              { x: 16, z: 12 },
+              { x: 16, z: 34 },
+              { x: -16, z: 34 },
+            ],
+          },
+          {
+            archetype: 'man',
+            speed: 1.26,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -24, z: -28 },
+              { x: 24, z: -28 },
+              { x: 24, z: -6 },
+              { x: -24, z: -6 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          {
+            sellerX: -19.2,
+            sellerZ: 10.2,
+            sellerRotY: Math.PI / 2,
+            buyerX: -17.4,
+            buyerZ: 10.2,
+            buyerRotY: -Math.PI / 2,
+            buyerArchetype: 'tourist',
+            minQuality: 'low',
+          },
+          {
+            sellerX: 19.2,
+            sellerZ: 10.2,
+            sellerRotY: -Math.PI / 2,
+            buyerX: 17.4,
+            buyerZ: 10.2,
+            buyerRotY: Math.PI / 2,
+            buyerArchetype: 'woman',
+            minQuality: 'medium',
+          },
+        ],
+        chatGroups: [
+          { x: -6, z: 16, archetypes: ['tourist', 'woman'], minQuality: 'low' },
+          { x: 6, z: -24, archetypes: ['man', 'student'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'dog', x: -10, z: 28, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: 10, z: 28, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: -12, z: -24, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+          { species: 'cat', x: 12, z: -24, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 27: Sydney Opera House – Australia (Harbour tourists, café guests & coastal pets)
+    case 27:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.24,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: 2 },
+              { x: 12, z: 2 },
+              { x: 12, z: 20 },
+              { x: -12, z: 20 },
+            ],
+          },
+          {
+            archetype: 'beachgoer',
+            prop: 'basket',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -24, z: -28 },
+              { x: 24, z: -28 },
+              { x: 24, z: -5 },
+              { x: -24, z: -5 },
+            ],
+          },
+          {
+            archetype: 'woman',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -15, z: 10 },
+              { x: 15, z: 10 },
+              { x: 15, z: 34 },
+              { x: -15, z: 34 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          {
+            sellerX: 19.2,
+            sellerZ: 8.2,
+            sellerRotY: -Math.PI / 2,
+            buyerX: 17.4,
+            buyerZ: 8.2,
+            buyerRotY: Math.PI / 2,
+            buyerArchetype: 'tourist',
+            minQuality: 'low',
+          },
+          {
+            sellerX: -19.2,
+            sellerZ: 8.2,
+            sellerRotY: Math.PI / 2,
+            buyerX: -17.4,
+            buyerZ: 8.2,
+            buyerRotY: -Math.PI / 2,
+            buyerArchetype: 'beachgoer',
+            minQuality: 'medium',
+          },
+        ],
+        chatGroups: [
+          { x: -6, z: 14, archetypes: ['tourist', 'beachgoer'], minQuality: 'low' },
+          { x: 8, z: -26, archetypes: ['man', 'woman'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'dog', x: -10, z: 30, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: 10, z: 30, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: -14, z: -26, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+          { species: 'cat', x: 14, z: -26, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 28: Burj Khalifa – Dubai (Downtown boulevard tourists, fountain viewers & pets)
+    case 28:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.26,
+            minQuality: 'low',
+            waypoints: [
+              { x: -14, z: 2 },
+              { x: 14, z: 2 },
+              { x: 14, z: -28 },
+              { x: -14, z: -28 },
+            ],
+          },
+          {
+            archetype: 'woman',
+            prop: 'basket',
+            speed: 1.24,
+            minQuality: 'low',
+            waypoints: [
+              { x: -21, z: 2 },
+              { x: -21, z: 22 },
+              { x: 0, z: 22 },
+              { x: 0, z: 2 },
+            ],
+          },
+          {
+            archetype: 'man',
+            speed: 1.26,
+            minQuality: 'medium',
+            waypoints: [
+              { x: 21, z: 2 },
+              { x: 21, z: 22 },
+              { x: 0, z: 22 },
+              { x: 0, z: 2 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          {
+            sellerX: -22.2,
+            sellerZ: 10.2,
+            sellerRotY: Math.PI / 2,
+            buyerX: -20.4,
+            buyerZ: 10.2,
+            buyerRotY: -Math.PI / 2,
+            buyerArchetype: 'tourist',
+            minQuality: 'low',
+          },
+          {
+            sellerX: 22.2,
+            sellerZ: 10.2,
+            sellerRotY: -Math.PI / 2,
+            buyerX: 20.4,
+            buyerZ: 10.2,
+            buyerRotY: Math.PI / 2,
+            buyerArchetype: 'woman',
+            minQuality: 'medium',
+          },
+        ],
+        chatGroups: [
+          { x: -2.2, z: 18, archetypes: ['tourist', 'woman'], minQuality: 'low' },
+          { x: 8, z: -28, archetypes: ['man', 'student'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'cat', x: -10, z: 36, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: 10, z: 36, roamRadius: 5, minQuality: 'low' },
+          { species: 'cat', x: -14, z: -28, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+          { species: 'dog', x: 14, z: -28, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 29: Venice Grand Canal – Italy (Piazza tourists, canal café pairs & Venetian cats/dogs)
+    case 29:
+      return {
+        walkers: [
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.24,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: -11 },
+              { x: 12, z: -11 },
+              { x: 12, z: 12 },
+              { x: -12, z: 12 },
+            ],
+          },
+          {
+            archetype: 'woman',
+            prop: 'basket',
+            speed: 1.22,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: -29 },
+              { x: 12, z: -29 },
+              { x: 24, z: -29 },
+              { x: -12, z: -29 },
+            ],
+          },
+          {
+            archetype: 'man',
+            speed: 1.25,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -10, z: 22 },
+              { x: 10, z: 22 },
+              { x: 10, z: 35 },
+              { x: -10, z: 35 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          {
+            sellerX: -12.8,
+            sellerZ: 4.0,
+            sellerRotY: Math.PI / 2,
+            buyerX: -11.0,
+            buyerZ: 4.0,
+            buyerRotY: -Math.PI / 2,
+            buyerArchetype: 'tourist',
+            minQuality: 'low',
+          },
+          {
+            sellerX: 14.2,
+            sellerZ: 12.0,
+            sellerRotY: -Math.PI / 2,
+            buyerX: 12.4,
+            buyerZ: 12.0,
+            buyerRotY: Math.PI / 2,
+            buyerArchetype: 'woman',
+            minQuality: 'medium',
+          },
+        ],
+        chatGroups: [
+          { x: -4.5, z: 20, archetypes: ['tourist', 'woman'], minQuality: 'low' },
+          { x: 10, z: -29, archetypes: ['man', 'student'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'cat', x: -10, z: 35, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: 10, z: 35, roamRadius: 4.8, minQuality: 'low' },
+          { species: 'cat', x: -12, z: -29, roamRadius: 4.2, initialState: 'walk', minQuality: 'low' },
+          { species: 'dog', x: 12, z: -29, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
+    // LEVEL 30: Shibuya Crossing – Tokyo (Scramble pedestrians, Hachiko visitors & Tokyo shiba/cats)
+    case 30:
+      return {
+        walkers: [
+          {
+            archetype: 'student',
+            prop: 'jhola',
+            speed: 1.32,
+            minQuality: 'low',
+            waypoints: [
+              { x: -10, z: -4 },
+              { x: 10, z: 12 },
+              { x: -10, z: 12 },
+              { x: 10, z: -4 },
+            ],
+          },
+          {
+            archetype: 'tourist',
+            prop: 'jhola',
+            speed: 1.26,
+            minQuality: 'low',
+            waypoints: [
+              { x: -12, z: -24 },
+              { x: 12, z: -24 },
+              { x: 12, z: -6 },
+              { x: -12, z: -6 },
+            ],
+          },
+          {
+            archetype: 'woman',
+            speed: 1.28,
+            minQuality: 'medium',
+            waypoints: [
+              { x: -12, z: 16 },
+              { x: 12, z: 16 },
+              { x: 12, z: 34 },
+              { x: -12, z: 34 },
+            ],
+          },
+        ],
+        cyclists: [],
+        charpaiSitters: [],
+        marketPairs: [
+          {
+            sellerX: -17.8,
+            sellerZ: 4.0,
+            sellerRotY: Math.PI / 2,
+            buyerX: -16.0,
+            buyerZ: 4.0,
+            buyerRotY: -Math.PI / 2,
+            buyerArchetype: 'student',
+            minQuality: 'low',
+          },
+          {
+            sellerX: 17.8,
+            sellerZ: 4.0,
+            sellerRotY: -Math.PI / 2,
+            buyerX: 16.0,
+            buyerZ: 4.0,
+            buyerRotY: Math.PI / 2,
+            buyerArchetype: 'tourist',
+            minQuality: 'medium',
+          },
+        ],
+        chatGroups: [
+          { x: -4.2, z: 19.5, archetypes: ['student', 'tourist'], minQuality: 'low' },
+          { x: 6.0, z: -24.0, archetypes: ['woman', 'man'], minQuality: 'low' },
+        ],
+        animals: [
+          { species: 'dog', x: -8, z: 34, roamRadius: 4.5, minQuality: 'low' },
+          { species: 'cat', x: 8, z: 34, roamRadius: 4.5, initialState: 'groom', minQuality: 'low' },
+          { species: 'dog', x: -12, z: -24, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+          { species: 'cat', x: 12, z: -24, roamRadius: 4.5, initialState: 'walk', minQuality: 'low' },
+        ],
+      };
+
     // LEVEL 8: Festival Village (Diwali & Mela)
     case 8:
     default:
@@ -2561,7 +2960,12 @@ export class VillageNpcSystem {
         baseSpeed: w.speed,
         currentSpeed: w.speed,
         pauseTimer: 0,
-        pauseCooldown: 5 + (seed % 6),
+        pauseCooldown: 4.5 + ((seed * 3) % 7),
+        funnyActivity: null,
+        funnyDuration: 0,
+        lastFunnyActivity: null,
+        funnySeed: seed * 13 + lodCounter * 7 + this.levelId * 29,
+        funnySoundPlayed: false,
         radius: 0.45,
         minQuality: w.minQuality,
         lodOffset: lodCounter++,
@@ -2608,6 +3012,11 @@ export class VillageNpcSystem {
         currentSpeed: c.speed,
         pauseTimer: 0,
         pauseCooldown: 999,
+        funnyActivity: null,
+        funnyDuration: 0,
+        lastFunnyActivity: null,
+        funnySeed: seed * 11,
+        funnySoundPlayed: false,
         radius: 0.65,
         minQuality: c.minQuality,
         lodOffset: lodCounter++,
@@ -2668,6 +3077,13 @@ export class VillageNpcSystem {
           x: wx,
           z: wz,
           rotY: seatFaceRot,
+          funnyActivity: null,
+          funnyTimer: 0,
+          funnyDuration: 0,
+          funnyCooldown: 6 + ((seed * 5) % 10),
+          lastFunnyActivity: null,
+          funnySeed: seed * 17 + lodCounter * 11,
+          canDoFunny: false, // Charpai sitters stay seated comfortably
           minQuality: ch.minQuality,
           lodOffset: lodCounter++,
           accumDt: 0,
@@ -2765,6 +3181,13 @@ export class VillageNpcSystem {
         x: sPos.x,
         z: sPos.z,
         rotY: sellerFace,
+        funnyActivity: null,
+        funnyTimer: 0,
+        funnyDuration: 0,
+        funnyCooldown: 7 + ((seed * 3) % 9),
+        lastFunnyActivity: null,
+        funnySeed: seed * 19 + lodCounter * 5,
+        canDoFunny: true,
         minQuality: mp.minQuality,
         lodOffset: lodCounter++,
         accumDt: 0,
@@ -2795,6 +3218,13 @@ export class VillageNpcSystem {
         x: bPos.x,
         z: bPos.z,
         rotY: buyerFace,
+        funnyActivity: null,
+        funnyTimer: 0,
+        funnyDuration: 0,
+        funnyCooldown: 5.5 + ((seed * 7) % 10),
+        lastFunnyActivity: null,
+        funnySeed: seed * 23 + lodCounter * 3,
+        canDoFunny: true,
         minQuality: mp.minQuality,
         lodOffset: lodCounter++,
         accumDt: 0,
@@ -2834,6 +3264,13 @@ export class VillageNpcSystem {
           x: px,
           z: pz,
           rotY,
+          funnyActivity: null,
+          funnyTimer: 0,
+          funnyDuration: 0,
+          funnyCooldown: 4.5 + ((seed * 5) % 8),
+          lastFunnyActivity: null,
+          funnySeed: seed * 29 + lodCounter * 7,
+          canDoFunny: true,
           minQuality: cg.minQuality,
           lodOffset: lodCounter++,
           accumDt: 0,
@@ -2873,6 +3310,13 @@ export class VillageNpcSystem {
             x: t.x,
             z: t.z,
             rotY: t.rotY,
+            funnyActivity: null,
+            funnyTimer: 0,
+            funnyDuration: 0,
+            funnyCooldown: 999,
+            lastFunnyActivity: null,
+            funnySeed: seed,
+            canDoFunny: false,
             minQuality: t.minQuality,
             lodOffset: lodCounter++,
             accumDt: 0,
@@ -2905,6 +3349,13 @@ export class VillageNpcSystem {
             x: st.x,
             z: st.z,
             rotY: st.rotY,
+            funnyActivity: null,
+            funnyTimer: 0,
+            funnyDuration: 0,
+            funnyCooldown: 999,
+            lastFunnyActivity: null,
+            funnySeed: seed,
+            canDoFunny: false,
             minQuality: st.minQuality,
             lodOffset: lodCounter++,
             accumDt: 0,
@@ -3373,15 +3824,84 @@ export class VillageNpcSystem {
     }
   }
 
+  private pickNextFunnyActivity(
+    seed: number,
+    step: number,
+    last: FunnyNpcActivity | null,
+    allowSlip: boolean,
+  ): FunnyNpcActivity {
+    // Location-flavored weighted pool (wedding loves dancing, landmarks/malls love selfies!)
+    const basePool: FunnyNpcActivity[] =
+      this.levelId === 21
+        ? ['dance', 'dance', 'laugh', 'selfie', 'wave', 'talk']
+        : this.levelId === 16 ||
+            this.levelId === 18 ||
+            this.levelId === 23 ||
+            this.levelId === 24 ||
+            this.levelId === 26 ||
+            this.levelId === 27 ||
+            this.levelId === 28 ||
+            this.levelId === 29 ||
+            this.levelId === 30
+          ? ['selfie', 'selfie', 'wave', 'laugh', 'dance', 'talk']
+          : this.levelId === 25
+            ? ['dance', 'wave', 'selfie', 'laugh', 'dance', 'talk']
+            : ['laugh', 'wave', 'selfie', 'dance', 'talk'];
+    if (allowSlip) {
+      basePool.push('slip');
+    }
+    const idx = detAnimalRoll(seed, step, basePool.length);
+    let chosen = basePool[idx];
+    if (chosen === last) {
+      chosen = basePool[(idx + 1) % basePool.length];
+    }
+    return chosen;
+  }
+
+  private showFunnyReactionBubble(
+    entry: SlappableHumanEntry,
+    activity: FunnyNpcActivity,
+  ): void {
+    // Keep Android UI clean: only pop occasional comic speech bubbles on medium/high or nearby
+    if (this.quality === 'low') return;
+    const text =
+      activity === 'laugh'
+        ? 'Hahaha!'
+        : activity === 'selfie'
+          ? 'Cheese!'
+          : activity === 'slip'
+            ? 'Whoa!'
+            : activity === 'dance'
+              ? 'Balle!'
+              : activity === 'wave'
+                ? 'Namaste!'
+                : 'Arre Wah!';
+    if (entry.bubbleSprite) {
+      entry.rig.root.remove(entry.bubbleSprite);
+      const oldMat = entry.bubbleSprite.material as THREE.SpriteMaterial;
+      oldMat.map?.dispose();
+      oldMat.dispose();
+    }
+    const sprite = createNpcReactionBubbleSprite(text);
+    sprite.position.set(0, 2.02, 0);
+    entry.rig.root.add(sprite);
+    entry.bubbleSprite = sprite;
+    entry.bubbleTimer = 1.6;
+  }
+
   /**
    * Advances all ambient villagers, children, cricket play, and animals.
    * Zero per-frame heap allocations; distance-based LOD keeps Android smooth.
+   * When `playerIsHiding` is true, NPCs & animals strictly ignore `playerPos`
+   * so hidden players are NEVER revealed to seekers!
    */
   public update(
     dt: number,
     cameraPos: THREE.Vector3,
     playerPos?: THREE.Vector3 | null,
     onAnimalSound?: AnimalSoundCallback,
+    onFunnySound?: NpcFunnySoundCallback,
+    playerIsHiding = false,
   ): void {
     const safeDt = Math.min(dt, 0.05);
     this.frameCounter++;
@@ -3393,9 +3913,11 @@ export class VillageNpcSystem {
     const midSq = this.quality === 'low' ? 38 * 38 : 48 * 48;
     const cullSq = this.quality === 'low' ? 48 * 48 : 64 * 64;
 
-    const hasPlayer = Boolean(playerPos);
-    const px = playerPos ? playerPos.x : 9999;
-    const pz = playerPos ? playerPos.z : 9999;
+    // Strict hide-and-seek fairness: never react to or look at crouching/hiding players!
+    const hasPlayer = Boolean(playerPos) && !playerIsHiding;
+    const px = hasPlayer && playerPos ? playerPos.x : 9999;
+    const pz = hasPlayer && playerPos ? playerPos.z : 9999;
+    const funnyStepBucket = Math.floor(this.simTime * 0.4);
 
     // 1. Update walking villagers & cycling children
     for (let i = 0; i < this.walkers.length; i++) {
@@ -3423,18 +3945,66 @@ export class VillageNpcSystem {
         continue;
       }
 
-      // Brief natural walking pauses to look around (walkers only, not cyclists)
+      // Independent, varied funny pauses (dancing, selfies, laughing, slipping harmlessly, waving, talking!)
       if (w.kind === 'walker') {
         if (w.pauseTimer > 0) {
           w.pauseTimer -= stepDt;
           w.currentSpeed = THREE.MathUtils.damp(w.currentSpeed, 0, 7, stepDt);
-          w.rig.updatePose('idle', stepDt, w.currentSpeed);
+          const act = w.funnyActivity;
+          if (act) {
+            const elapsedAct = Math.max(0, w.funnyDuration - w.pauseTimer);
+            const prog = w.funnyDuration > 0.05 ? Math.min(1, elapsedAct / w.funnyDuration) : 0;
+            w.rig.updatePose(act, stepDt, 0, prog);
+            if (
+              !w.funnySoundPlayed &&
+              onFunnySound &&
+              dCamSq < 22 * 22 &&
+              (act !== 'selfie' || prog >= 0.45)
+            ) {
+              w.funnySoundPlayed = true;
+              const cueKind =
+                act === 'selfie'
+                  ? 'selfie_flash'
+                  : act === 'slip'
+                    ? 'slip'
+                    : act === 'laugh'
+                      ? 'laugh'
+                      : act === 'dance'
+                        ? 'dance'
+                        : 'wave';
+              onFunnySound(cueKind, Math.sqrt(dCamSq));
+            }
+          } else {
+            w.rig.updatePose('idle', stepDt, w.currentSpeed);
+          }
+          if (w.pauseTimer <= 0) {
+            w.funnyActivity = null;
+          }
           continue;
         }
         w.pauseCooldown -= stepDt;
         if (w.pauseCooldown <= 0) {
-          w.pauseTimer = 1.6 + ((i * 7 + this.frameCounter) % 3);
-          w.pauseCooldown = 10 + ((i * 5) % 8);
+          const nextAct = this.pickNextFunnyActivity(
+            w.funnySeed,
+            funnyStepBucket + i * 5,
+            w.lastFunnyActivity,
+            true,
+          );
+          const dur =
+            nextAct === 'slip'
+              ? 1.75
+              : nextAct === 'dance'
+                ? 3.2 + (detAnimalRoll(w.funnySeed, funnyStepBucket, 3) * 0.5)
+                : 2.3 + (detAnimalRoll(w.funnySeed, funnyStepBucket + 1, 3) * 0.55);
+          w.funnyActivity = nextAct;
+          w.lastFunnyActivity = nextAct;
+          w.funnyDuration = dur;
+          w.pauseTimer = dur;
+          w.funnySoundPlayed = false;
+          w.pauseCooldown = 8.5 + detAnimalRoll(w.funnySeed, funnyStepBucket + 2, 10) * 1.1;
+          if (dCamSq < 18 * 18 && detAnimalRoll(w.funnySeed, funnyStepBucket + 4, 3) === 0) {
+            this.showFunnyReactionBubble(w.slapState, nextAct);
+          }
           continue;
         }
       }
@@ -3599,7 +4169,53 @@ export class VillageNpcSystem {
             stepDt,
           );
         }
-        s.rig.updatePose(s.mode, stepDt, 0);
+        let activeMode: VillagerAnimMode = s.mode;
+        let activeProg = 0;
+        if (s.canDoFunny) {
+          if (s.funnyTimer > 0 && s.funnyActivity) {
+            s.funnyTimer -= stepDt;
+            activeMode = s.funnyActivity;
+            activeProg =
+              s.funnyDuration > 0.05
+                ? Math.min(1, Math.max(0, 1 - s.funnyTimer / s.funnyDuration))
+                : 0;
+            if (s.funnyTimer <= 0) {
+              s.funnyActivity = null;
+            }
+          } else {
+            s.funnyCooldown -= stepDt;
+            if (s.funnyCooldown <= 0) {
+              const nextAct = this.pickNextFunnyActivity(
+                s.funnySeed,
+                funnyStepBucket + i * 7,
+                s.lastFunnyActivity,
+                false,
+              );
+              const dur = 2.6 + detAnimalRoll(s.funnySeed, funnyStepBucket + 3, 4) * 0.55;
+              s.funnyActivity = nextAct;
+              s.lastFunnyActivity = nextAct;
+              s.funnyDuration = dur;
+              s.funnyTimer = dur;
+              s.funnyCooldown = 9.0 + detAnimalRoll(s.funnySeed, funnyStepBucket + 5, 10) * 1.15;
+              activeMode = nextAct;
+              if (onFunnySound && dCamSq < 20 * 20) {
+                const cue =
+                  nextAct === 'selfie'
+                    ? 'selfie_flash'
+                    : nextAct === 'laugh'
+                      ? 'laugh'
+                      : nextAct === 'dance'
+                        ? 'dance'
+                        : 'wave';
+                onFunnySound(cue, Math.sqrt(dCamSq));
+              }
+              if (dCamSq < 16 * 16 && detAnimalRoll(s.funnySeed, funnyStepBucket + 6, 4) === 0) {
+                this.showFunnyReactionBubble(s.slapState, nextAct);
+              }
+            }
+          }
+        }
+        s.rig.updatePose(activeMode, stepDt, 0, activeProg);
       }
     }
 
@@ -4032,21 +4648,51 @@ export class VillageNpcSystem {
 
       an.stateTimer -= stepDt;
       if (an.stateTimer <= 0) {
-        // Deterministic species-authentic behavioral cycling (consistent across multiplayer with zero network cost)
-        const roll = detAnimalRoll(an.seed, simStepBucket + i * 3, 6);
+        // Deterministic species-authentic behavioral cycling (including funny dog tail-chase & goat plant-eating!)
+        const roll = detAnimalRoll(an.seed, simStepBucket + i * 3, 7);
         if (an.state === 'walk' || an.state === 'scurry') {
           if (an.species === 'dog') {
-            an.state = roll === 0 ? 'rest' : roll <= 2 ? 'sniff' : 'idle';
-            an.stateTimer = an.state === 'rest' ? 6.5 + (an.seed % 4) : 3.4 + ((an.seed * 3) % 4);
+            an.state =
+              roll === 0
+                ? 'rest'
+                : roll >= 1 && roll <= 3
+                  ? 'chase_tail'
+                  : roll <= 5
+                    ? 'sniff'
+                    : 'idle';
+            an.stateTimer =
+              an.state === 'rest'
+                ? 6.5 + (an.seed % 4)
+                : an.state === 'chase_tail'
+                  ? 2.8 + (an.seed % 3) * 0.55
+                  : 3.4 + ((an.seed * 3) % 4);
+            if (an.state === 'chase_tail' && onFunnySound && listenerDistSq < 22 * 22) {
+              onFunnySound('dog_tail', Math.sqrt(listenerDistSq));
+            }
           } else if (an.species === 'cat') {
-            an.state = roll === 0 ? 'rest' : roll <= 2 ? 'groom' : 'idle';
+            an.state = roll === 0 ? 'rest' : roll <= 3 ? 'groom' : 'idle';
             an.stateTimer = an.state === 'rest' ? 7.0 + (an.seed % 4) : 4.0 + ((an.seed * 2) % 4);
           } else if (an.species === 'chicken') {
-            an.state = roll === 0 ? 'rest' : roll === 1 ? 'idle' : 'peck';
-            an.stateTimer = an.state === 'peck' ? 3.8 + (an.seed % 4) : 3.2 + (an.seed % 3);
+            an.state = roll === 0 ? 'rest' : roll === 1 ? 'idle' : roll === 2 ? 'scurry' : 'peck';
+            an.stateTimer =
+              an.state === 'scurry'
+                ? 2.2 + (an.seed % 2) * 0.6
+                : an.state === 'peck'
+                  ? 3.8 + (an.seed % 4)
+                  : 3.2 + (an.seed % 3);
           } else if (an.species === 'goat') {
-            an.state = roll === 0 ? 'idle' : roll === 1 && !onGrassOrFarm ? 'rest' : 'graze';
+            an.state =
+              roll === 0
+                ? 'idle'
+                : roll === 1 && !onGrassOrFarm
+                  ? 'rest'
+                  : roll >= 4
+                    ? 'eat_plant'
+                    : 'graze';
             an.stateTimer = (onGrassOrFarm ? 5.6 : 4.2) + ((an.seed * 3) % 5);
+            if (an.state === 'eat_plant' && onFunnySound && listenerDistSq < 18 * 18) {
+              onFunnySound('goat_munch', Math.sqrt(listenerDistSq));
+            }
           } else {
             // Cows & buffaloes graze longer when on real grass/farm patches!
             an.state =
@@ -4157,19 +4803,39 @@ export class VillageNpcSystem {
 
         if (!isFleeingPlayer && distSq < 1.1 * 1.1) {
           an.wpIndex = (an.wpIndex + 1) % an.waypoints.length;
-          an.state =
-            an.species === 'dog'
-              ? (an.seed + simStepBucket) % 2 === 0
-                ? 'sniff'
-                : 'idle'
-              : an.species === 'cat'
-                ? (an.seed + simStepBucket) % 2 === 0
+          const arriveRoll = detAnimalRoll(an.seed, simStepBucket + i * 5 + an.wpIndex, 6);
+          if (an.species === 'dog') {
+            an.state =
+              arriveRoll <= 1
+                ? 'chase_tail'
+                : arriveRoll <= 3
+                  ? 'sniff'
+                  : 'idle';
+            an.stateTimer =
+              an.state === 'chase_tail'
+                ? 2.8 + (an.seed % 3) * 0.55
+                : 3.8 + (an.seed % 4);
+            if (an.state === 'chase_tail' && onFunnySound && listenerDistSq < 22 * 22) {
+              onFunnySound('dog_tail', Math.sqrt(listenerDistSq));
+            }
+          } else if (an.species === 'goat') {
+            an.state = arriveRoll <= 2 ? 'eat_plant' : 'graze';
+            an.stateTimer = 4.2 + (an.seed % 4);
+            if (an.state === 'eat_plant' && onFunnySound && listenerDistSq < 18 * 18) {
+              onFunnySound('goat_munch', Math.sqrt(listenerDistSq));
+            }
+          } else if (an.species === 'chicken') {
+            an.state = arriveRoll === 0 ? 'scurry' : 'peck';
+            an.stateTimer = an.state === 'scurry' ? 2.2 + (an.seed % 2) * 0.6 : 3.6 + (an.seed % 4);
+          } else {
+            an.state =
+              an.species === 'cat'
+                ? arriveRoll % 2 === 0
                   ? 'groom'
                   : 'idle'
-                : an.species === 'chicken'
-                  ? 'peck'
-                  : 'graze';
-          an.stateTimer = 4.2 + (an.seed % 4);
+                : 'graze';
+            an.stateTimer = 4.2 + (an.seed % 4);
+          }
           an.currentSpeed = 0;
           an.stuckTimer = 0;
         } else {
@@ -4315,8 +4981,13 @@ export class VillageNpcSystem {
         }
       } else {
         an.currentSpeed = THREE.MathUtils.damp(an.currentSpeed, 0, 6, stepDt);
-        // Subtle body turn toward player when dog, cat, or chicken is curiously alert
-        if (an.state === 'alert' && hasPlayer && pDistSq < 4.5 * 4.5) {
+        // Comical playful dog tail-chasing spin on the spot (stays safely inside roam area!)
+        if (an.state === 'chase_tail') {
+          an.rotY = normalizeAngle(an.rotY + stepDt * 7.2);
+          an.rig.root.rotation.y = an.rotY;
+          excited = true;
+        } else if (an.state === 'alert' && hasPlayer && pDistSq < 4.5 * 4.5) {
+          // Subtle body turn toward visible (non-hiding) player when dog, cat, or chicken is curiously alert
           const targetRot = Math.atan2(px - an.x, pz - an.z);
           an.rotY = dampAngle(an.rotY, targetRot, 3.6, stepDt);
           an.rig.root.rotation.y = an.rotY;
@@ -4327,7 +4998,7 @@ export class VillageNpcSystem {
       an.rig.updatePose(an.state, stepDt, an.currentSpeed, lookYawOffset, excited);
     }
 
-    // 5. Animate floating 3D reaction bubbles over recently slapped human NPCs
+    // 5. Animate floating 3D reaction bubbles over recently slapped or funny human NPCs
     for (let i = 0; i < this.slappableHumans.length; i++) {
       const h = this.slappableHumans[i];
       if (!h.bubbleSprite || h.bubbleTimer <= 0) continue;
@@ -4341,6 +5012,21 @@ export class VillageNpcSystem {
         mat.opacity = life < 0.25 ? life / 0.25 : 1;
       }
     }
+  }
+
+  /**
+   * Read-only snapshot of active human NPC funny states for diagnostics & tests.
+   */
+  public getFunnyActivitySnapshot(): {
+    walkerActivities: Array<FunnyNpcActivity | null>;
+    stationaryActivities: Array<FunnyNpcActivity | null>;
+    animalStates: Array<{ species: AnimalSpecies; state: AnimalAnimMode }>;
+  } {
+    return {
+      walkerActivities: this.walkers.map((w) => w.funnyActivity),
+      stationaryActivities: this.stationary.map((s) => s.funnyActivity),
+      animalStates: this.animals.map((a) => ({ species: a.species, state: a.state })),
+    };
   }
 
   /**

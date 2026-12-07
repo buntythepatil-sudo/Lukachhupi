@@ -737,11 +737,11 @@ describe('VillageAudioEngine Realistic Footsteps, Jumps & Multiplayer Spatial Au
     }
   });
 
-  it('defines distinct, valid procedural music themes for every level 1 through 25', () => {
+  it('defines distinct, valid procedural music themes for every level 1 through 30', () => {
     const titles = new Set<string>();
     const melodicSignatures = new Set<string>();
 
-    for (let levelId = 1; levelId <= 25; levelId++) {
+    for (let levelId = 1; levelId <= 30; levelId++) {
       const theme = LEVEL_MUSIC_THEMES[levelId];
       expect(theme, `theme exists for level ${levelId}`).toBeDefined();
       expect(theme.levelId).toBe(levelId);
@@ -789,6 +789,26 @@ describe('VillageAudioEngine Realistic Footsteps, Jumps & Multiplayer Spatial Au
     expect(getLevelMusicTheme(25).lead).toBe('steelpan');
     expect(getLevelMusicTheme(25).accomp).toBe('samba_bass');
 
+    expect(getLevelMusicTheme(26).lead).toBe('accordion');
+    expect(getLevelMusicTheme(26).accomp).toBe('accordion_oompah');
+    expect(getLevelMusicTheme(26).groove).toBe('bossa_lounge');
+
+    expect(getLevelMusicTheme(27).lead).toBe('epiano');
+    expect(getLevelMusicTheme(27).accomp).toBe('plucked_guitar');
+    expect(getLevelMusicTheme(27).groove).toBe('bossa_lounge');
+
+    expect(getLevelMusicTheme(28).lead).toBe('santoor');
+    expect(getLevelMusicTheme(28).accomp).toBe('synth_chords');
+    expect(getLevelMusicTheme(28).groove).toBe('tabla');
+
+    expect(getLevelMusicTheme(29).lead).toBe('accordion');
+    expect(getLevelMusicTheme(29).accomp).toBe('plucked_guitar');
+    expect(getLevelMusicTheme(29).groove).toBe('bossa_lounge');
+
+    expect(getLevelMusicTheme(30).lead).toBe('epiano');
+    expect(getLevelMusicTheme(30).accomp).toBe('synth_chords');
+    expect(getLevelMusicTheme(30).groove).toBe('jazz_swing');
+
     expect(getLevelMusicTheme(24).groove).toBe('jazz_swing');
     expect(getLevelMusicTheme(24).lead).toBe('brass');
     expect(getLevelMusicTheme(24).accomp).toBe('walking_bass');
@@ -803,7 +823,7 @@ describe('VillageAudioEngine Realistic Footsteps, Jumps & Multiplayer Spatial Au
     expect(getLevelMusicTheme(21).groove).toBe('dholak');
   });
 
-  it('synthesizes level-specific background music across all 25 levels and respects musicVolume=0', () => {
+  it('synthesizes level-specific background music across all 30 levels and respects musicVolume=0', () => {
     const { engine, ctx } = createMockedAudioEngine();
     engine.updateSettings({
       musicVolume: 0.55,
@@ -818,7 +838,7 @@ describe('VillageAudioEngine Realistic Footsteps, Jumps & Multiplayer Spatial Au
     };
 
     try {
-      for (let levelId = 1; levelId <= 25; levelId++) {
+      for (let levelId = 1; levelId <= 30; levelId++) {
         engine.setActiveLevel(levelId);
         expect(engine.getActiveMusicTheme().levelId).toBe(levelId);
 

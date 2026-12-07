@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MovingTrainCar, MovingTrainHazard, RotatingPlatformZone } from './types';
 
 /**
  * Reusable zero-GC Pixar-style 3D procedural animation system.
@@ -623,15 +624,21 @@ export class PixarAnimator {
   }
 
   /**
-   * Builds and animates a Pixar-style Merry-Go-Round Carousel with 8 bobbing painted horses!
+   * Builds and animates a Pixar-style Merry-Go-Round Carousel with 8 bobbing painted horses
+   * and returns a RotatingPlatformZone so players can climb aboard and spin with the deck!
    */
-  public addCarousel(parent: THREE.Object3D, x: number, z: number): void {
+  public addCarousel(
+    parent: THREE.Object3D,
+    x: number,
+    z: number,
+  ): RotatingPlatformZone {
     const root = new THREE.Group();
     root.position.set(x, 0, z);
     parent.add(root);
 
     const deckMat = new THREE.MeshStandardMaterial({ color: 0xf4e3c1, roughness: 0.58 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xd93b44, roughness: 0.42 });
+    const stepMat = new THREE.MeshStandardMaterial({ color: 0xead2a4, roughness: 0.64 });
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xf5c342,
       roughness: 0.25,
@@ -639,7 +646,13 @@ export class PixarAnimator {
     });
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0x26899e, roughness: 0.48 });
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(4.3, 4.5, 0.45, 20), trimMat);
+    // Lower boarding ring step (y = 0..0.27) so players smoothly climb onto the carousel
+    const lowerStep = new THREE.Mesh(new THREE.CylinderGeometry(4.52, 4.64, 0.27, 24), stepMat);
+    lowerStep.position.y = 0.135;
+    lowerStep.receiveShadow = true;
+    root.add(lowerStep);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.32, 0.45, 24), trimMat);
     base.position.y = 0.225;
     base.receiveShadow = true;
     root.add(base);
@@ -648,7 +661,7 @@ export class PixarAnimator {
     spinner.position.y = 0.45;
     root.add(spinner);
 
-    const deck = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 0.14, 20), deckMat);
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(4.08, 4.08, 0.14, 24), deckMat);
     deck.receiveShadow = true;
     spinner.add(deck);
 
@@ -704,8 +717,9 @@ export class PixarAnimator {
       horses.push({ group: hGroup, phase: i * (Math.PI / 2) });
     }
 
+    const angularSpeed = 0.62;
     this.updaters.push((t) => {
-      spinner.rotation.y = t * 0.62;
+      spinner.rotation.y = t * angularSpeed;
       for (let i = 0; i < horses.length; i++) {
         const h = horses[i];
         const gall = Math.sin(t * 2.8 + h.phase);
@@ -713,16 +727,27 @@ export class PixarAnimator {
         h.group.rotation.x = Math.cos(t * 2.8 + h.phase) * 0.12;
       }
     });
+
+    return {
+      id: `carousel_${x.toFixed(1)}_${z.toFixed(1)}`,
+      centerX: x,
+      centerZ: z,
+      radius: 4.15,
+      innerRadius: 0.98,
+      surfaceY: 0.52,
+      angularSpeed,
+      label: 'Merry-Go-Round Carousel',
+    };
   }
 
   /**
    * Builds and animates an elevated 1990s Hill Station Toy Train (Steam Engine + 2 Coaches + Steam Puffs)
-   * gliding smoothly around an oval track!
+   * gliding smoothly around an oval track, and returns a live solid MovingTrainHazard for collision & elimination!
    */
   public addToyTrainLoop(
     parent: THREE.Object3D,
     opts: { centerX: number; centerZ: number; radiusX: number; radiusZ: number; yBase?: number },
-  ): void {
+  ): MovingTrainHazard {
     const { centerX, centerZ, radiusX, radiusZ, yBase = 0.08 } = opts;
 
     // Build stylized rail oval + wooden sleepers
@@ -862,12 +887,23 @@ export class PixarAnimator {
     }
 
     const cars = [
-      { obj: engineCar, lag: 0 },
-      { obj: coach1, lag: 0.11 },
-      { obj: coach2, lag: 0.22 },
+      { obj: engineCar, lag: 0, isEngine: true },
+      { obj: coach1, lag: 0.11, isEngine: false },
+      { obj: coach2, lag: 0.22, isEngine: false },
     ];
 
-    this.updaters.push((t) => {
+    const hazardCars: MovingTrainCar[] = cars.map((c) => ({
+      x: centerX + radiusX,
+      y: yBase,
+      z: centerZ,
+      rotY: 0,
+      halfWidth: 0.78,
+      halfLength: 1.58,
+      height: 2.05,
+      isEngine: c.isEngine,
+    }));
+
+    const syncTrainAtTime = (t: number): void => {
       const baseA = t * 0.16;
       for (let i = 0; i < cars.length; i++) {
         const a = baseA - cars[i].lag;
@@ -875,10 +911,17 @@ export class PixarAnimator {
         const cz = centerZ + Math.sin(a) * radiusZ;
         const tx = -Math.sin(a) * radiusX;
         const tz = Math.cos(a) * radiusZ;
+        const rotY = Math.atan2(tx, tz);
         const chug = Math.abs(Math.sin(t * 7.5 + i * 0.6)) * 0.04;
         cars[i].obj.position.set(cx, yBase + 0.08 + chug, cz);
-        cars[i].obj.rotation.y = Math.atan2(tx, tz);
+        cars[i].obj.rotation.y = rotY;
         cars[i].obj.rotation.z = Math.sin(t * 3.75 + i) * 0.025;
+
+        const hc = hazardCars[i];
+        hc.x = cx;
+        hc.y = yBase;
+        hc.z = cz;
+        hc.rotY = rotY;
       }
 
       // Position puffs above locomotive funnel
@@ -896,7 +939,17 @@ export class PixarAnimator {
         p.mesh.scale.set(sc, sc * 0.88, sc);
         p.mat.opacity = Math.sin(u * Math.PI) * 0.58;
       }
-    });
+    };
+
+    syncTrainAtTime(0);
+    this.updaters.push(syncTrainAtTime);
+
+    return {
+      id: 'shimla-toy-train',
+      label: 'Toy Steam Train',
+      cars: hazardCars,
+      speed: ((radiusX + radiusZ) * 0.5) * 0.16,
+    };
   }
 
   /**

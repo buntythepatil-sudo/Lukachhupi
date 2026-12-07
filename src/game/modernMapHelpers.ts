@@ -1566,7 +1566,7 @@ export function buildInteractiveSeat(
     z: number;
     floorY?: number;
     rotY?: number;
-    kind: 'bench' | 'chair' | 'sofa' | 'swing';
+    kind: 'bench' | 'chair' | 'sofa' | 'swing' | 'spin_chair';
     color?: number;
     frameColor?: number;
     label?: string;
@@ -1658,6 +1658,18 @@ export function buildInteractiveSeat(
         g.add(leg);
       }
     }
+    if (opts.registerCollider !== false) {
+      ctx.boxes.push({
+        minX: opts.x - 0.34,
+        maxX: opts.x + 0.34,
+        minZ: opts.z - 0.34,
+        maxZ: opts.z + 0.34,
+        minY: floorY,
+        topY: floorY + 0.54,
+        blocksSight: false,
+        climbable: true,
+      });
+    }
     extras.seats.push({
       id: opts.id,
       x: opts.x,
@@ -1667,6 +1679,70 @@ export function buildInteractiveSeat(
       rotY,
       label: opts.label ?? 'Chair',
       kind: 'chair',
+    });
+  } else if (opts.kind === 'spin_chair') {
+    // Ergonomic 5-star caster swivel office chair with rotating seat/backrest/armrest pivot!
+    const casterMat = createArchitecturalMetalMaterial('#1e242c', 0.62, 0.38);
+    const chromeMat = createArchitecturalMetalMaterial('#cbd5e1', 0.88, 0.22);
+
+    // 5-star base & rolling caster wheels
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const spoke = new THREE.Mesh(getBoxGeo(0.045, 0.036, 0.34), casterMat);
+      spoke.position.set(Math.sin(a) * 0.16, 0.08, Math.cos(a) * 0.16);
+      spoke.rotation.y = a;
+      const wheel = new THREE.Mesh(getBoxGeo(0.05, 0.055, 0.05), casterMat);
+      wheel.position.set(Math.sin(a) * 0.3, 0.03, Math.cos(a) * 0.3);
+      g.add(spoke, wheel);
+    }
+    const stem = new THREE.Mesh(getBoxGeo(0.075, 0.38, 0.075), chromeMat);
+    stem.position.y = 0.27;
+    g.add(stem);
+
+    // Rotating upper assembly
+    const spinPivot = new THREE.Group();
+    spinPivot.position.set(0, 0.46, 0);
+    g.add(spinPivot);
+
+    const cushion = new THREE.Mesh(getBoxGeo(0.58, 0.09, 0.56), mainMat);
+    cushion.castShadow = true;
+    const spine = new THREE.Mesh(getBoxGeo(0.07, 0.42, 0.07), frameMat);
+    spine.position.set(0, 0.22, -0.28);
+    const back = new THREE.Mesh(getBoxGeo(0.54, 0.56, 0.075), mainMat);
+    back.position.set(0, 0.42, -0.27);
+    back.rotation.x = -0.1;
+    back.castShadow = true;
+    const armL = new THREE.Mesh(getBoxGeo(0.06, 0.22, 0.36), frameMat);
+    armL.position.set(-0.3, 0.14, -0.02);
+    const armR = new THREE.Mesh(getBoxGeo(0.06, 0.22, 0.36), frameMat);
+    armR.position.set(0.3, 0.14, -0.02);
+    spinPivot.add(cushion, spine, back, armL, armR);
+
+    if (opts.registerCollider !== false) {
+      ctx.boxes.push({
+        minX: opts.x - 0.36,
+        maxX: opts.x + 0.36,
+        minZ: opts.z - 0.36,
+        maxZ: opts.z + 0.36,
+        minY: floorY,
+        topY: floorY + 0.56,
+        blocksSight: false,
+        climbable: true,
+      });
+    }
+
+    extras.seats.push({
+      id: opts.id,
+      x: opts.x,
+      z: opts.z,
+      floorY,
+      seatY: 0.54,
+      rotY,
+      label: opts.label ?? 'Spinning Office Chair',
+      kind: 'spin_chair',
+      spinPivot,
+      spinAngle: 0,
+      spinVelocity: 0,
     });
   } else if (opts.kind === 'sofa') {
     const base = new THREE.Mesh(getBoxGeo(2.3, 0.36, 0.88), frameMat);

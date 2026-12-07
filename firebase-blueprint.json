@@ -55,15 +55,15 @@
         },
         "unlockedLevel": {
           "type": "integer",
-          "description": "Highest unlocked map level from 1 to 25."
+          "description": "Highest unlocked map level from 1 to 30."
         },
         "completedLevels": {
           "type": "array",
-          "description": "List of completed map IDs (integers 1 through 25)."
+          "description": "List of completed map IDs (integers 1 through 30)."
         },
         "levelStars": {
           "type": "object",
-          "description": "Map of level ID strings ('1' through '25') to best earned star rating (1 to 3)."
+          "description": "Map of level ID strings ('1' through '30') to best earned star rating (1 to 3)."
         },
         "createdAt": {
           "type": "string",
@@ -421,7 +421,7 @@
         },
         "levelId": {
           "type": "integer",
-          "description": "Map level ID selected for the room (1 to 25)."
+          "description": "Map level ID selected for the room (1 to 30)."
         },
         "status": {
           "type": "string",
@@ -549,7 +549,7 @@
         },
         "levelId": {
           "type": "integer",
-          "description": "Selected map level ID from 1 to 25."
+          "description": "Selected map level ID from 1 to 30."
         },
         "phase": {
           "type": "string",
@@ -724,7 +724,7 @@
         },
         "completedLevels": {
           "type": "array",
-          "description": "List of completed map IDs (integers 1 through 25)."
+          "description": "List of completed map IDs (integers 1 through 30)."
         },
         "updatedAt": {
           "type": "string",
@@ -763,7 +763,7 @@
         },
         "levelId": {
           "type": "integer",
-          "description": "Map level ID from 1 to 25."
+          "description": "Map level ID from 1 to 30."
         },
         "playerRole": {
           "type": "string",
@@ -930,15 +930,15 @@
         },
         "unlockedLevel": {
           "type": "integer",
-          "description": "Highest unlocked map level from 1 to 25."
+          "description": "Highest unlocked map level from 1 to 30."
         },
         "completedLevels": {
           "type": "array",
-          "description": "List of completed map IDs (integers 1 through 25)."
+          "description": "List of completed map IDs (integers 1 through 30)."
         },
         "levelStars": {
           "type": "object",
-          "description": "Map of level ID strings ('1' through '25') to earned stars (1 to 3)."
+          "description": "Map of level ID strings ('1' through '30') to earned stars (1 to 3)."
         },
         "createdAt": {
           "type": "string",

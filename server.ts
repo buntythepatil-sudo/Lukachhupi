@@ -42,9 +42,12 @@ import {
   fetchFirestoreAccountProfile,
   loginFirestoreAccount,
   normalizeAccountUsername,
+  recordVerifiedMatchOutcomeToFirestoreAccount,
   registerFirestoreAccount,
   saveFirestoreAccountProfile,
+  validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
+  type VerifiedFirestoreAccountSession,
 } from './src/server/firestoreAccountService.ts';
 import {
   type LeaderboardPeriod,
@@ -58,6 +61,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const MAX_ROOM_PLAYERS = 10;
+const MAX_ACTIVE_ROOMS = 250;
 const MIN_PLAYERS_TO_START = 2;
 const MATCH_DURATION_SECONDS = 180;
 const HEADSTART_SECONDS = 12;
@@ -72,11 +76,26 @@ const MIN_VERIFIED_ONLINE_MATCH_MS = 15_000;
 const LOBBY_DISCONNECT_GRACE_MS = 8_000;
 const MATCH_DISCONNECT_GRACE_MS = 25_000;
 const FULL_SYNC_INTERVAL_MS = 1_000;
+const WS_HEARTBEAT_INTERVAL_MS = 15_000;
 const JOIN_RATE_WINDOW_MS = 30_000;
 const MAX_FAILED_JOINS_PER_WINDOW = 6;
+const ROOM_CREATE_RATE_WINDOW_MS = 60_000;
+const MAX_ROOM_CREATES_PER_WINDOW = 10;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const TOTAL_LEVELS = 25;
+const TOTAL_LEVELS = 30;
 const PIXAR_OPEN_START_LEVEL = 9;
+const FORBIDDEN_CLIENT_PROFILE_STAT_FIELDS = new Set([
+  'matchesPlayed',
+  'matchesWon',
+  'matchesLost',
+  'timesAsSeeker',
+  'successfulHidingRounds',
+  'currentWinStreak',
+  'bestWinStreak',
+  'unlockedLevel',
+  'completedLevels',
+  'levelStars',
+]);
 
 const ALLOWED_OUTFITS = new Set<OutfitStyle>([
   'shirt_shorts',
@@ -554,6 +573,86 @@ const LEVEL_SERVER_SPAWNS: Record<number, LevelServerSpawns> = {
       [0.0, 0.0, 0.0],
     ],
   },
+  26: {
+    worldRadius: 54.0,
+    seeker: [0.0, 22.0, Math.PI],
+    hiders: [
+      [-10.0, 2.0, 0.5],
+      [10.0, 2.0, -0.5],
+      [-10.0, -22.0, 2.5],
+      [10.0, -22.0, -2.5],
+      [-16.0, 12.0, 1.57],
+      [16.0, 12.0, -1.57],
+      [-14.0, 34.0, 0.4],
+      [14.0, 34.0, -0.4],
+      [-26.0, -6.0, 0.0],
+      [26.0, -6.0, 0.0],
+    ],
+  },
+  27: {
+    worldRadius: 54.0,
+    seeker: [0.0, 20.0, Math.PI],
+    hiders: [
+      [-10.0, 2.0, 0.5],
+      [10.0, 2.0, -0.5],
+      [-14.0, -26.0, 2.2],
+      [14.0, -26.0, -2.2],
+      [-16.0, 10.0, 1.57],
+      [15.5, 10.0, -1.57],
+      [-14.0, 34.0, 0.4],
+      [14.0, 34.0, -0.4],
+      [-27.0, -5.0, 0.0],
+      [27.0, -5.0, 0.0],
+    ],
+  },
+  28: {
+    worldRadius: 54.0,
+    seeker: [0.0, 14.0, Math.PI],
+    hiders: [
+      [-12.0, 2.0, 0.5],
+      [12.0, 2.0, -0.5],
+      [-14.0, -28.0, 2.2],
+      [14.0, -28.0, -2.2],
+      [-21.0, 12.0, 1.57],
+      [21.0, 12.0, -1.57],
+      [-10.0, 36.0, 0.4],
+      [10.0, 36.0, -0.4],
+      [-27.0, -4.0, 0.0],
+      [27.0, -4.0, 0.0],
+    ],
+  },
+  29: {
+    worldRadius: 54.0,
+    seeker: [0.0, 4.0, Math.PI],
+    hiders: [
+      [-11.0, -11.0, 0.5],
+      [11.0, -11.0, -0.5],
+      [-12.0, -29.0, 2.2],
+      [12.0, -29.0, -2.2],
+      [-11.0, 14.0, 1.57],
+      [11.0, 14.0, -1.57],
+      [-10.0, 35.0, 0.4],
+      [10.0, 35.0, -0.4],
+      [-28.0, -30.0, 0.0],
+      [28.0, -29.0, Math.PI],
+    ],
+  },
+  30: {
+    worldRadius: 54.0,
+    seeker: [0.0, 4.0, Math.PI],
+    hiders: [
+      [-11.0, 4.0, 1.57],
+      [11.0, 4.0, -1.57],
+      [-12.0, -24.0, 2.2],
+      [12.0, -24.0, -2.2],
+      [-22.0, -8.0, 0.8],
+      [22.0, -8.0, -0.8],
+      [-8.0, 34.0, 0.3],
+      [8.0, 34.0, -0.3],
+      [-10.0, 17.0, 2.5],
+      [10.0, 17.0, -2.5],
+    ],
+  },
 };
 
 export interface MultiplayerHubOptions {
@@ -571,6 +670,7 @@ interface ServerPlayer {
   reconnectToken: string;
   clientSessionId: string | null;
   authUid: string | null;
+  fsSession: VerifiedFirestoreAccountSession | null;
   avatarId: string;
   ws: WebSocket | null;
   disconnectedAt: number | null;
@@ -589,6 +689,7 @@ interface ServerPlayer {
   moveSpeed: number;
   animState: CharacterAnimState;
   expression?: FacialExpression;
+  seatId?: string | null;
   dirtyPosition: boolean;
   lastStateAt: number;
   lastTagAt: number;
@@ -643,6 +744,8 @@ interface SocketMeta {
   roomCode: string | null;
   playerId: string | null;
   failedJoinTimestamps: number[];
+  createdRoomTimestamps: number[];
+  isAlive: boolean;
 }
 
 function round2(n: number): number {
@@ -735,6 +838,12 @@ function attachVerifiedAuthAsync(
     player.avatarId = sanitizeAvatarId(rawAvatarId, player.avatarId);
   }
   if (typeof rawAuthToken !== 'string' || !rawAuthToken.trim()) return;
+  const fsSession = verifyFirestoreSessionToken(rawAuthToken);
+  if (fsSession) {
+    player.authUid = fsSession.uid;
+    player.fsSession = fsSession;
+    return;
+  }
   void verifyAnyAuthToken(rawAuthToken).then((verified) => {
     if (verified) {
       player.authUid = verified.uid;
@@ -841,6 +950,8 @@ export function createMultiplayerHub(
       roomCode: null,
       playerId: null,
       failedJoinTimestamps: [],
+      createdRoomTimestamps: [],
+      isAlive: false,
     });
     if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
       try {
@@ -869,6 +980,18 @@ export function createMultiplayerHub(
       (ts) => now - ts < JOIN_RATE_WINDOW_MS,
     );
     return meta.failedJoinTimestamps.length >= MAX_FAILED_JOINS_PER_WINDOW;
+  }
+
+  function checkAndRecordRoomCreate(meta: SocketMeta): boolean {
+    const now = Date.now();
+    meta.createdRoomTimestamps = meta.createdRoomTimestamps.filter(
+      (ts) => now - ts < ROOM_CREATE_RATE_WINDOW_MS,
+    );
+    if (meta.createdRoomTimestamps.length >= MAX_ROOM_CREATES_PER_WINDOW) {
+      return false;
+    }
+    meta.createdRoomTimestamps.push(now);
+    return true;
   }
 
   function getNextSeekerId(room: ServerRoom): string | null {
@@ -930,6 +1053,7 @@ export function createMultiplayerHub(
         moveSpeed: round2(p.moveSpeed),
         animState: p.animState,
         expression: p.expression,
+        seatId: p.seatId ?? null,
       });
     }
 
@@ -1028,6 +1152,27 @@ export function createMultiplayerHub(
           levelId: room.levelId,
           winners: verifiedWinners,
         });
+      }
+
+      // Authoritatively update Firestore account progression for verified online participants
+      const totalHiders = Array.from(room.players.values()).filter(
+        (p) => p.role === 'hider',
+      ).length;
+      const remainingHiders = Array.from(room.players.values()).filter(
+        (p) => p.role === 'hider' && !p.caught,
+      ).length;
+      for (const p of room.players.values()) {
+        if (!p.fsSession) continue;
+        const playerWon = p.role === winningRole;
+        void recordVerifiedMatchOutcomeToFirestoreAccount(p.fsSession, {
+          levelId: room.levelId,
+          playerRole: p.role,
+          playerWon,
+          playerCaught: p.caught,
+          timeRemaining: room.timeRemaining,
+          remainingHiders,
+          totalHiders: Math.max(1, totalHiders),
+        }).catch(() => {});
       }
     }
     room.activeMatchId = null;
@@ -1229,6 +1374,7 @@ export function createMultiplayerHub(
       isHiding: p.isHiding,
       animState: p.animState,
       expression: p.expression,
+      seatId: p.seatId ?? null,
       liveStatus: p.liveStatus,
     };
   }
@@ -1259,10 +1405,29 @@ export function createMultiplayerHub(
       roomCode: null,
       playerId: null,
       failedJoinTimestamps: [],
+      createdRoomTimestamps: [],
+      isAlive: true,
     };
+    meta.isAlive = true;
     socketMeta.set(ws, meta);
 
     if (msg.type === 'create_room') {
+      if (!checkAndRecordRoomCreate(meta)) {
+        sendJson(ws, {
+          type: 'error',
+          message: 'Too many rooms created recently. Wait a moment and try again.',
+        });
+        return;
+      }
+
+      if (rooms.size >= MAX_ACTIVE_ROOMS && !meta.roomCode) {
+        sendJson(ws, {
+          type: 'error',
+          message: 'Server rooms are currently full. Please try again shortly.',
+        });
+        return;
+      }
+
       // Cleanly leave any previous room
       if (meta.roomCode && meta.playerId) {
         const oldRoom = rooms.get(meta.roomCode);
@@ -1304,6 +1469,7 @@ export function createMultiplayerHub(
         reconnectToken,
         clientSessionId,
         authUid: null,
+        fsSession: null,
         avatarId: sanitizeAvatarId(msg.avatarId, customization.presetId),
         ws,
         disconnectedAt: null,
@@ -1459,6 +1625,46 @@ export function createMultiplayerHub(
         }
       }
 
+      // Prevent duplicate player if the same authenticated Firestore account joins twice
+      const incomingFsSession =
+        typeof msg.authToken === 'string'
+          ? verifyFirestoreSessionToken(msg.authToken)
+          : null;
+      if (incomingFsSession) {
+        const existingByAuth = Array.from(room.players.values()).find(
+          (p) => p.authUid === incomingFsSession.uid,
+        );
+        if (existingByAuth) {
+          if (isPlayerConnected(existingByAuth) && existingByAuth.ws !== ws) {
+            sendJson(ws, {
+              type: 'error',
+              message:
+                'Your account is already connected to this room in another tab or device.',
+            });
+            return;
+          }
+          clearPlayerDisconnectTimer(existingByAuth);
+          if (existingByAuth.ws && existingByAuth.ws !== ws) {
+            detachAndCloseSocket(existingByAuth.ws, 'Reconnected from another socket');
+          }
+          existingByAuth.ws = ws;
+          existingByAuth.disconnectedAt = null;
+          existingByAuth.fsSession = incomingFsSession;
+          meta.roomCode = code;
+          meta.playerId = existingByAuth.id;
+          sendJson(ws, {
+            type: 'room_joined',
+            playerId: existingByAuth.id,
+            reconnectToken: existingByAuth.reconnectToken,
+            room: buildRoomSnapshot(room),
+            recentMessages: room.chatHistory,
+            serverTime: Date.now(),
+          });
+          broadcastRoomState(room);
+          return;
+        }
+      }
+
       if (room.isLocked) {
         checkAndRecordFailedJoin(meta);
         sendJson(ws, {
@@ -1505,6 +1711,7 @@ export function createMultiplayerHub(
         reconnectToken,
         clientSessionId: incomingSessionId,
         authUid: null,
+        fsSession: null,
         avatarId: sanitizeAvatarId(msg.avatarId, customization.presetId),
         ws,
         disconnectedAt: null,
@@ -1686,10 +1893,13 @@ export function createMultiplayerHub(
       });
       sendJson(targetWs, { type: 'room_left' });
       if (targetWs) {
+        const prevMeta = socketMeta.get(targetWs);
         socketMeta.set(targetWs, {
           roomCode: null,
           playerId: null,
-          failedJoinTimestamps: [],
+          failedJoinTimestamps: prevMeta?.failedJoinTimestamps ?? [],
+          createdRoomTimestamps: prevMeta?.createdRoomTimestamps ?? [],
+          isAlive: true,
         });
       }
       removePlayerFromRoom(room, target.id, `${target.name} was removed by the host.`);
@@ -1766,6 +1976,7 @@ export function createMultiplayerHub(
         p.y = 0;
         p.moveSpeed = 0;
         p.animState = 'idle';
+        p.seatId = null;
         p.liveStatus = 'waiting';
       }
       setRoomBanner(room, 'Back in waiting lobby. Host can pick the next map or start!', 2800);
@@ -1793,6 +2004,7 @@ export function createMultiplayerHub(
       const prevHiding = player.isHiding;
       const prevAnim = player.animState;
       const prevExpr = player.expression;
+      const prevSeatId = player.seatId ?? null;
 
       let nextX = player.x;
       let nextY = player.y;
@@ -1887,6 +2099,11 @@ export function createMultiplayerHub(
       } else if (st.expression === undefined) {
         player.expression = undefined;
       }
+      if (typeof st.seatId === 'string' && st.seatId.length > 0 && st.seatId.length <= 64) {
+        player.seatId = st.seatId;
+      } else if (st.seatId === null || st.seatId === undefined) {
+        player.seatId = null;
+      }
 
       const nextStatus = computeLiveStatus(room, player);
       const statusChanged = nextStatus !== player.liveStatus;
@@ -1901,7 +2118,8 @@ export function createMultiplayerHub(
         Math.abs(player.moveSpeed - prevSpeed) >= 0.02 ||
         player.isHiding !== prevHiding ||
         player.animState !== prevAnim ||
-        player.expression !== prevExpr;
+        player.expression !== prevExpr ||
+        (player.seatId ?? null) !== prevSeatId;
 
       if (changed) {
         player.dirtyPosition = true;
@@ -1985,6 +2203,63 @@ export function createMultiplayerHub(
         room,
         `Dhappa! ${player.name} caught ${target.name}! ${remainingHiders} ${remainingHiders === 1 ? 'hider' : 'hiders'} left.`,
         3000,
+      );
+      broadcastRoomState(room);
+      return;
+    }
+
+    if (msg.type === 'train_hit') {
+      if (room.phase !== 'playing' || room.levelId !== 9) return;
+      if (player.caught) return;
+
+      // Validate proximity to the Shimla perimeter Toy Steam Train track (radius ~35.5m)
+      const distFromCenter = Math.hypot(player.x, player.z);
+      if (Math.abs(distFromCenter - 35.5) > 4.2) return;
+
+      const now = Date.now();
+      player.caught = true;
+      player.isHiding = false;
+      player.caughtAtSeconds = Math.max(0, Math.ceil(room.timeRemaining));
+      player.liveStatus = 'caught';
+      player.animState = 'caught_funny';
+      player.moveSpeed = 0;
+      player.dirtyPosition = true;
+      room.dirtyPositions = true;
+
+      if (player.role === 'seeker') {
+        endOnlineMatch(
+          room,
+          'hiders',
+          `Train Hit! Seeker ${player.name} got hit by the Toy Steam Train! Hiders win!`,
+        );
+        return;
+      }
+
+      const remainingHiders = Array.from(room.players.values()).filter(
+        (p) => p.role === 'hider' && !p.caught,
+      ).length;
+
+      broadcastEvent(room, {
+        type: 'match_event',
+        eventKind: 'tag_caught',
+        taggedPlayerId: player.id,
+        message: `Train Hit! ${player.name} got hit by the Toy Steam Train and is OUT!`,
+        serverTime: now,
+      });
+
+      if (remainingHiders === 0) {
+        endOnlineMatch(
+          room,
+          'seekers',
+          `Train Hit! ${player.name} got hit by the Toy Steam Train — all hiders are out!`,
+        );
+        return;
+      }
+
+      setRoomBanner(
+        room,
+        `Train Hit! ${player.name} got hit by the Toy Steam Train! ${remainingHiders} ${remainingHiders === 1 ? 'hider' : 'hiders'} left.`,
+        3200,
       );
       broadcastRoomState(room);
       return;
@@ -2399,16 +2674,52 @@ export function createMultiplayerHub(
     }
   }, tickIntervalMs);
 
+  // Server-side protocol-level WebSocket ping/pong sweep to cleanly reap half-open mobile drops
+  const heartbeatHandle = setInterval(() => {
+    for (const clientWs of wss.clients) {
+      const meta = socketMeta.get(clientWs);
+      if (!meta) continue;
+      if (!meta.isAlive) {
+        try {
+          clientWs.terminate();
+        } catch {
+          // Ignore already-closed sockets
+        }
+        continue;
+      }
+      meta.isAlive = false;
+      try {
+        clientWs.ping();
+      } catch {
+        // Ignore transient ping errors
+      }
+    }
+  }, WS_HEARTBEAT_INTERVAL_MS);
+
   wss.on('connection', (ws) => {
-    socketMeta.set(ws, {
+    const initialMeta: SocketMeta = {
       roomCode: null,
       playerId: null,
       failedJoinTimestamps: [],
+      createdRoomTimestamps: [],
+      isAlive: true,
+    };
+    socketMeta.set(ws, initialMeta);
+
+    ws.on('pong', () => {
+      const meta = socketMeta.get(ws);
+      if (meta) meta.isAlive = true;
     });
 
     ws.on('message', (data) => {
+      const meta = socketMeta.get(ws);
+      if (meta) meta.isAlive = true;
       const text = typeof data === 'string' ? data : data.toString('utf8');
       handleWsMessage(ws, text);
+    });
+
+    ws.on('error', () => {
+      // Handled safely by close / heartbeat cleanup
     });
 
     ws.on('close', () => {
@@ -2442,6 +2753,7 @@ export function createMultiplayerHub(
 
   const dispose = (): void => {
     clearInterval(tickHandle);
+    clearInterval(heartbeatHandle);
     for (const room of rooms.values()) {
       for (const p of room.players.values()) {
         clearPlayerDisconnectTimer(p);
@@ -2454,7 +2766,11 @@ export function createMultiplayerHub(
 }
 
 async function startServer(): Promise<void> {
+  // Fail fast in production if ACCOUNT_SESSION_SECRET is missing or too short
+  validateSessionKeyConfiguration();
+
   const app = express();
+  app.disable('x-powered-by');
   const server = http.createServer(app);
 
   // Load Firebase authDomain from applet config for same-origin /__/auth/* reverse proxying
@@ -2475,8 +2791,15 @@ async function startServer(): Promise<void> {
     firebaseAuthDomain = null;
   }
 
-  // Allow cross-origin Firebase/Google OAuth popups to keep window.opener communication intact in Chrome
+  // Baseline HTTP security headers (iframe-safe: intentionally omits X-Frame-Options)
   app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=()',
+    );
     if (!req.path.startsWith('/__/auth/')) {
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     }
@@ -2707,8 +3030,21 @@ async function startServer(): Promise<void> {
       string,
       unknown
     >;
+    const attemptedTamper = Object.keys(body).some((key) =>
+      FORBIDDEN_CLIENT_PROFILE_STAT_FIELDS.has(key),
+    );
+    if (attemptedTamper) {
+      res.status(403).json({
+        error:
+          'Match stats, stars, and unlocked levels can only be updated by verified match completions.',
+      });
+      return;
+    }
     try {
-      const updated = await saveFirestoreAccountProfile(session, body);
+      const updated = await saveFirestoreAccountProfile(session, {
+        username: body.username,
+        avatarId: body.avatarId,
+      });
       if (!updated) {
         res.status(404).json({ error: 'Account profile not found.' });
         return;
@@ -2787,6 +3123,12 @@ async function startServer(): Promise<void> {
 
   // Start a single-use server-tracked solo match session (requires verified account)
   app.post('/api/matches/start', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`mstart:${ip}`, 30, 5 * 60_000)) {
+      res.status(429).json({ error: 'Too many match start requests. Please wait a moment.' });
+      return;
+    }
     const bearer = extractBearerToken(req.headers.authorization);
     const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
@@ -2815,6 +3157,12 @@ async function startServer(): Promise<void> {
 
   // Finalize a server-tracked solo match session (rejects arbitrary/fake score submissions)
   app.post('/api/matches/complete', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`mcomp:${ip}`, 30, 5 * 60_000)) {
+      res.status(429).json({ error: 'Too many match submissions. Please wait a moment.' });
+      return;
+    }
     const bearer = extractBearerToken(req.headers.authorization);
     const verifiedUser = await verifyAnyAuthToken(bearer);
     if (!verifiedUser) {
@@ -2840,7 +3188,39 @@ async function startServer(): Promise<void> {
       res.status(400).json(result);
       return;
     }
-    res.json(result);
+
+    // Authoritatively update Firestore account progression when authenticated via Firestore account session
+    const fsSession = verifyFirestoreSessionToken(bearer);
+    let updatedProfile = undefined;
+    if (fsSession && result.levelId && result.playerRole) {
+      const safeRemaining =
+        typeof body.remainingHiders === 'number' && Number.isFinite(body.remainingHiders)
+          ? Math.max(0, Math.min(12, Math.floor(body.remainingHiders)))
+          : 0;
+      const safeTotalHiders =
+        typeof body.totalHiders === 'number' && Number.isFinite(body.totalHiders)
+          ? Math.max(1, Math.min(12, Math.floor(body.totalHiders)))
+          : 5;
+      const safeTimeRemaining =
+        typeof body.timeRemaining === 'number' && Number.isFinite(body.timeRemaining)
+          ? Math.max(0, Math.min(MATCH_DURATION_SECONDS, body.timeRemaining))
+          : 0;
+      updatedProfile =
+        (await recordVerifiedMatchOutcomeToFirestoreAccount(fsSession, {
+          levelId: result.levelId,
+          playerRole: result.playerRole,
+          playerWon: body.outcome === 'win',
+          playerCaught: Boolean(body.playerCaught),
+          timeRemaining: safeTimeRemaining,
+          remainingHiders: safeRemaining,
+          totalHiders: safeTotalHiders,
+        }).catch(() => null)) ?? undefined;
+    }
+
+    res.json({
+      ...result,
+      profile: updatedProfile,
+    });
   });
 
   // Update only display username & village avatar on existing verified leaderboard records

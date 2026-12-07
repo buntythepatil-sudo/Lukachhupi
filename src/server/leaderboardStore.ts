@@ -71,7 +71,7 @@ interface ActiveSoloSession {
 const DATA_DIR = path.resolve(__dirname, '..', '..', '.data');
 const STORE_PATH = path.resolve(DATA_DIR, 'verified-leaderboard.json');
 
-const TOTAL_LEVELS = 25;
+const TOTAL_LEVELS = 30;
 const TOP_LIMIT = 100;
 
 // Realistic minimum server-elapsed durations matching engine.ts (12s headstart + 180s match timer)
@@ -158,6 +158,7 @@ class VerifiedLeaderboardStore {
 
   private activeSoloSessions = new Map<string, ActiveSoloSession>();
   private latestSessionByUid = new Map<string, string>();
+  private completedSoloSessionIds = new Set<string>();
   private lastSoloWinByUid = new Map<string, number>();
   private creditedOnlineMatchIds = new Set<string>();
 
@@ -341,9 +342,18 @@ class VerifiedLeaderboardStore {
     credited: boolean;
     reason?: string;
     allTimeWins?: number;
+    levelId?: number;
+    playerRole?: 'hider' | 'seeker';
   } {
     if (typeof params.sessionId !== 'string' || !params.sessionId) {
       return { verified: false, credited: false, reason: 'Missing match session.' };
+    }
+    if (this.completedSoloSessionIds.has(params.sessionId)) {
+      return {
+        verified: false,
+        credited: false,
+        reason: 'Match session has already been submitted.',
+      };
     }
     const session = this.activeSoloSessions.get(params.sessionId);
     if (!session || session.uid !== params.uid || session.status !== 'active') {
@@ -354,9 +364,14 @@ class VerifiedLeaderboardStore {
       };
     }
 
-    // Consume session immediately to prevent replay attacks
+    // Consume session immediately to prevent replay and concurrent duplicate submissions
     session.status = 'completed';
     this.activeSoloSessions.delete(params.sessionId);
+    this.completedSoloSessionIds.add(params.sessionId);
+    if (this.completedSoloSessionIds.size > 4000) {
+      const oldest = this.completedSoloSessionIds.values().next().value;
+      if (oldest) this.completedSoloSessionIds.delete(oldest);
+    }
     if (this.latestSessionByUid.get(params.uid) === params.sessionId) {
       this.latestSessionByUid.delete(params.uid);
     }
@@ -366,7 +381,12 @@ class VerifiedLeaderboardStore {
     }
 
     if (params.outcome === 'loss') {
-      return { verified: true, credited: false };
+      return {
+        verified: true,
+        credited: false,
+        levelId: session.levelId,
+        playerRole: session.playerRole,
+      };
     }
 
     const now = Date.now();
@@ -390,15 +410,18 @@ class VerifiedLeaderboardStore {
 
     if (session.playerRole === 'seeker') {
       const remaining =
-        typeof params.remainingHiders === 'number'
-          ? params.remainingHiders
+        typeof params.remainingHiders === 'number' && Number.isFinite(params.remainingHiders)
+          ? Math.floor(params.remainingHiders)
           : -1;
       const caught =
-        typeof params.caughtCount === 'number' ? params.caughtCount : 0;
+        typeof params.caughtCount === 'number' && Number.isFinite(params.caughtCount)
+          ? Math.floor(params.caughtCount)
+          : 0;
       if (
         elapsedSec < MIN_SOLO_SEEKER_WIN_SEC ||
         remaining !== 0 ||
-        caught < 1
+        caught < 1 ||
+        caught > 12
       ) {
         return {
           verified: false,
@@ -408,8 +431,10 @@ class VerifiedLeaderboardStore {
       }
     } else {
       const remaining =
-        typeof params.remainingHiders === 'number' ? params.remainingHiders : 0;
-      if (elapsedSec < MIN_SOLO_HIDER_WIN_SEC || remaining < 1) {
+        typeof params.remainingHiders === 'number' && Number.isFinite(params.remainingHiders)
+          ? Math.floor(params.remainingHiders)
+          : 0;
+      if (elapsedSec < MIN_SOLO_HIDER_WIN_SEC || remaining < 1 || remaining > 12) {
         return {
           verified: false,
           credited: false,
@@ -431,6 +456,8 @@ class VerifiedLeaderboardStore {
       verified: true,
       credited: true,
       allTimeWins: updated.allTimeWins,
+      levelId: session.levelId,
+      playerRole: session.playerRole,
     };
   }
 

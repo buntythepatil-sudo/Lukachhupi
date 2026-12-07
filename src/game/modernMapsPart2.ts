@@ -14,6 +14,7 @@ import {
   buildInteractiveDoor,
   buildInteractiveSeat,
   buildWalkableStairs,
+  buildWorkingEscalator,
   createArchitecturalMetalMaterial,
   createArchitecturalStoneMaterial,
   createArchitecturalWallMaterial,
@@ -253,8 +254,108 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     getBoxGeo(13, 1.75, 0.22),
     new THREE.MeshStandardMaterial({ map: depSignTex, roughness: 0.3 }),
   );
-  depSign.position.set(0, 5.2, -21.8);
+  depSign.position.set(0, 8.4, -21.8);
   ctx.group.add(depSign);
+
+  // ---- ELEVATED SKY-LOUNGE MEZZANINE & WORKING CLIMBABLE AIRPORT ESCALATORS ----
+  const F2 = 4.6;
+  const skyDeckFloorMat = createMarbleTileMaterial('#dbe4ef', '#b8c7d9', 14);
+  buildElevatedFloorSlab(ctx, {
+    x: 0,
+    z: -16.5,
+    w: 32,
+    d: 11,
+    floorY: F2,
+    mat: skyDeckFloorMat,
+    supportPillars: true,
+    pillarMat: steelMat,
+  });
+
+  // Panoramic Glass Railings around Sky-Lounge Mezzanine (central 7.2m gap at z = -11.1 for twin escalators!)
+  addGlassRailing(ctx, 0, -21.9, 31.6, 0.14, F2, 0x38bdf8);
+  addGlassRailing(ctx, -15.9, -16.5, 0.14, 10.8, F2, 0x38bdf8);
+  addGlassRailing(ctx, 15.9, -16.5, 0.14, 10.8, F2, 0x38bdf8);
+  addGlassRailing(ctx, -9.8, -11.1, 12.2, 0.14, F2, 0x38bdf8);
+  addGlassRailing(ctx, 9.8, -11.1, 12.2, 0.14, F2, 0x38bdf8);
+
+  const skySignTex = makeSignTexture('SKY-LOUNGE DECK  •  LEVEL 2', 'ESCALATOR ACCESS • PANORAMIC RUNWAY VIEW', '#0f2544', '#f8fafc', '#38bdf8');
+  const skySign = new THREE.Mesh(
+    getBoxGeo(10.5, 1.25, 0.2),
+    new THREE.MeshStandardMaterial({ map: skySignTex, roughness: 0.32 }),
+  );
+  skySign.position.set(0, F2 + 3.0, -11.1);
+  ctx.group.add(skySign);
+
+  // Airport UP Escalator: Ground Concourse (z = -2.0, y = 0) -> Sky-Lounge Mezzanine (z = -11.2, y = 4.6)
+  buildWorkingEscalator(ctx, animator, extras, {
+    id: 'air_esc_up',
+    startX: -1.9,
+    startZ: -2.0,
+    startY: 0,
+    endY: F2,
+    runLength: 9.2,
+    width: 2.3,
+    axis: '-z',
+    direction: 'up',
+    speed: 2.55,
+    accentColor: 0x38bdf8,
+    label: 'Airport Sky-Lounge Up Escalator',
+  });
+
+  // Airport DOWN Escalator: Sky-Lounge Mezzanine (z = -11.2, y = 4.6) -> Ground Concourse (z = -2.0, y = 0)
+  buildWorkingEscalator(ctx, animator, extras, {
+    id: 'air_esc_down',
+    startX: 1.9,
+    startZ: -2.0,
+    startY: 0,
+    endY: F2,
+    runLength: 9.2,
+    width: 2.3,
+    axis: '-z',
+    direction: 'down',
+    speed: 2.55,
+    accentColor: 0xf59e0b,
+    label: 'Airport Sky-Lounge Down Escalator',
+  });
+
+  // Sky-Lounge Mezzanine seating & espresso counters overlooking parked jets
+  for (const [lx, sideLabel, idSuffix] of [
+    [-9.5, 'West Sky-Lounge', 'w'],
+    [9.5, 'East Sky-Lounge', 'e'],
+  ] as Array<[number, string, string]>) {
+    buildInteractiveSeat(ctx, extras, {
+      id: `air_sky_sofa_${idSuffix}`,
+      x: lx,
+      z: -18.5,
+      floorY: F2,
+      rotY: Math.PI,
+      kind: 'sofa',
+      color: 0x0f4c81,
+      label: `${sideLabel} Runway Sofa`,
+    });
+    const counterX = lx < 0 ? -11.5 : 11.5;
+    addSolidBox(ctx, counterX, F2 + 0.62, -13.8, 4.4, 1.24, 1.3, deskMat, {
+      minY: F2,
+      topY: F2 + 1.24,
+      blocksSight: true,
+    });
+    buildInteractiveSeat(ctx, extras, {
+      id: `air_sky_spin_${idSuffix}`,
+      x: lx < 0 ? -7.2 : 7.2,
+      z: -14.8,
+      floorY: F2,
+      rotY: 0,
+      kind: 'spin_chair',
+      color: 0x0284c7,
+      label: `${sideLabel} Swivel Chair`,
+    });
+    ctx.hidingSpots.push({
+      x: counterX,
+      z: -15.4,
+      label: `Behind ${sideLabel} Bar`,
+      kind: 'wall',
+    });
+  }
 
   // Boarding gate podiums & rows of sit-able departure lounge benches/chairs/sofas
   for (const [gx, gz, idx] of [[-24, -17, 1], [-8, -17, 2], [8, -17, 3], [24, -17, 4]]) {
@@ -279,11 +380,61 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     });
   }
 
-  // ---- ARRIVAL HALL & ANIMATED BAGGAGE CLAIM CAROUSEL (East Wing) ----
+  // ---- ARRIVAL HALL & CLIMBABLE MOVING BAGGAGE CLAIM CAROUSEL (East Wing) ----
   const bagBeltMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.72 });
+  const bagYellowTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    roughness: 0.45,
+    metalness: 0.12,
+  });
+  const bagSlatMat = createArchitecturalMetalMaterial('#475569', 0.65, 0.38);
   const carouselCenterX = 29;
   const carouselCenterZ = 14;
-  addSolidBox(ctx, carouselCenterX, 0.42, carouselCenterZ, 6.2, 0.84, 12.0, bagBeltMat, { blocksSight: false });
+
+  // Three gentle climbable steps (0 -> 0.28 -> 0.56 -> 0.84, all <= 0.30m MAX_STEP_UP_HEIGHT!)
+  // so players can climb straight onto the moving luggage conveyor belt from any side!
+  addSolidBox(ctx, carouselCenterX, 0.14, carouselCenterZ, 7.1, 0.28, 12.9, steelMat, {
+    blocksSight: false,
+    climbable: true,
+    topY: 0.28,
+  });
+  addSolidBox(ctx, carouselCenterX, 0.28, carouselCenterZ, 6.65, 0.56, 12.45, bagYellowTrimMat, {
+    blocksSight: false,
+    climbable: true,
+    topY: 0.56,
+  });
+  addSolidBox(ctx, carouselCenterX, 0.42, carouselCenterZ, 6.2, 0.84, 12.0, bagBeltMat, {
+    blocksSight: false,
+    climbable: true,
+    topY: 0.84,
+  });
+  // Raised brushed-steel center luggage island (step-up +0.28m to y = 1.12m)
+  addSolidBox(ctx, carouselCenterX, 0.98, carouselCenterZ, 2.5, 0.28, 8.2, steelMat, {
+    minY: 0.84,
+    topY: 1.12,
+    blocksSight: false,
+    climbable: true,
+  });
+
+  // Overhead illuminated Baggage Claim sign
+  const bagSignTex = makeSignTexture('BAGGAGE CLAIM  •  BELT 4', 'CLIMB & RIDE MOVING CONVEYOR', '#0f2544', '#f8fafc', '#facc15');
+  const bagSign = new THREE.Mesh(
+    getBoxGeo(5.8, 1.0, 0.18),
+    new THREE.MeshStandardMaterial({ map: bagSignTex, roughness: 0.32 }),
+  );
+  bagSign.position.set(carouselCenterX, 3.85, carouselCenterZ);
+  bagSign.rotation.y = Math.PI / 2;
+  ctx.group.add(bagSign);
+
+  // Moving metallic conveyor belt slats cycling visibly along the top of the luggage belt
+  const slatCount = 16;
+  const slats: Array<{ mesh: THREE.Mesh; offset: number }> = [];
+  const slatGeo = getBoxGeo(0.75, 0.03, 0.18);
+  for (let i = 0; i < slatCount; i++) {
+    const slat = new THREE.Mesh(slatGeo, bagSlatMat);
+    ctx.group.add(slat);
+    slats.push({ mesh: slat, offset: i / slatCount });
+  }
 
   // Animated multi-part hard-shell suitcases looping along the baggage claim belt
   const suitcaseColors = [0xdc2626, 0x2563eb, 0x16a34a, 0xd97706, 0x7c3aed, 0x0f766e];
@@ -302,18 +453,40 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     ctx.group.add(bagG);
     suitcases.push({ mesh: bagG, offset: i / 6 });
   }
+  const beltAngularRate = 0.12 * Math.PI * 2;
   animator.add((elapsed) => {
     for (const s of suitcases) {
       const t = ((elapsed * 0.12 + s.offset) % 1) * Math.PI * 2;
       s.mesh.position.set(
-        carouselCenterX + Math.cos(t) * 2.4,
+        carouselCenterX + Math.cos(t) * 2.35,
         1.12,
-        carouselCenterZ + Math.sin(t) * 5.0,
+        carouselCenterZ + Math.sin(t) * 5.05,
       );
       s.mesh.rotation.y = -t;
     }
+    for (const sl of slats) {
+      const t = ((elapsed * 0.12 + sl.offset) % 1) * Math.PI * 2;
+      sl.mesh.position.set(
+        carouselCenterX + Math.cos(t) * 2.35,
+        0.855,
+        carouselCenterZ + Math.sin(t) * 5.05,
+      );
+      sl.mesh.rotation.y = -t;
+    }
   });
+  const baggageBeltPlatform = {
+    id: 'air_baggage_conveyor',
+    centerX: carouselCenterX,
+    centerZ: carouselCenterZ,
+    radius: 3.2,
+    radiusZ: 6.1,
+    surfaceY: 0.84,
+    angularSpeed: -beltAngularRate,
+    rotateYaw: false,
+    label: 'Baggage Claim Conveyor Belt',
+  };
   ctx.hidingSpots.push({ x: 33.8, z: 14, label: 'Behind Baggage Carousel', kind: 'wall' });
+  ctx.hidingSpots.push({ x: 29, z: 14, label: 'On Baggage Claim Island', kind: 'wall' });
 
   // ---- ENTERABLE AIRPORT RESTAURANTS, DUTY-FREE & LOUNGE (DISTINCT ROOFS & INTERIOR FLOORS) ----
   const shopOakFloorMat = createArchitecturalWoodMaterial('#845a38', '#5e3d23', 6);
@@ -394,6 +567,7 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     minimapLayout: ctx.minimapLayout,
     seats: extras.seats,
     escalators: extras.escalators,
+    rotatingPlatforms: [baggageBeltPlatform],
     interactiveDoors: extras.interactiveDoors,
     animate: (elapsed, dt) => animator.update(elapsed, dt),
     spawnPoints: {
@@ -409,7 +583,7 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
         [-13.0, 15.0, 2.4],
         [13.0, 15.0, -2.4],
         [0.0, 18.0, Math.PI],
-        [0.0, -11.0, 0.0],
+        [-8.0, -6.5, 0.0],
         [-13.0, 31.0, 0.3],
         [13.0, 31.0, -0.3],
       ],
@@ -541,9 +715,9 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     x: -18.2,
     z: -30.5,
     rotY: 0,
-    kind: 'chair',
-    color: 0x3b82f6,
-    label: 'Classroom Desk Chair',
+    kind: 'spin_chair',
+    color: 0x2563eb,
+    label: 'Professor Swivel Chair',
   });
 
   // 2. Science Laboratory (North-East) — with interactive lab door & accessible Rooftop Study Terrace!
@@ -571,6 +745,15 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
     openDeltaY: -Math.PI * 0.56,
     color: 0x334155,
     label: 'Science Lab Door',
+  });
+  buildInteractiveSeat(ctx, extras, {
+    id: 'uni_lab_spin_chair',
+    x: 24.8,
+    z: -31.2,
+    rotY: Math.PI,
+    kind: 'spin_chair',
+    color: 0x0f766e,
+    label: 'Lab Spinning Chair',
   });
 
   // Walkable Rooftop Observation Terrace on top of the Library/Academic Wing (West Building)

@@ -40,7 +40,12 @@ export type VillagerAnimMode =
   | 'teach'
   | 'sit_bench'
   | 'slapped'
-  | 'slapped_seated';
+  | 'slapped_seated'
+  | 'dance'
+  | 'selfie'
+  | 'laugh'
+  | 'slip'
+  | 'wave';
 
 export type AnimalSpecies = 'cow' | 'buffalo' | 'goat' | 'dog' | 'cat' | 'chicken';
 export type AnimalAnimMode =
@@ -52,7 +57,9 @@ export type AnimalAnimMode =
   | 'alert'
   | 'peck'
   | 'groom'
-  | 'scurry';
+  | 'scurry'
+  | 'chase_tail'
+  | 'eat_plant';
 
 export interface VillagerBikeParts {
   root: THREE.Group;
@@ -158,6 +165,14 @@ export interface NpcAssetPool {
   bikeChromeMat: THREE.MeshStandardMaterial;
   bikeLeatherMat: THREE.MeshStandardMaterial;
   fabricWeaveTex: THREE.CanvasTexture;
+  // Shared funny facial expression & selfie prop assets
+  browGeo: THREE.BoxGeometry;
+  mouthGeo: THREE.SphereGeometry;
+  phoneGeo: THREE.BoxGeometry;
+  flashGeo: THREE.CircleGeometry;
+  mouthDarkMat: THREE.MeshBasicMaterial;
+  phoneMat: THREE.MeshStandardMaterial;
+  flashMat: THREE.MeshBasicMaterial;
   dispose: () => void;
 }
 
@@ -485,6 +500,29 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     new THREE.MeshStandardMaterial({ color: 0x57331d, roughness: 0.68 }),
   );
 
+  // Shared funny expression & selfie prop geometries/materials (1 GPU allocation per pool)
+  const browGeo = trackGeo(new THREE.BoxGeometry(0.052, 0.012, 0.012));
+  const mouthGeo = trackGeo(new THREE.SphereGeometry(0.026, 8, 6));
+  const phoneGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.135, 0.014));
+  const flashGeo = trackGeo(new THREE.CircleGeometry(0.095, 10));
+  const mouthDarkMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x451614 }));
+  const phoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.25,
+      metalness: 0.65,
+    }),
+  );
+  const flashMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfffce0,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+
   const fabricWeaveTex = createFabricWeaveTexture();
   createdTextures.push(fabricWeaveTex);
 
@@ -530,6 +568,13 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     bikeChromeMat,
     bikeLeatherMat,
     fabricWeaveTex,
+    browGeo,
+    mouthGeo,
+    phoneGeo,
+    flashGeo,
+    mouthDarkMat,
+    phoneMat,
+    flashMat,
     dispose() {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
@@ -1071,6 +1116,31 @@ export function createVillagerNpc(
   eyelidStrip.visible = false;
   head.add(eyelidStrip);
 
+  // Expressive funny facial overlay (hidden when neutral -> zero draw overhead at rest)
+  const browMat = isElder || archetype === 'professor' ? pool.hairGreyMat : pool.hairDarkMat;
+  const browL = new THREE.Mesh(pool.browGeo, browMat);
+  browL.position.set(-0.056, 0.222, 0.185);
+  browL.visible = false;
+  const browR = new THREE.Mesh(pool.browGeo, browMat);
+  browR.position.set(0.056, 0.222, 0.185);
+  browR.visible = false;
+  const funnyMouth = new THREE.Mesh(pool.mouthGeo, pool.mouthDarkMat);
+  funnyMouth.position.set(0, 0.108, 0.185);
+  funnyMouth.scale.set(1.1, 0.7, 0.45);
+  funnyMouth.visible = false;
+  head.add(browL, browR, funnyMouth);
+
+  // Optional handheld smartphone + camera flash (only visible during 'selfie' activity)
+  const selfiePhone = new THREE.Mesh(pool.phoneGeo, pool.phoneMat);
+  selfiePhone.position.set(0.02, -0.26, 0.06);
+  selfiePhone.rotation.set(-0.22, 0.15, 0.08);
+  selfiePhone.visible = false;
+  const selfieFlash = new THREE.Mesh(pool.flashGeo, pool.flashMat);
+  selfieFlash.position.set(0, 0.02, -0.02);
+  selfieFlash.visible = false;
+  selfiePhone.add(selfieFlash);
+  rightArmParts.elbow.add(selfiePhone);
+
   // Hair / Pagri Turban / Uniform Cap / Bridal Dupatta
   const hairMat = isElder || archetype === 'professor' ? pool.hairGreyMat : pool.hairDarkMat;
   if (isElder || archetype === 'groom') {
@@ -1319,7 +1389,34 @@ export function createVillagerNpc(
         eyelidStrip.visible = false;
       }
 
+      // Reset funny expression overlays & selfie phone unless active in a funny mode
+      const isFunnyFaceMode =
+        mode === 'laugh' ||
+        mode === 'slip' ||
+        mode === 'dance' ||
+        mode === 'selfie' ||
+        mode === 'wave' ||
+        mode === 'slapped' ||
+        mode === 'slapped_seated';
+      if (!isFunnyFaceMode) {
+        if (browL.visible) browL.visible = false;
+        if (browR.visible) browR.visible = false;
+        if (funnyMouth.visible) funnyMouth.visible = false;
+      }
+      if (mode !== 'selfie' && selfiePhone.visible) {
+        selfiePhone.visible = false;
+        selfieFlash.visible = false;
+      }
+
       if (mode === 'slapped' || mode === 'slapped_seated') {
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.236;
+        browR.position.y = 0.236;
+        browL.rotation.z = 0.26;
+        browR.rotation.z = -0.26;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(0.92, 1.25, 0.45);
         // actionPhase runs 0 -> 1 across the ~1.2s comical slap recoil & indignant reaction
         const p = THREE.MathUtils.clamp(actionPhase, 0, 1);
         const recoil = p < 0.38 ? Math.sin((p / 0.38) * Math.PI) : 0;
@@ -1664,6 +1761,212 @@ export function createVillagerNpc(
         return;
       }
 
+      if (mode === 'dance') {
+        // Joyful Desi Bhangra / festive groove with alternating raised arms & rhythmic knee bounce
+        const beat = t * 7.4 + seed;
+        const bounce = Math.abs(Math.sin(beat));
+        const sway = Math.sin(beat * 0.5);
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.64 + bounce * 0.085, 14, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(
+          0.05 + bounce * 0.06,
+          sway * 0.28,
+          sway * 0.14,
+        );
+        head.rotation.set(
+          -0.06 + bounce * 0.08,
+          sway * 0.22,
+          -sway * 0.16,
+        );
+        // Happy bouncing eyebrows & big laughing smile
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.228 + bounce * 0.008;
+        browR.position.y = 0.228 + bounce * 0.008;
+        browL.rotation.z = 0.14;
+        browR.rotation.z = -0.14;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.35, 0.72 + bounce * 0.35, 0.45);
+
+        const armAlt = Math.sin(beat);
+        leftArmParts.shoulder.rotation.set(-2.35 + armAlt * 0.42, 0, 0.34 + sway * 0.14);
+        rightArmParts.shoulder.rotation.set(-2.35 - armAlt * 0.42, 0, -0.34 + sway * 0.14);
+        leftArmParts.elbow.rotation.x = -0.68 - Math.max(0, armAlt) * 0.35;
+        rightArmParts.elbow.rotation.x = -0.68 - Math.max(0, -armAlt) * 0.35;
+
+        leftLegParts.hip.rotation.set(-0.18 * bounce + sway * 0.18, 0, -0.1);
+        rightLegParts.hip.rotation.set(-0.18 * bounce - sway * 0.18, 0, 0.1);
+        leftLegParts.knee.rotation.x = 0.28 * bounce + 0.06;
+        rightLegParts.knee.rotation.x = 0.28 * bounce + 0.06;
+        return;
+      }
+
+      if (mode === 'selfie') {
+        // Cheeky tourist/local selfie pose with extended phone arm & periodic camera flash!
+        const p = actionPhase % 1;
+        const headTilt = 0.22 + Math.sin(t * 2.1 + seed) * 0.06;
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.66 + Math.sin(t * 2.2) * 0.012, 10, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(-0.04, -0.22, 0.07);
+        head.rotation.set(-0.08, 0.18, headTilt);
+
+        // Cheeky grin & raised brow for camera
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.23;
+        browR.position.y = 0.224;
+        browL.rotation.z = 0.12;
+        browR.rotation.z = -0.05;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.25, 0.62, 0.45);
+
+        // Right arm extends phone forward & slightly up; left arm throws cheerful peace/wave pose
+        rightArmParts.shoulder.rotation.set(-1.58, -0.22, -0.18);
+        rightArmParts.elbow.rotation.x = -0.42;
+        leftArmParts.shoulder.rotation.set(-1.32 + Math.sin(t * 3.4) * 0.12, 0.16, 0.32);
+        leftArmParts.elbow.rotation.x = -1.15;
+
+        leftLegParts.hip.rotation.set(0.06, 0, -0.08);
+        rightLegParts.hip.rotation.set(-0.06, 0, 0.08);
+        leftLegParts.knee.rotation.x = 0.12;
+        rightLegParts.knee.rotation.x = 0.06;
+
+        selfiePhone.visible = true;
+        // Brief bright camera flash pop around mid-pose
+        const flashWindow = (p > 0.46 && p < 0.56) || (p > 0.78 && p < 0.85);
+        selfieFlash.visible = flashWindow;
+        if (flashWindow) {
+          selfieFlash.scale.setScalar(1.1 + Math.sin(t * 45) * 0.35);
+        }
+        return;
+      }
+
+      if (mode === 'laugh') {
+        // Hearty comedic belly-laugh with shoulder shakes & big open laughing mouth!
+        const chortle = Math.sin(t * 16 + seed);
+        const rock = Math.sin(t * 4.6 + seed);
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.65 + Math.abs(chortle) * 0.032, 14, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(
+          -0.08 + rock * 0.12,
+          Math.sin(t * 2.5 + seed) * 0.1,
+          chortle * 0.04,
+        );
+        head.rotation.set(
+          -0.22 + chortle * 0.12,
+          Math.sin(t * 3.1 + seed) * 0.14,
+          rock * 0.08,
+        );
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.232 + Math.abs(chortle) * 0.008;
+        browR.position.y = 0.232 + Math.abs(chortle) * 0.008;
+        browL.rotation.z = 0.18;
+        browR.rotation.z = -0.18;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.38, 0.95 + Math.abs(chortle) * 0.55, 0.45);
+
+        // One hand clutches belly, other claps/gestures merrily
+        leftArmParts.shoulder.rotation.set(-0.68 + chortle * 0.1, 0.25, 0.22);
+        leftArmParts.elbow.rotation.x = -1.25;
+        rightArmParts.shoulder.rotation.set(-0.92 - Math.abs(rock) * 0.35, -0.18, -0.22);
+        rightArmParts.elbow.rotation.x = -1.15 + chortle * 0.2;
+
+        leftLegParts.hip.rotation.set(0.05, 0, -0.07);
+        rightLegParts.hip.rotation.set(-0.05, 0, 0.07);
+        leftLegParts.knee.rotation.x = 0.12;
+        rightLegParts.knee.rotation.x = 0.12;
+        return;
+      }
+
+      if (mode === 'slip') {
+        // Harmless comedic slip & stumble (actionPhase 0 -> 1): whoa! windmill arms -> funny dust-off!
+        const p = THREE.MathUtils.clamp(actionPhase, 0, 1);
+        const stumble = p < 0.55 ? Math.sin((p / 0.55) * Math.PI) : 0;
+        const recover = p >= 0.5 ? Math.sin(((p - 0.5) / 0.5) * Math.PI) : 0;
+        const flail = Math.sin(t * 24);
+
+        const dipY = 0.66 - stumble * 0.18 - recover * 0.06 + Math.abs(flail) * 0.025 * stumble;
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, dipY, 18, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, -stumble * 0.14, 14, dt);
+
+        torso.rotation.set(
+          -0.46 * stumble + 0.18 * recover,
+          flail * 0.14 * stumble,
+          flail * 0.22 * stumble,
+        );
+        head.rotation.set(
+          0.22 * stumble - 0.08 * recover,
+          Math.sin(t * 10) * 0.24 * recover,
+          -flail * 0.18 * stumble,
+        );
+
+        // Surprised "O" face & wide eyebrows during stumble, sheepish grin on recovery
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.238;
+        browR.position.y = 0.238;
+        browL.rotation.z = stumble > 0.2 ? 0.25 : 0.08;
+        browR.rotation.z = stumble > 0.2 ? -0.25 : -0.08;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(
+          stumble > 0.2 ? 0.85 : 1.15,
+          stumble > 0.2 ? 1.32 : 0.55,
+          0.45,
+        );
+
+        // Windmilling arms trying to keep balance, then dusting trousers off
+        leftArmParts.shoulder.rotation.set(
+          (-1.75 + flail * 0.75) * stumble - 0.45 * recover,
+          0,
+          0.62 * stumble + 0.18 * recover,
+        );
+        rightArmParts.shoulder.rotation.set(
+          (-1.75 - flail * 0.75) * stumble - 0.52 * recover,
+          0,
+          -0.62 * stumble - 0.18 * recover,
+        );
+        leftArmParts.elbow.rotation.x = -0.35 - 0.5 * recover;
+        rightArmParts.elbow.rotation.x = -0.35 - 0.5 * recover;
+
+        // One foot kicks out forward comically on the slip!
+        leftLegParts.hip.rotation.set(-0.92 * stumble, 0, -0.14 * stumble);
+        rightLegParts.hip.rotation.set(0.32 * stumble - 0.18 * recover, 0, 0.14 * stumble);
+        leftLegParts.knee.rotation.x = 0.18 * stumble + 0.22 * recover;
+        rightLegParts.knee.rotation.x = 0.65 * stumble + 0.25 * recover;
+        return;
+      }
+
+      if (mode === 'wave') {
+        // Warm friendly greeting wave with side-to-side palm sway & happy grin
+        const wv = Math.sin(t * 9.2 + seed);
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.66 + Math.abs(wv) * 0.014, 12, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(0.02, -0.1, -0.05 + wv * 0.03);
+        head.rotation.set(-0.04, 0.08, 0.1 + wv * 0.05);
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.228;
+        browR.position.y = 0.228;
+        browL.rotation.z = 0.1;
+        browR.rotation.z = -0.1;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.25, 0.65, 0.45);
+
+        rightArmParts.shoulder.rotation.set(-2.55, 0, -0.38 + wv * 0.34);
+        rightArmParts.elbow.rotation.x = -0.38 - Math.max(0, wv) * 0.28;
+        leftArmParts.shoulder.rotation.set(-0.14, 0, 0.14);
+        leftArmParts.elbow.rotation.x = -0.28;
+
+        leftLegParts.hip.rotation.set(0.02, 0, -0.05);
+        rightLegParts.hip.rotation.set(-0.02, 0, 0.05);
+        leftLegParts.knee.rotation.x = 0.06;
+        rightLegParts.knee.rotation.x = 0.06;
+        return;
+      }
+
       if (mode === 'talk' || mode === 'sell' || mode === 'buy') {
         const wave = Math.sin(t * (mode === 'sell' ? 3.4 : 2.6) + seed);
         const wave2 = Math.cos(t * 1.9 + seed);
@@ -1679,7 +1982,10 @@ export function createVillagerNpc(
         leftLegParts.knee.rotation.x = 0.06;
         rightLegParts.knee.rotation.x = 0.06;
 
-        // Expressive bargaining / market / chatting gestures
+        // Expressive bargaining / market / chatting gestures + subtle speaking mouth motion
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(0.95, 0.35 + Math.abs(Math.sin(t * 7.5 + seed)) * 0.55, 0.45);
+
         const rightLift =
           mode === 'sell'
             ? -0.72 - Math.max(0, wave) * 0.45
@@ -3707,11 +4013,14 @@ export function createVillageAnimal(
         return;
       }
 
-      // --- STANDING / WALKING / GRAZING / SNIFFING / GROOMING / ALERT ---
-      const isWalking = (mode === 'walk' || mode === 'scurry') && speed > 0.08;
+      // --- STANDING / WALKING / GRAZING / SNIFFING / GROOMING / ALERT / CHASE_TAIL / EAT_PLANT ---
+      const isChasingTail = mode === 'chase_tail';
+      const isEatingPlant = mode === 'eat_plant';
+      const isWalking = (mode === 'walk' || mode === 'scurry' || isChasingTail) && (speed > 0.08 || isChasingTail);
       if (isWalking) {
-        const cadence =
-          species === 'cat'
+        const cadence = isChasingTail
+          ? 14.5
+          : species === 'cat'
             ? 6.8 + speed * 2.8
             : species === 'dog'
               ? 6.4 + speed * 2.5
@@ -3722,13 +4031,15 @@ export function createVillageAnimal(
       }
 
       const stride = isWalking
-        ? species === 'cat'
-          ? 0.58
-          : species === 'dog'
-            ? 0.62
-            : species === 'goat'
-              ? 0.54
-              : 0.36
+        ? isChasingTail
+          ? 0.68
+          : species === 'cat'
+            ? 0.58
+            : species === 'dog'
+              ? 0.62
+              : species === 'goat'
+                ? 0.54
+                : 0.36
         : 0;
 
       // Realistic quadruped gait phases:
@@ -3776,21 +4087,31 @@ export function createVillageAnimal(
       const cw = Math.cos(rig.walkPhase);
       const bob = isWalking
         ? Math.abs(sw) *
-          (species === 'cat' ? 0.018 : species === 'dog' ? 0.036 : species === 'goat' ? 0.032 : 0.022)
+          (isChasingTail ? 0.052 : species === 'cat' ? 0.018 : species === 'dog' ? 0.036 : species === 'goat' ? 0.032 : 0.022)
         : Math.sin(t * 1.7) * 0.005;
 
       bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, baseBodyY + bob - catCrouch, k, dt);
-      // Subtle living weight-shift during idle & grazing
+      // Subtle living weight-shift during idle & grazing (or playful banking lean while dog chases tail!)
       const idleShift = !isWalking ? Math.sin(t * 0.65 + seed) * 0.012 : 0;
       bodyGroup.rotation.z = THREE.MathUtils.damp(
         bodyGroup.rotation.z,
-        isWalking ? cw * (species === 'buffalo' ? 0.04 : 0.028) : idleShift,
+        isChasingTail
+          ? 0.16 + cw * 0.06
+          : isWalking
+            ? cw * (species === 'buffalo' ? 0.04 : 0.028)
+            : idleShift,
         k,
         dt,
       );
       bodyGroup.rotation.x = THREE.MathUtils.damp(
         bodyGroup.rotation.x,
-        mode === 'graze' || mode === 'sniff' ? 0.06 : mode === 'groom' ? 0.14 : 0,
+        isEatingPlant
+          ? 0.14
+          : mode === 'graze' || mode === 'sniff'
+            ? 0.06
+            : mode === 'groom'
+              ? 0.14
+              : 0,
         6,
         dt,
       );
@@ -3803,7 +4124,23 @@ export function createVillageAnimal(
       let targetJawX = 0.02;
       let targetJawY = 0;
 
-      if (mode === 'graze') {
+      if (isChasingTail) {
+        // Goofy dog twisting neck sharply toward its own wagging tail while spinning!
+        targetNeckX = 0.24 + Math.sin(t * 12) * 0.08;
+        targetNeckY = 0.92;
+        targetHeadX = 0.12;
+        targetHeadZ = -0.24;
+        targetJawX = 0.22 + Math.abs(Math.sin(t * 15)) * 0.18;
+      } else if (isEatingPlant) {
+        // Goat eagerly munching bushes/plants with happy rapid chomping & head tugs!
+        const tug = Math.sin(t * 5.8 + seed);
+        targetNeckX = 0.48 + tug * 0.18;
+        targetNeckY = Math.sin(t * 2.4 + seed) * 0.28;
+        targetHeadX = 0.16 - tug * 0.14;
+        targetHeadZ = Math.sin(t * 4.2) * 0.12;
+        targetJawX = 0.12 + Math.abs(Math.sin(t * 9.2)) * 0.22;
+        targetJawY = Math.sin(t * 9.2) * 0.1;
+      } else if (mode === 'graze') {
         targetNeckX = (species === 'goat' ? 0.86 : 0.78) + Math.sin(t * 3.2) * 0.07;
         targetNeckY = Math.sin(t * 1.15 + seed) * 0.26;
         targetHeadX = 0.22 + Math.sin(t * 4.5) * 0.06;
@@ -3876,12 +4213,12 @@ export function createVillageAnimal(
           );
         }
       } else if (species === 'dog') {
-        const wagFreq = excited ? 14.5 : isWalking ? 10.5 : mode === 'sniff' ? 9.0 : 6.8;
-        const wagAmp = excited ? 0.56 : isWalking ? 0.44 : 0.34;
+        const wagFreq = isChasingTail ? 19.0 : excited ? 14.5 : isWalking ? 10.5 : mode === 'sniff' ? 9.0 : 6.8;
+        const wagAmp = isChasingTail ? 0.72 : excited ? 0.56 : isWalking ? 0.44 : 0.34;
         tail.rotation.z = Math.sin(t * wagFreq) * wagAmp;
-        tail.rotation.x = excited ? -0.18 : 0;
+        tail.rotation.x = isChasingTail ? -0.28 : excited ? -0.18 : 0;
       } else if (species === 'goat') {
-        tail.rotation.z = Math.sin(t * (isWalking ? 8.5 : 5.5)) * 0.34;
+        tail.rotation.z = Math.sin(t * (isEatingPlant ? 12.5 : isWalking ? 8.5 : 5.5)) * (isEatingPlant ? 0.46 : 0.34);
       } else {
         // Periodic energetic fly-swat whip on cow & buffalo tails
         const swatPhase = (t * 0.35 + seed) % 5.0;

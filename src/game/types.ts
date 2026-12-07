@@ -12,6 +12,8 @@ export type VehicleType = 'bicycle' | 'scooter';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
+export type PubgGraphicStyle = 'realistic' | 'classic' | 'colorful' | 'movie';
+
 export type AgeGroup = 'child' | 'teen';
 
 export type OutfitStyle =
@@ -258,6 +260,7 @@ export interface HudSnapshot {
   cameraSettings: CameraSettings;
   audioSettings: AudioSettings;
   graphicsQuality: GraphicsQuality;
+  graphicsStyle: PubgGraphicStyle;
   currentLevelId: number;
   unlockedLevel: number;
   newlyUnlockedLevel: number | null;
@@ -354,10 +357,13 @@ export interface SeatSpot {
   floorY?: number;
   rotY: number;
   label: string;
-  kind: 'charpai' | 'bench' | 'chair' | 'sofa' | 'swing';
+  kind: 'charpai' | 'bench' | 'chair' | 'sofa' | 'swing' | 'spin_chair';
   swingPivot?: THREE.Object3D;
   swingRadius?: number;
   swingPhase?: number;
+  spinPivot?: THREE.Object3D;
+  spinAngle?: number;
+  spinVelocity?: number;
 }
 
 export interface EscalatorZone {
@@ -374,6 +380,37 @@ export interface EscalatorZone {
   endY: number;
   speed: number;
   direction: 'up' | 'down';
+  label: string;
+}
+
+export interface MovingTrainCar {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  halfWidth: number;
+  halfLength: number;
+  height: number;
+  isEngine: boolean;
+}
+
+export interface MovingTrainHazard {
+  id: string;
+  label: string;
+  cars: MovingTrainCar[];
+  speed: number;
+}
+
+export interface RotatingPlatformZone {
+  id: string;
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  radiusZ?: number;
+  innerRadius?: number;
+  surfaceY: number;
+  angularSpeed: number;
+  rotateYaw?: boolean;
   label: string;
 }
 
