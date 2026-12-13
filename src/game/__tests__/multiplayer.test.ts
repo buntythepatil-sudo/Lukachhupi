@@ -516,7 +516,9 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     expect(seekers).toHaveLength(1);
     expect(hiders).toHaveLength(2);
 
-    // Mid-match join attempt is rejected
+    // Locked room still rejects mid-match join attempts
+    const serverRoom = hub.rooms.get(p1.room.code)!;
+    serverRoom.isLocked = true;
     const midJoiner = await connectClient();
     midJoiner.send({
       type: 'join_room',
@@ -524,7 +526,8 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
       customization: makeCustomization('MidJoiner'),
     });
     const midErr = await midJoiner.nextMessage((m) => m.type === 'error');
-    expect(midErr.message).toMatch(/currently in a match/i);
+    expect(midErr.message).toMatch(/locked by the host/i);
+    serverRoom.isLocked = false;
 
     const clientsById = new Map([
       [p1.playerId, p1],
@@ -536,7 +539,6 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     const hider2 = clientsById.get(hiders[1].id)!;
 
     // Position seeker and hider1 directly on top of each other on server to test countdown lock first
-    const serverRoom = hub.rooms.get(p1.room.code)!;
     const serverSeeker = serverRoom.players.get(seeker.playerId)!;
     const serverHider1 = serverRoom.players.get(hider1.playerId)!;
     const serverHider2 = serverRoom.players.get(hider2.playerId)!;
@@ -617,6 +619,67 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     );
     expect(tagCaughtEvents).toHaveLength(1);
     expect(matchEndEvents).toHaveLength(1);
+  });
+
+  it('allows friends to join an active game via invite code as Hider during countdown and as Spectator mid-match', async () => {
+    const p1 = await createHostedRoom('HostInvite');
+    const p2 = await joinExistingRoom(p1.room.code, 'GuestOne');
+
+    p1.client.send({ type: 'start_match' });
+    await p1.client.nextMessage(
+      (m) => m.type === 'room_state' && m.room?.phase === 'playing',
+    );
+    await p2.client.nextMessage(
+      (m) => m.type === 'room_state' && m.room?.phase === 'playing',
+    );
+
+    // Friend 1 joins via room code while hide countdown is still active -> spawns as active Hider
+    const serverRoom = hub.rooms.get(p1.room.code)!;
+    serverRoom.countdownTimer = 5;
+    const countdownFriend = await joinExistingRoom(p1.room.code, 'CountdownFriend');
+    const countdownPlayer = countdownFriend.room.players.find(
+      (p) => p.id === countdownFriend.playerId,
+    )!;
+    expect(countdownFriend.room.phase).toBe('playing');
+    expect(countdownPlayer.role).toBe('hider');
+    expect(countdownPlayer.caught).toBe(false);
+    expect(countdownPlayer.liveStatus).toBe('moving');
+
+    // End countdown so seek phase is active
+    serverRoom.countdownTimer = 0;
+
+    // Friend 2 joins via room code after seek phase started -> joins live game as Spectator
+    const spectatorFriend = await joinExistingRoom(p1.room.code, 'SpectatorFriend');
+    const spectatorPlayer = spectatorFriend.room.players.find(
+      (p) => p.id === spectatorFriend.playerId,
+    )!;
+    expect(spectatorFriend.room.phase).toBe('playing');
+    expect(spectatorPlayer.role).toBe('hider');
+    expect(spectatorPlayer.caught).toBe(true);
+    expect(spectatorPlayer.liveStatus).toBe('caught');
+    expect(serverRoom.players.get(spectatorFriend.playerId)?.joinedAsSpectator).toBe(
+      true,
+    );
+
+    // Return to lobby and start next round -> former spectator is now an active participant
+    p1.client.send({ type: 'return_to_lobby' });
+    await p1.client.nextMessage(
+      (m) => m.type === 'room_state' && m.room?.phase === 'lobby',
+    );
+    p1.client.send({ type: 'start_match' });
+    const round2 = await spectatorFriend.client.nextMessage(
+      (m) =>
+        m.type === 'room_state' &&
+        m.room?.phase === 'playing' &&
+        m.room.roundNumber >= 2,
+    );
+    const round2Spectator = round2.room!.players.find(
+      (p) => p.id === spectatorFriend.playerId,
+    )!;
+    expect(round2Spectator.caught).toBe(false);
+    expect(serverRoom.players.get(spectatorFriend.playerId)?.joinedAsSpectator).toBe(
+      false,
+    );
   });
 
   it('awards Hiders win when seeker leaves mid-match with multiple hiders still playing', async () => {

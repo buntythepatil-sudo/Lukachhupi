@@ -691,6 +691,7 @@ interface ServerPlayer {
   role: TeamRole;
   caught: boolean;
   caughtAtSeconds: number | null;
+  joinedAsSpectator?: boolean;
   isHiding: boolean;
   liveStatus: PlayerLiveStatus;
   x: number;
@@ -1149,6 +1150,7 @@ export function createMultiplayerHub(
         avatarId: string;
       }> = [];
       for (const p of room.players.values()) {
+        if (p.joinedAsSpectator) continue;
         if (p.role === winningRole && p.authUid) {
           verifiedWinners.push({
             uid: p.authUid,
@@ -1167,13 +1169,13 @@ export function createMultiplayerHub(
 
       // Authoritatively update Firestore account progression for verified online participants
       const totalHiders = Array.from(room.players.values()).filter(
-        (p) => p.role === 'hider',
+        (p) => p.role === 'hider' && !p.joinedAsSpectator,
       ).length;
       const remainingHiders = Array.from(room.players.values()).filter(
-        (p) => p.role === 'hider' && !p.caught,
+        (p) => p.role === 'hider' && !p.caught && !p.joinedAsSpectator,
       ).length;
       for (const p of room.players.values()) {
-        if (!p.fsSession) continue;
+        if (!p.fsSession || p.joinedAsSpectator) continue;
         const playerWon = p.role === winningRole;
         void recordVerifiedMatchOutcomeToFirestoreAccount(p.fsSession, {
           levelId: room.levelId,
@@ -1254,6 +1256,7 @@ export function createMultiplayerHub(
         for (const p of room.players.values()) {
           p.caught = false;
           p.caughtAtSeconds = null;
+          p.joinedAsSpectator = false;
           p.isHiding = false;
           p.liveStatus = 'waiting';
         }
@@ -1329,6 +1332,7 @@ export function createMultiplayerHub(
       if (!p) continue;
       p.caught = false;
       p.caughtAtSeconds = null;
+      p.joinedAsSpectator = false;
       p.isHiding = false;
       p.moveSpeed = 0;
       p.animState = 'idle';
@@ -1692,14 +1696,6 @@ export function createMultiplayerHub(
         });
         return;
       }
-      if (room.phase === 'playing') {
-        sendJson(ws, {
-          type: 'error',
-          message: `Room ${code} is currently in a match. Try joining once the round finishes.`,
-        });
-        return;
-      }
-
       if (meta.roomCode && meta.playerId) {
         const oldRoom = rooms.get(meta.roomCode);
         if (oldRoom) removePlayerFromRoom(oldRoom, meta.playerId);
@@ -1717,6 +1713,15 @@ export function createMultiplayerHub(
       }
 
       const now = Date.now();
+      const levelSpawns = LEVEL_SERVER_SPAWNS[room.levelId] ?? LEVEL_SERVER_SPAWNS[1];
+      const spawnTuple =
+        levelSpawns.hiders[room.players.size % levelSpawns.hiders.length] ?? [0, 7.2, 0];
+      const isJoiningLiveMatch = room.phase === 'playing';
+      const isJoiningEndedMatch = room.phase === 'ended';
+      const canJoinAsActiveHider = isJoiningLiveMatch && room.countdownTimer > 0;
+      const joinedAsSpectator =
+        (isJoiningLiveMatch && !canJoinAsActiveHider) || isJoiningEndedMatch;
+
       const player: ServerPlayer = {
         id: playerId,
         reconnectToken,
@@ -1730,18 +1735,24 @@ export function createMultiplayerHub(
         name: customization.name,
         customization,
         role: 'hider',
-        caught: false,
+        caught: joinedAsSpectator,
         caughtAtSeconds: null,
+        joinedAsSpectator,
         isHiding: false,
-        liveStatus: 'waiting',
-        x: 0,
+        liveStatus:
+          room.phase === 'lobby'
+            ? 'waiting'
+            : joinedAsSpectator
+              ? 'caught'
+              : 'moving',
+        x: isJoiningLiveMatch ? spawnTuple[0] : 0,
         y: 0,
-        z: 7.2,
-        rotY: 0,
+        z: isJoiningLiveMatch ? spawnTuple[1] : 7.2,
+        rotY: isJoiningLiveMatch ? spawnTuple[2] : 0,
         moveSpeed: 0,
         animState: 'idle',
         expression: undefined,
-        dirtyPosition: false,
+        dirtyPosition: isJoiningLiveMatch,
         lastStateAt: now,
         lastTagAt: 0,
         chatTimestamps: [],
@@ -1757,10 +1768,26 @@ export function createMultiplayerHub(
 
       room.players.set(playerId, player);
       room.playerOrder.push(playerId);
+      if (isJoiningLiveMatch) {
+        room.dirtyPositions = true;
+      }
       meta.roomCode = code;
       meta.playerId = playerId;
 
-      setRoomBanner(room, `${player.name} joined the lobby!`, 2600);
+      if (canJoinAsActiveHider) {
+        setRoomBanner(room, `${player.name} joined the game as a Hider!`, 2800);
+      } else if (isJoiningLiveMatch) {
+        setRoomBanner(
+          room,
+          `${player.name} joined to spectate — plays next round!`,
+          3000,
+        );
+      } else if (isJoiningEndedMatch) {
+        setRoomBanner(room, `${player.name} joined for the next round!`, 2600);
+      } else {
+        setRoomBanner(room, `${player.name} joined the lobby!`, 2600);
+      }
+
       sendJson(ws, {
         type: 'room_joined',
         playerId,
@@ -1983,6 +2010,7 @@ export function createMultiplayerHub(
       for (const p of room.players.values()) {
         p.caught = false;
         p.caughtAtSeconds = null;
+        p.joinedAsSpectator = false;
         p.isHiding = false;
         p.y = 0;
         p.moveSpeed = 0;

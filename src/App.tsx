@@ -72,6 +72,7 @@ import {
   RankPanelTab,
 } from './components/RankAndMissionsPanel';
 import { RankEmblem } from './components/RankEmblem';
+import { RoomInviteCodeModal } from './components/RoomInviteCodeModal';
 import { TouchJoystick } from './components/TouchJoystick';
 import {
   WhatsAppInviteButton,
@@ -495,6 +496,8 @@ export default function App() {
   const [copiedNotice, setCopiedNotice] = useState<'code' | 'link' | null>(
     null,
   );
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const closeInviteModalOnJoinRef = useRef(false);
 
   // Real-time room chat, quick chat, emotes, mute & reporting state
   const [chatMessages, setChatMessages] = useState<ChatMessagePayload[]>([]);
@@ -1240,6 +1243,10 @@ export default function App() {
             setShowAudioSettings(false);
             setShowEmotePicker(false);
           }
+          if (closeInviteModalOnJoinRef.current) {
+            closeInviteModalOnJoinRef.current = false;
+            setShowInviteModal(false);
+          }
           engine.syncOnlineRoom(room, playerId);
         } else {
           liveStatusRef.current = {};
@@ -1249,6 +1256,8 @@ export default function App() {
           setShowChatDrawer(false);
           setShowEmotePicker(false);
           setReportTarget(null);
+          closeInviteModalOnJoinRef.current = false;
+          setShowInviteModal(false);
           engine.exitOnlineMode();
         }
       },
@@ -2127,15 +2136,19 @@ export default function App() {
     [],
   );
 
-  const handleCreateRoom = () => {
+  const handleCreateRoom = (overridePin?: string) => {
     setRoomError(null);
     const levelToUse = isLevelUnlocked(hud.currentLevelId, hud.unlockedLevel)
       ? hud.currentLevelId
       : Math.min(hud.currentLevelId, hud.unlockedLevel);
-    const cleanedPin = createRoomPin.trim();
+    const rawPin = overridePin !== undefined ? overridePin : createRoomPin;
+    const cleanedPin = rawPin.trim();
     if (cleanedPin.length > 0 && cleanedPin.length < 4) {
       setRoomError('Optional room PIN must be 4 to 12 characters.');
       return;
+    }
+    if (overridePin !== undefined) {
+      setCreateRoomPin(cleanedPin);
     }
     void getVerifiedAuthToken().then((authToken) => {
       mpClientRef.current?.createRoom(
@@ -2149,7 +2162,11 @@ export default function App() {
     });
   };
 
-  const handleJoinRoom = (e?: React.FormEvent, overrideCode?: string) => {
+  const handleJoinRoom = (
+    e?: React.FormEvent,
+    overrideCode?: string,
+    overridePin?: string,
+  ) => {
     if (e) e.preventDefault();
     const cleaned = (overrideCode ?? joinCodeInput).trim().toUpperCase();
     if (cleaned.length < 4) {
@@ -2157,7 +2174,7 @@ export default function App() {
       return;
     }
     setRoomError(null);
-    const cleanedPin = joinRoomPin.trim();
+    const cleanedPin = (overridePin !== undefined ? overridePin : joinRoomPin).trim();
     void getVerifiedAuthToken().then((authToken) => {
       mpClientRef.current?.joinRoom(
         cleaned,
@@ -2621,6 +2638,30 @@ export default function App() {
               <span className="hidden sm:inline">Settings</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setShowInviteModal(true);
+                setShowAudioSettings(false);
+                setShowCameraSettings(false);
+                setShowScoreboard(false);
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-label={
+                isInOnlineRoom
+                  ? `Invite friend via room code ${onlineRoom.code}`
+                  : 'Invite friend via code'
+              }
+              className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 min-w-[28px] min-h-[30px] sm:min-h-[42px] rounded-lg border px-1.5 sm:px-3.5 py-1 sm:py-2 text-[10px] sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                showInviteModal
+                  ? 'bg-amber-500 text-[#1d140e] border-amber-200'
+                  : 'bg-[#1d140e]/82 hover:bg-[#2c1f16] text-amber-100 border-amber-300/35'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <span className="hidden sm:inline">Invite</span>
+            </button>
+
             {isInOnlineRoom && (
               <button
                 type="button"
@@ -2712,13 +2753,24 @@ export default function App() {
                 onPointerDown={(e) => e.stopPropagation()}
                 className="absolute top-12 sm:top-16 right-2 sm:right-3.5 z-10 w-[238px] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl border border-amber-200/20 bg-[#1d140e]/92 px-3 py-2.5 shadow-xl"
               >
-                <div className="flex items-center justify-between border-b border-amber-100/12 pb-1.5">
-                  <span className="text-[11px] font-bold tracking-wide text-amber-200">
+                <div className="flex items-center justify-between gap-2 border-b border-amber-100/12 pb-1.5">
+                  <span className="text-[11px] font-bold tracking-wide text-amber-200 truncate">
                     Room {onlineRoom.code} · Round {onlineRoom.roundNumber}
                   </span>
-                  <span className="text-[11px] font-mono tabular-nums text-amber-100/70">
-                    {onlineRoom.players.length}/{MAX_ROOM_PLAYERS}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowInviteModal(true)}
+                      aria-label="Invite friend via room code"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300/35 bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 transition-colors cursor-pointer"
+                    >
+                      <UserPlus className="w-3 h-3" aria-hidden="true" />
+                      <span>Invite</span>
+                    </button>
+                    <span className="text-[11px] font-mono tabular-nums text-amber-100/70">
+                      {onlineRoom.players.length}/{MAX_ROOM_PLAYERS}
+                    </span>
+                  </div>
                 </div>
                 <div className="mt-2 space-y-1.5 max-h-[215px] overflow-y-auto pr-0.5 text-xs">
                   {onlineRoom.players.map((p) => {
@@ -5060,7 +5112,7 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={handleCreateRoom}
+                          onClick={() => handleCreateRoom()}
                           className="mt-2 w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[44px] rounded-xl bg-[#d96b27] hover:bg-[#e57731] active:scale-[0.98] px-3 py-2 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
                         >
                           <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
@@ -5210,7 +5262,17 @@ export default function App() {
                               ) : (
                                 <Link2 className="w-3 h-3" aria-hidden="true" />
                               )}
-                              <span>{copiedNotice === 'link' ? 'Copied' : 'Invite'}</span>
+                              <span>{copiedNotice === 'link' ? 'Copied' : 'Link'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowInviteModal(true)}
+                              aria-label="Invite friend via code"
+                              className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[38px] rounded-lg border border-amber-300/45 bg-[#d96b27] hover:bg-[#e57731] px-2.5 py-1 text-[11px] font-bold text-white transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              <UserPlus className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>Invite</span>
                             </button>
                           </div>
                         </div>
@@ -6428,15 +6490,14 @@ export default function App() {
             {isInOnlineRoom ? (
               <div className="mt-3 space-y-2">
                 {onlineRoom.players.length < MAX_ROOM_PLAYERS && (
-                  <WhatsAppInviteButton
-                    roomCode={onlineRoom.code}
-                    hostName={displayChosenName}
-                    mapName={getLevelConfig(onlineRoom.levelId).name}
-                    hasPasscode={onlineRoom.hasPasscode}
-                    playerCount={onlineRoom.players.length}
-                    maxPlayers={MAX_ROOM_PLAYERS}
-                    label={`Invite Friends on WhatsApp (${onlineRoom.code})`}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowInviteModal(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] rounded-xl border border-amber-300/40 bg-[#2a1c13] hover:bg-[#382519] px-3.5 py-2 text-xs sm:text-sm font-bold text-amber-100 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                    <span>Invite Friend via Code ({onlineRoom.code})</span>
+                  </button>
                 )}
                 {isOnlineHost ? (
                   <>
@@ -6504,6 +6565,15 @@ export default function App() {
                     <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowInviteModal(true)}
+                  className="mt-2 w-full inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] rounded-xl border border-amber-300/35 bg-[#2a1c13] hover:bg-[#382519] px-3.5 py-2 text-xs sm:text-sm font-bold text-amber-100 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Invite Friend via Room Code</span>
+                </button>
 
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
                   <button
@@ -6775,6 +6845,46 @@ export default function App() {
 
         return null;
       })()}
+
+      {/* Invite Friend via Room Code Modal (works from waiting room, live online game, solo game, and post-match) */}
+      {showInviteModal && (
+        <RoomInviteCodeModal
+          roomCode={onlineRoom?.code ?? null}
+          roomPhase={onlineRoom?.phase}
+          levelId={onlineRoom ? onlineRoom.levelId : hud.currentLevelId}
+          mapName={
+            getLevelConfig(onlineRoom ? onlineRoom.levelId : hud.currentLevelId)
+              .name
+          }
+          playerCount={onlineRoom ? onlineRoom.players.length : 1}
+          maxPlayers={MAX_ROOM_PLAYERS}
+          hostName={displayChosenName}
+          isHost={isOnlineHost}
+          isLocked={Boolean(onlineRoom?.isLocked)}
+          hasPasscode={Boolean(onlineRoom?.hasPasscode)}
+          roomPin={isOnlineHost ? createRoomPin : undefined}
+          countdownSeconds={hud.countdownSeconds}
+          roomError={roomError}
+          friends={firebaseUser ? friends : []}
+          invitedFriendMap={lobbyInvitedMap}
+          onInviteFriend={handleInviteFriendToRoom}
+          onToggleLock={handleToggleRoomLock}
+          onCreateRoomForCurrentMap={(pin) => {
+            closeInviteModalOnJoinRef.current = false;
+            setStartScreen('online');
+            handleCreateRoom(pin ?? '');
+          }}
+          onJoinRoomByCode={(code, pin) => {
+            closeInviteModalOnJoinRef.current = true;
+            setJoinCodeInput(code);
+            handleJoinRoom(undefined, code, pin ?? '');
+          }}
+          onClose={() => {
+            closeInviteModalOnJoinRef.current = false;
+            setShowInviteModal(false);
+          }}
+        />
+      )}
 
       {/* Transient Safety / Mute / Report Confirmation Notice */}
       {safetyNotice && (
