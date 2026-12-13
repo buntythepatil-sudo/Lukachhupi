@@ -4,12 +4,16 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkAuthRateLimit,
+  deriveAuthProofId,
+  deriveRecoveryProofId,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
   resetCachedSessionKeyForTests,
+  resetFirestoreAccountPassword,
   resolveSessionEncryptionKey,
   sanitizeAccountProfileFields,
   validateAccountPassword,
+  validateAccountRecoverySecret,
   validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
 } from '../../server/firestoreAccountService';
@@ -203,6 +207,45 @@ describe('Session Key Management & Auth Token Security', () => {
     }
     expect(allowedCount).toBe(5);
     expect(blocked).toBe(true);
+  });
+
+  it('validates recovery secrets, enforces PBKDF2 domain separation between password and recovery proofs, and rejects invalid reset payloads cleanly', async () => {
+    expect(validateAccountRecoverySecret('abc')).toBeNull();
+    expect(validateAccountRecoverySecret('   ')).toBeNull();
+    expect(validateAccountRecoverySecret('  Mango   1995  ')).toBe('mango 1995');
+
+    const authProof = deriveAuthProofId('raju_95', 'mango1995');
+    const recoveryProof = deriveRecoveryProofId('raju_95', 'mango1995');
+    expect(authProof).toMatch(/^[a-f0-9]{64}$/);
+    expect(recoveryProof).toMatch(/^[a-f0-9]{64}$/);
+    // Recovery secret proof must never collide with login password proof
+    expect(recoveryProof).not.toBe(authProof);
+
+    // Different users with same recovery secret must also produce distinct proofs
+    const otherUserRecoveryProof = deriveRecoveryProofId('meena_95', 'mango1995');
+    expect(otherUserRecoveryProof).not.toBe(recoveryProof);
+
+    const shortPassRes = await resetFirestoreAccountPassword({
+      username: 'raju_95',
+      recoverySecret: 'mango1995',
+      newPassword: '123',
+    });
+    expect(shortPassRes.ok).toBe(false);
+    if (!shortPassRes.ok) {
+      expect(shortPassRes.status).toBe(400);
+    }
+
+    // Invalid username or too-short recovery secret returns generic non-enumerating 401
+    const badRecoveryRes = await resetFirestoreAccountPassword({
+      username: 'raju_95',
+      recoverySecret: 'no',
+      newPassword: 'newpassword123',
+    });
+    expect(badRecoveryRes.ok).toBe(false);
+    if (!badRecoveryRes.ok) {
+      expect(badRecoveryRes.status).toBe(401);
+      expect(badRecoveryRes.error).toMatch(/Invalid username or recovery/i);
+    }
   });
 });
 

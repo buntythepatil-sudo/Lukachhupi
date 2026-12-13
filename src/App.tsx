@@ -598,7 +598,9 @@ export default function App() {
   const applyResolvedProfile = useCallback((next: PlayerStatsProfile) => {
     profileRef.current = next;
     setPlayerProfile(next);
-    saveLocalPlayerProfile(next);
+    if (!firestoreAccountRef.current) {
+      saveLocalPlayerProfile(next);
+    }
     engineRef.current?.setUnlockedLevel(next.unlockedLevel);
     if (next.identityCustomized) {
       setCustomization((prev) => ({
@@ -1458,6 +1460,7 @@ export default function App() {
   const handleCreateFirestoreAccount = async (
     username: string,
     password: string,
+    recoverySecret?: string,
   ) => {
     setAuthBusy(true);
     setSyncError(null);
@@ -1469,6 +1472,7 @@ export default function App() {
       const { account, profile } = await registerWithFirestoreAccount({
         username,
         password,
+        recoverySecret,
         avatarId: profileRef.current.avatarId,
         initialProfile: profileRef.current,
       });

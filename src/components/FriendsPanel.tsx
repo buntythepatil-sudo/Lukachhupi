@@ -41,7 +41,11 @@ interface FriendsPanelProps {
   incomingInvites: RoomInviteRecord[];
   activeRoomCode: string | null;
   friendsNotice: string | null;
-  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onCreateFirestoreAccount: (
+    username: string,
+    password: string,
+    recoverySecret?: string,
+  ) => Promise<void>;
   onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
   onSignInGoogleRedirect?: () => void;

@@ -51,6 +51,7 @@ let inMemoryDirectSession: DirectFirestoreAccountSession | null = null;
 
 // Client-side rate-limit tracking for direct static-host fallback
 const directLoginTimestamps: number[] = [];
+const directResetTimestamps: number[] = [];
 
 export function getFirestoreAccountToken(): string | null {
   return inMemoryAccountToken;
@@ -62,25 +63,8 @@ export function clearFirestoreAccountToken(): void {
 }
 
 export function getRememberedFirestoreHandle(): string {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return '';
-    const stored = window.localStorage.getItem(LAST_HANDLE_STORAGE_KEY) || '';
-    const cleaned = stored.replace(/\s+/g, '').replace(/^@+/, '').toLowerCase();
-    return HANDLE_PATTERN.test(cleaned) ? cleaned : '';
-  } catch {
-    return '';
-  }
-}
-
-function rememberFirestoreHandle(usernameLower: string): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    if (HANDLE_PATTERN.test(usernameLower)) {
-      window.localStorage.setItem(LAST_HANDLE_STORAGE_KEY, usernameLower);
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
+  clearRememberedFirestoreHandle();
+  return '';
 }
 
 function clearRememberedFirestoreHandle(): void {
@@ -91,6 +75,9 @@ function clearRememberedFirestoreHandle(): void {
     // Ignore storage errors
   }
 }
+
+// Purge any legacy saved username on load so browser storage never retains credentials
+clearRememberedFirestoreHandle();
 
 function bytesToHex(bytes: Uint8Array): string {
   let out = '';
@@ -127,6 +114,36 @@ async function deriveAuthProofIdWeb(
     {
       name: 'PBKDF2',
       salt: encoder.encode(`gully1995:auth:v2:${usernameLower}`),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+async function deriveRecoveryProofIdWeb(
+  usernameLower: string,
+  normalizedRecoverySecret: string,
+): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error(
+      'Secure browser cryptography requires HTTPS. Open the game over HTTPS to create or recover an account.',
+    );
+  }
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(normalizedRecoverySecret),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(`gully1995:recovery:v1:${usernameLower}`),
       iterations: PBKDF2_ITERATIONS,
       hash: 'SHA-256',
     },
@@ -195,6 +212,17 @@ function validatePassword(raw: string): string {
     throw new Error('Password must be between 6 and 72 characters.');
   }
   return raw;
+}
+
+function validateRecoverySecret(raw: string): string {
+  if (typeof raw !== 'string') {
+    throw new Error('Recovery word or PIN must be between 4 and 64 characters.');
+  }
+  const normalized = raw.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalized.length < 4 || normalized.length > 64) {
+    throw new Error('Recovery word or PIN must be between 4 and 64 characters.');
+  }
+  return normalized;
 }
 
 function clampInt(raw: unknown, min: number, max: number): number {
@@ -320,9 +348,23 @@ function checkDirectLoginRateLimit(): void {
   directLoginTimestamps.push(now);
 }
 
+function checkDirectResetRateLimit(): void {
+  const now = Date.now();
+  while (directResetTimestamps.length > 0 && now - directResetTimestamps[0] > 5 * 60_000) {
+    directResetTimestamps.shift();
+  }
+  if (directResetTimestamps.length >= 5) {
+    throw new Error(
+      'Too many password reset attempts. Please wait a few minutes and try again.',
+    );
+  }
+  directResetTimestamps.push(now);
+}
+
 async function registerDirectFirestoreAccount(params: {
   username: string;
   password: string;
+  recoverySecret?: string;
   avatarId: string;
   initialProfile: PlayerStatsProfile;
 }): Promise<{
@@ -331,6 +373,10 @@ async function registerDirectFirestoreAccount(params: {
 }> {
   const { username, usernameLower } = normalizeHandle(params.username);
   const password = validatePassword(params.password);
+  const normalizedRecovery =
+    params.recoverySecret && params.recoverySecret.trim().length > 0
+      ? validateRecoverySecret(params.recoverySecret)
+      : null;
   const avatarId = sanitizeAvatarId(params.avatarId);
 
   const handleRef = doc(db, 'accountHandles', usernameLower);
@@ -346,6 +392,9 @@ async function registerDirectFirestoreAccount(params: {
   const uid = `fs_${randomHex(12)}`;
   const profileKey = randomHex(32);
   const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
+  const recoveryProofId = normalizedRecovery
+    ? await deriveRecoveryProofIdWeb(usernameLower, normalizedRecovery)
+    : null;
 
   const validatedProfile = buildValidatedFirestoreProfilePayload(
     uid,
@@ -389,6 +438,14 @@ async function registerDirectFirestoreAccount(params: {
     profileKey,
     createdAt: serverTimestamp(),
   });
+  if (recoveryProofId && recoveryProofId !== authProofId) {
+    batch.set(doc(db, 'accountAuth', recoveryProofId), {
+      uid,
+      usernameLower,
+      profileKey,
+      createdAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -417,7 +474,6 @@ async function registerDirectFirestoreAccount(params: {
     profileKey,
     authProofId,
   };
-  rememberFirestoreHandle(usernameLower);
 
   return {
     account: {
@@ -526,7 +582,6 @@ async function loginDirectFirestoreAccount(params: {
     profileKey,
     authProofId,
   };
-  rememberFirestoreHandle(usernameLower);
 
   return {
     account: {
@@ -542,9 +597,87 @@ async function loginDirectFirestoreAccount(params: {
   };
 }
 
+async function resetDirectFirestoreAccountPassword(params: {
+  username: string;
+  recoverySecret: string;
+  newPassword: string;
+}): Promise<void> {
+  checkDirectResetRateLimit();
+  const { usernameLower } = normalizeHandle(params.username);
+  const normalizedRecovery = validateRecoverySecret(params.recoverySecret);
+  const newPassword = validatePassword(params.newPassword);
+
+  const genericMismatchError =
+    'Invalid username or recovery word/PIN. Accounts created without a recovery word cannot be reset here.';
+
+  const recoveryProofId = await deriveRecoveryProofIdWeb(
+    usernameLower,
+    normalizedRecovery,
+  );
+  const fetchLive = async (collectionName: string, docId: string) => {
+    const ref = doc(db, collectionName, docId);
+    return getDocFromServer(ref).catch(() => getDoc(ref));
+  };
+
+  const [recoverySnap, handleSnap] = await Promise.all([
+    fetchLive('accountAuth', recoveryProofId),
+    fetchLive('accountHandles', usernameLower),
+  ]);
+
+  if (!recoverySnap.exists() || !handleSnap.exists()) {
+    throw new Error(genericMismatchError);
+  }
+
+  const recoveryData = recoverySnap.data();
+  const handleData = handleSnap.data();
+  const recoveryUid = typeof recoveryData.uid === 'string' ? recoveryData.uid : '';
+  const recoveryHandle =
+    typeof recoveryData.usernameLower === 'string' ? recoveryData.usernameLower : '';
+  const profileKey =
+    typeof recoveryData.profileKey === 'string' ? recoveryData.profileKey : '';
+  const handleUid = typeof handleData.uid === 'string' ? handleData.uid : '';
+
+  if (
+    !UID_PATTERN.test(recoveryUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    recoveryHandle !== usernameLower ||
+    recoveryUid !== handleUid
+  ) {
+    throw new Error(genericMismatchError);
+  }
+
+  const profileSnap = await fetchLive('accountProfiles', profileKey);
+  if (!profileSnap.exists()) {
+    throw new Error(genericMismatchError);
+  }
+
+  const newAuthProofId = await deriveAuthProofIdWeb(usernameLower, newPassword);
+  const existingNewAuthSnap = await fetchLive('accountAuth', newAuthProofId);
+  if (existingNewAuthSnap.exists()) {
+    const existingData = existingNewAuthSnap.data();
+    if (
+      existingData.uid === recoveryUid &&
+      existingData.profileKey === profileKey
+    ) {
+      return;
+    }
+    throw new Error('Please choose a different new password and try again.');
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'accountAuth', newAuthProofId), {
+    uid: recoveryUid,
+    usernameLower,
+    profileKey,
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function registerWithFirestoreAccount(params: {
   username: string;
   password: string;
+  recoverySecret?: string;
   avatarId: string;
   initialProfile: PlayerStatsProfile;
 }): Promise<{
@@ -554,6 +687,9 @@ export async function registerWithFirestoreAccount(params: {
   // Validate client-side first before any network call
   normalizeHandle(params.username);
   validatePassword(params.password);
+  if (params.recoverySecret && params.recoverySecret.trim().length > 0) {
+    validateRecoverySecret(params.recoverySecret);
+  }
 
   try {
     const res = await fetch('/api/accounts/register', {
@@ -562,6 +698,7 @@ export async function registerWithFirestoreAccount(params: {
       body: JSON.stringify({
         username: params.username,
         password: params.password,
+        recoverySecret: params.recoverySecret,
         avatarId: params.avatarId,
       }),
     });
@@ -577,7 +714,6 @@ export async function registerWithFirestoreAccount(params: {
 
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
-    rememberFirestoreHandle(data.account.usernameLower);
     return {
       account: data.account,
       profile: sanitizePlayerProfile({
@@ -625,7 +761,6 @@ export async function loginWithFirestoreAccount(params: {
 
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
-    rememberFirestoreHandle(data.account.usernameLower);
     return {
       account: data.account,
       profile: sanitizePlayerProfile({
@@ -636,6 +771,47 @@ export async function loginWithFirestoreAccount(params: {
   } catch (err) {
     if (err instanceof TypeError) {
       return loginDirectFirestoreAccount(params);
+    }
+    throw err;
+  }
+}
+
+export async function resetFirestoreAccountPasswordClient(params: {
+  username: string;
+  recoverySecret: string;
+  newPassword: string;
+}): Promise<void> {
+  normalizeHandle(params.username);
+  validateRecoverySecret(params.recoverySecret);
+  validatePassword(params.newPassword);
+
+  try {
+    const res = await fetch('/api/accounts/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: params.username,
+        recoverySecret: params.recoverySecret,
+        newPassword: params.newPassword,
+      }),
+    });
+
+    if (isStaticHostMissingApi(res)) {
+      return resetDirectFirestoreAccountPassword(params);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      throw new Error(
+        data.error || 'Could not reset your password right now. Please try again.',
+      );
+    }
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return resetDirectFirestoreAccountPassword(params);
     }
     throw err;
   }

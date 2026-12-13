@@ -45,6 +45,7 @@ import {
   normalizeAccountUsername,
   recordVerifiedMatchOutcomeToFirestoreAccount,
   registerFirestoreAccount,
+  resetFirestoreAccountPassword,
   saveFirestoreAccountProfile,
   validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
@@ -2931,6 +2932,7 @@ async function startServer(): Promise<void> {
       const result = await registerFirestoreAccount({
         username: body.username,
         password: body.password,
+        recoverySecret: body.recoverySecret,
         avatarId: body.avatarId,
         initialProfile:
           body.initialProfile && typeof body.initialProfile === 'object'
@@ -2997,6 +2999,50 @@ async function startServer(): Promise<void> {
       console.error('Firestore account login error:', err);
       res.status(500).json({
         error: 'Could not sign in right now. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/accounts/reset-password', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`reset:${ip}`, 8, 15 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many password reset attempts. Wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const normalized = normalizeAccountUsername(body.username);
+    if (
+      normalized &&
+      !checkAuthRateLimit(`reset_u:${normalized.usernameLower}`, 5, 15 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Too many password reset attempts for this account. Wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    try {
+      const result = await resetFirestoreAccountPassword({
+        username: body.username,
+        recoverySecret: body.recoverySecret,
+        newPassword: body.newPassword,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Firestore account password reset error:', err);
+      res.status(500).json({
+        error: 'Could not reset your password right now. Please try again.',
       });
     }
   });

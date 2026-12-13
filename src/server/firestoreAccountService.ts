@@ -242,6 +242,13 @@ export function validateAccountPassword(raw: unknown): string | null {
   return raw;
 }
 
+export function validateAccountRecoverySecret(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalized.length < 4 || normalized.length > 64) return null;
+  return normalized;
+}
+
 export function sanitizeAccountAvatarId(raw: unknown): string {
   if (typeof raw === 'string' && AVATAR_ID_PATTERN.test(raw.trim())) {
     return raw.trim();
@@ -251,11 +258,26 @@ export function sanitizeAccountAvatarId(raw: unknown): string {
 
 const PBKDF2_ITERATIONS = 210_000;
 
-function deriveAuthProofId(usernameLower: string, password: string): string {
+export function deriveAuthProofId(usernameLower: string, password: string): string {
   return crypto
     .pbkdf2Sync(
       password,
       `gully1995:auth:v2:${usernameLower}`,
+      PBKDF2_ITERATIONS,
+      32,
+      'sha256',
+    )
+    .toString('hex');
+}
+
+export function deriveRecoveryProofId(
+  usernameLower: string,
+  normalizedRecoverySecret: string,
+): string {
+  return crypto
+    .pbkdf2Sync(
+      normalizedRecoverySecret,
+      `gully1995:recovery:v1:${usernameLower}`,
       PBKDF2_ITERATIONS,
       32,
       'sha256',
@@ -612,6 +634,7 @@ async function firestoreCommit(writes: unknown[]): Promise<Response> {
 export async function registerFirestoreAccount(params: {
   username: unknown;
   password: unknown;
+  recoverySecret?: unknown;
   avatarId?: unknown;
   initialProfile?: Record<string, unknown>;
 }): Promise<
@@ -641,6 +664,22 @@ export async function registerFirestoreAccount(params: {
     };
   }
 
+  let recoverySecret: string | null = null;
+  if (
+    params.recoverySecret !== undefined &&
+    params.recoverySecret !== null &&
+    params.recoverySecret !== ''
+  ) {
+    recoverySecret = validateAccountRecoverySecret(params.recoverySecret);
+    if (!recoverySecret) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Recovery word or PIN must be between 4 and 64 characters.',
+      };
+    }
+  }
+
   const avatarId = sanitizeAccountAvatarId(params.avatarId);
 
   // Fast pre-check so duplicate usernames return a friendly 409 immediately
@@ -659,6 +698,9 @@ export async function registerFirestoreAccount(params: {
   const uid = `fs_${crypto.randomBytes(12).toString('hex')}`;
   const profileKey = crypto.randomBytes(32).toString('hex');
   const authProofId = deriveAuthProofId(normalized.usernameLower, password);
+  const recoveryProofId = recoverySecret
+    ? deriveRecoveryProofId(normalized.usernameLower, recoverySecret)
+    : null;
 
   // Security: Always initialize new accounts with clean server-side zeroed progression
   // (never trust client-submitted wins, stars, or unlocked levels on registration).
@@ -684,7 +726,7 @@ export async function registerFirestoreAccount(params: {
 
   const { docPathPrefix } = getFirestoreBaseUrl();
 
-  const writes = [
+  const writes: unknown[] = [
     {
       update: {
         name: `${docPathPrefix}/accountHandles/${normalized.usernameLower}`,
@@ -726,6 +768,23 @@ export async function registerFirestoreAccount(params: {
       ],
     },
   ];
+
+  if (recoveryProofId && recoveryProofId !== authProofId) {
+    writes.push({
+      update: {
+        name: `${docPathPrefix}/accountAuth/${recoveryProofId}`,
+        fields: {
+          uid: { stringValue: uid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: profileKey },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    });
+  }
 
   const commitRes = await firestoreCommit(writes);
   if (!commitRes.ok) {
@@ -876,6 +935,134 @@ export async function loginFirestoreAccount(params: {
     profile,
     token,
   };
+}
+
+export async function resetFirestoreAccountPassword(params: {
+  username: unknown;
+  recoverySecret: unknown;
+  newPassword: unknown;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeAccountUsername(params.username);
+  const recoverySecret = validateAccountRecoverySecret(params.recoverySecret);
+  const newPassword = validateAccountPassword(params.newPassword);
+
+  if (!newPassword) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'New password must be between 6 and 72 characters.',
+    };
+  }
+
+  const genericMismatchError =
+    'Invalid username or recovery word/PIN. Accounts created without a recovery word cannot be reset here.';
+
+  if (!normalized || !recoverySecret) {
+    return {
+      ok: false,
+      status: 401,
+      error: genericMismatchError,
+    };
+  }
+
+  const recoveryProofId = deriveRecoveryProofId(
+    normalized.usernameLower,
+    recoverySecret,
+  );
+  const [recoveryDoc, handleDoc] = await Promise.all([
+    firestoreGetDoc('accountAuth', recoveryProofId),
+    firestoreGetDoc('accountHandles', normalized.usernameLower),
+  ]);
+
+  if (!recoveryDoc.exists || !handleDoc.exists) {
+    return {
+      ok: false,
+      status: 401,
+      error: genericMismatchError,
+    };
+  }
+
+  const recoveryUid = readStringField(recoveryDoc.fields, 'uid');
+  const recoveryHandle = readStringField(recoveryDoc.fields, 'usernameLower');
+  const profileKey = readStringField(recoveryDoc.fields, 'profileKey');
+  const handleUid = readStringField(handleDoc.fields, 'uid');
+
+  if (
+    !UID_PATTERN.test(recoveryUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    recoveryHandle !== normalized.usernameLower ||
+    !timingSafeHexEqual(recoveryUid, handleUid)
+  ) {
+    return {
+      ok: false,
+      status: 401,
+      error: genericMismatchError,
+    };
+  }
+
+  const profileDoc = await firestoreGetDoc('accountProfiles', profileKey);
+  if (!profileDoc.exists) {
+    return {
+      ok: false,
+      status: 401,
+      error: genericMismatchError,
+    };
+  }
+
+  const newAuthProofId = deriveAuthProofId(normalized.usernameLower, newPassword);
+  const existingNewAuth = await firestoreGetDoc('accountAuth', newAuthProofId);
+  if (existingNewAuth.exists) {
+    const existingUid = readStringField(existingNewAuth.fields, 'uid');
+    const existingKey = readStringField(existingNewAuth.fields, 'profileKey');
+    if (
+      timingSafeHexEqual(existingUid, recoveryUid) &&
+      timingSafeHexEqual(existingKey, profileKey)
+    ) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      status: 409,
+      error: 'Please choose a different new password and try again.',
+    };
+  }
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+  const commitRes = await firestoreCommit([
+    {
+      update: {
+        name: `${docPathPrefix}/accountAuth/${newAuthProofId}`,
+        fields: {
+          uid: { stringValue: recoveryUid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: profileKey },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+  ]);
+
+  if (!commitRes.ok) {
+    const errBody = await commitRes.text().catch(() => '');
+    if (commitRes.status === 409 || /ALREADY_EXISTS/i.test(errBody)) {
+      return { ok: true };
+    }
+    console.error(
+      'Firestore account password reset commit failed:',
+      commitRes.status,
+      errBody,
+    );
+    return {
+      ok: false,
+      status: 500,
+      error: 'Could not reset your password right now. Please try again.',
+    };
+  }
+
+  return { ok: true };
 }
 
 export async function fetchFirestoreAccountProfile(

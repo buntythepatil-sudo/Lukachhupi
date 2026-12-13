@@ -44,7 +44,11 @@ interface PrivacySafetyPanelProps {
   blockedUsers: BlockedRecord[];
   submittedReports: PlayerReportRecord[];
   roomPlayers: Array<{ id: string; name: string }>;
-  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onCreateFirestoreAccount: (
+    username: string,
+    password: string,
+    recoverySecret?: string,
+  ) => Promise<void>;
   onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
   onSignInGoogleRedirect?: () => void;
@@ -956,11 +960,16 @@ export function PrivacySafetyPanel({
                         </label>
                         <input
                           id="delete-account-password-input"
+                          name="gully_delete_verify"
                           type="password"
                           value={deletePassword}
                           onChange={(e) => setDeletePassword(e.target.value.slice(0, 72))}
                           placeholder="Account password"
-                          autoComplete="current-password"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-bwignore="true"
+                          data-form-type="other"
                           className="w-full min-h-[34px] rounded-lg border border-rose-400/40 bg-[#0d0606] px-2.5 py-1 text-xs font-semibold text-rose-50 placeholder:text-rose-200/30 focus:border-rose-300 focus:outline-none select-text"
                         />
                       </div>

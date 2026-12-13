@@ -42,7 +42,11 @@ interface PlayerProfilePanelProps {
   syncError: string | null;
   authBusy: boolean;
   onUpdateIdentity: (username: string, avatarId: string) => void;
-  onCreateFirestoreAccount: (username: string, password: string) => Promise<void>;
+  onCreateFirestoreAccount: (
+    username: string,
+    password: string,
+    recoverySecret?: string,
+  ) => Promise<void>;
   onSignInFirestoreAccount: (username: string, password: string) => Promise<void>;
   onSignInGoogle: () => void;
   onSignInGoogleRedirect?: () => void;
