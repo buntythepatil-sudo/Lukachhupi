@@ -436,14 +436,14 @@ function createShibuyaScrambleTexture(): THREE.CanvasTexture {
   const tex = getTiledCanvasTexture(
     'shibuya_scramble_1024',
     (ctx, w, h) => {
-      ctx.fillStyle = '#1f2430';
+      ctx.fillStyle = '#1e2533';
       ctx.fillRect(0, 0, w, h);
 
       // Subtle wet asphalt sheen streaks
       const sheen = ctx.createRadialGradient(w * 0.5, h * 0.5, 24, w * 0.5, h * 0.5, w * 0.55);
-      sheen.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
-      sheen.addColorStop(0.5, 'rgba(244, 114, 182, 0.09)');
-      sheen.addColorStop(1, 'rgba(15, 20, 32, 0)');
+      sheen.addColorStop(0, 'rgba(0, 212, 255, 0.14)');
+      sheen.addColorStop(0.52, 'rgba(255, 77, 148, 0.08)');
+      sheen.addColorStop(1, 'rgba(15, 23, 42, 0)');
       ctx.fillStyle = sheen;
       ctx.fillRect(0, 0, w, h);
 
@@ -460,7 +460,7 @@ function createShibuyaScrambleTexture(): THREE.CanvasTexture {
         ctx.translate(cx, cy);
         ctx.rotate(angleRad);
         const step = len / stripes;
-        ctx.fillStyle = '#eef3fa';
+        ctx.fillStyle = '#f8fafc';
         for (let i = 0; i < stripes; i++) {
           const x = -len * 0.5 + i * step + step * 0.22;
           ctx.fillRect(x, -bandW * 0.5, step * 0.56, bandW);
@@ -476,8 +476,8 @@ function createShibuyaScrambleTexture(): THREE.CanvasTexture {
       drawZebra(w * 0.5, h * 0.5, w * 0.72, h * 0.11, Math.PI / 4, 14);
       drawZebra(w * 0.5, h * 0.5, w * 0.72, h * 0.11, -Math.PI / 4, 14);
 
-      // Crisp yellow Japanese tactile road border lines
-      ctx.strokeStyle = '#facc15';
+      // Crisp amber-gold Japanese tactile road border lines
+      ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 6;
       ctx.strokeRect(22, 22, w - 44, h - 44);
     },
@@ -662,36 +662,37 @@ const _tmpColor = new THREE.Color();
 // LEVEL 29: VENICE GRAND CANAL – ITALY (RIALTO BRIDGE, GONDOLAS & PALAZZI)
 // ============================================================================
 export function buildVeniceGrandCanalMap(_textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#cbbba5');
+  const ctx = createMapContext(54, '#7b828d');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  // Bespoke Venetian PBR Material Palette
-  const cobbleGroundMat = createVenetianCobbleMaterial('#d4c7b3', '#8c7d6b', 18);
-  const istrianMarbleMat = createMarbleTileMaterial('#f1ece1', '#d6cec0', 12);
-  const bridgeStepMarbleMat = createArchitecturalStoneMaterial('#ece5d8', '#cec4b3', 8);
+  // Authentic Venetian Warm-vs-Cool 60-30-10 PBR Palette: cool grey basalt masegni & bright Istrian marble vs terracotta palazzi & emerald canal
+  const cobbleGroundMat = createVenetianCobbleMaterial('#7b828d', '#4e5560', 18);
+  const istrianMarbleMat = createMarbleTileMaterial('#f5f3ee', '#d8d5ce', 12);
+  const bridgeStepMarbleMat = createArchitecturalStoneMaterial('#f2efe8', '#d4d0c7', 8);
   const canalWaterMat = createCinematicCanalWaterMaterial();
-  const terracottaRoofMat = createArchitecturalStoneMaterial('#b85838', '#8d3c23', 6);
-  const stuccoOchreMat = createVenetianPlasterMaterial('#e3a764', '#7a5a38', 4);
-  const stuccoCoralMat = createVenetianPlasterMaterial('#d97c62', '#704436', 4);
-  const stuccoRoseMat = createVenetianPlasterMaterial('#cf7d7f', '#6b4044', 4);
-  const stuccoCreamMat = createVenetianPlasterMaterial('#e8dbc2', '#82735c', 4);
+  const terracottaRoofMat = createArchitecturalStoneMaterial('#a8462c', '#7c2e1b', 6);
+  const stuccoOchreMat = createVenetianPlasterMaterial('#e2a854', '#7a562a', 4);
+  const stuccoCoralMat = createVenetianPlasterMaterial('#d46a4e', '#6e3628', 4);
+  const stuccoRoseMat = createVenetianPlasterMaterial('#cf747e', '#69363e', 4);
+  const stuccoCreamMat = createVenetianPlasterMaterial('#f0e8d8', '#8a806f', 4);
   const darkWalnutWoodMat = createArchitecturalWoodMaterial('#5c3922', '#3d2414', 4);
   const greenShutterMat = new THREE.MeshStandardMaterial({
-    color: 0x265947,
-    roughness: 0.58,
+    color: 0x1b543f,
+    roughness: 0.56,
     metalness: 0.06,
   });
-  const wroughtIronMat = createArchitecturalMetalMaterial('#232931', 0.84, 0.28);
+  const wroughtIronMat = createArchitecturalMetalMaterial('#1f2630', 0.84, 0.28);
   const brassGoldMat = new THREE.MeshPhysicalMaterial({
-    color: 0xdca944,
+    color: 0xe6b64c,
     metalness: 0.9,
     roughness: 0.2,
     clearcoat: 0.55,
     envMapIntensity: 1.65,
   });
+  brassGoldMat.userData.pubgSkip = true;
   const gondolaLacquerMat = new THREE.MeshPhysicalMaterial({
-    color: 0x16191f,
+    color: 0x141820,
     roughness: 0.14,
     metalness: 0.25,
     clearcoat: 1.0,
@@ -699,23 +700,23 @@ export function buildVeniceGrandCanalMap(_textures: VillageTextureSet): VillageB
     envMapIntensity: 1.65,
   });
   const velvetCrimsonMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9e1b2d,
-    roughness: 0.82,
+    color: 0xb81d33,
+    roughness: 0.8,
     sheen: 0.9,
     sheenColor: new THREE.Color(0xff7d8a),
     sheenRoughness: 0.45,
   });
   const lanternGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff6dc,
-    emissive: 0xffb84c,
+    emissive: 0xffc04d,
     emissiveIntensity: 1.55,
     roughness: 0.18,
   });
   lanternGlowMat.userData.pubgSkip = true;
-  const gardenLawnMat = createNaturalLawnMaterial('#437a3c', '#2f5d2a', 10);
-  const hedgeMat = createNaturalLawnMaterial('#2b5d2b', '#1b411c', 6);
-  const flowerRedMat = new THREE.MeshStandardMaterial({ color: 0xd9384a, roughness: 0.6 });
-  const flowerGoldMat = new THREE.MeshStandardMaterial({ color: 0xf4b63d, roughness: 0.6 });
+  const gardenLawnMat = createNaturalLawnMaterial('#2e6e3e', '#1e4d2b', 10);
+  const hedgeMat = createNaturalLawnMaterial('#1c522c', '#12381d', 6);
+  const flowerRedMat = new THREE.MeshStandardMaterial({ color: 0xd9384a, roughness: 0.58 });
+  const flowerGoldMat = new THREE.MeshStandardMaterial({ color: 0xf4b63d, roughness: 0.58 });
 
   // Ground Piazza Cobblestones
   addGroundPlane(ctx, 138, cobbleGroundMat);
@@ -1571,11 +1572,11 @@ export function buildVeniceGrandCanalMap(_textures: VillageTextureSet): VillageB
 // LEVEL 30: SHIBUYA CROSSING – TOKYO (NEON TWILIGHT, SKYWALK & SAKURA PLAZA)
 // ============================================================================
 export function buildShibuyaTokyoMap(_textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#242b38');
+  const ctx = createMapContext(54, '#2a3446');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  // Bespoke Rain-Slicked Tokyo Twilight PBR Materials
+  // Cohesive Electric Blue-Hour Tokyo 60-30-10 Palette: crisp wet slate & bright silver granite vs sapphire glass & cyan/sakura/amber accents
   const wetAsphaltMat = createWetTokyoAsphaltMaterial(12);
   const scrambleTex = createShibuyaScrambleTexture();
   const scrambleMat = new THREE.MeshPhysicalMaterial({
@@ -1591,40 +1592,40 @@ export function buildShibuyaTokyoMap(_textures: VillageTextureSet): VillageBuild
   });
   scrambleMat.userData.pubgSkip = true;
 
-  const sidewalkGraniteMat = createArchitecturalStoneMaterial('#8f99a8', '#687382', 14);
-  const darkSteelMat = createArchitecturalMetalMaterial('#263140', 0.85, 0.24);
-  const brushedSilverMat = createArchitecturalMetalMaterial('#cbd5e1', 0.9, 0.2);
-  const skywalkFloorMat = createMarbleTileMaterial('#d8e2ec', '#aebcc9', 10);
-  const woodRamenMat = createArchitecturalWoodMaterial('#8a522d', '#5d3418', 5);
-  const modernShopWallMat = createArchitecturalWallMaterial('#2a3444', '#1d2430', 5);
-  const warmShopWallMat = createArchitecturalWallMaterial('#e4dcd0', '#c7beb0', 5);
-  const parkLawnMat = createNaturalLawnMaterial('#3b7346', '#285231', 8);
-  const hedgeMat = createNaturalLawnMaterial('#275432', '#193b21', 6);
-  const concretePierMat = createArchitecturalStoneMaterial('#717b89', '#535c68', 6);
+  const sidewalkGraniteMat = createArchitecturalStoneMaterial('#aeb9c8', '#8592a4', 14);
+  const darkSteelMat = createArchitecturalMetalMaterial('#263244', 0.85, 0.24);
+  const brushedSilverMat = createArchitecturalMetalMaterial('#dce4ee', 0.9, 0.18);
+  const skywalkFloorMat = createMarbleTileMaterial('#e2e8f0', '#bcc8d8', 10);
+  const woodRamenMat = createArchitecturalWoodMaterial('#9b6036', '#693c1e', 5);
+  const modernShopWallMat = createArchitecturalWallMaterial('#2e3b4e', '#1f2938', 5);
+  const warmShopWallMat = createArchitecturalWallMaterial('#ece4d8', '#cfc5b5', 5);
+  const parkLawnMat = createNaturalLawnMaterial('#2e6e48', '#1d4d32', 8);
+  const hedgeMat = createNaturalLawnMaterial('#1f5436', '#133824', 6);
+  const concretePierMat = createArchitecturalStoneMaterial('#7c8899', '#5a6575', 6);
 
-  // Vivid Neon Accent Materials
+  // Curated 3-Accent Tokyo Neon Harmony (Electric Cyan, Sakura Pink, Izakaya Amber-Gold + JR Yamanote Green for train only)
   const neonCyanMat = new THREE.MeshStandardMaterial({
-    color: 0xe0f7ff,
-    emissive: 0x06b6d4,
-    emissiveIntensity: 1.8,
+    color: 0xe6fbff,
+    emissive: 0x00d4ff,
+    emissiveIntensity: 1.7,
     roughness: 0.15,
   });
   const neonPinkMat = new THREE.MeshStandardMaterial({
-    color: 0xffe4f3,
-    emissive: 0xec4899,
-    emissiveIntensity: 1.8,
+    color: 0xffe6f2,
+    emissive: 0xff4d94,
+    emissiveIntensity: 1.7,
     roughness: 0.15,
   });
   const neonGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xfff8d6,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 1.65,
+    color: 0xfff8db,
+    emissive: 0xffb703,
+    emissiveIntensity: 1.55,
     roughness: 0.18,
   });
   const neonLimeMat = new THREE.MeshStandardMaterial({
     color: 0xeaffd6,
-    emissive: 0x84cc16,
-    emissiveIntensity: 1.55,
+    emissive: 0x7cc92c,
+    emissiveIntensity: 1.35,
     roughness: 0.2,
   });
   neonCyanMat.userData.pubgSkip = true;
@@ -1762,43 +1763,43 @@ export function buildShibuyaTokyoMap(_textures: VillageTextureSet): VillageBuild
   ctx.group.add(trainGroup);
 
   // ---- HERO LANDMARK 3: 4 TOWERING NEON SHIBUYA SKYSCRAPERS & GIANT ANIMATED BILLBOARDS ----
-  const towerFacadeA = createSkyscraperFacadeMaterial('qfront', '#132035', '#ffd891', '#7dd3fc', 3, 7);
-  const towerFacadeB = createSkyscraperFacadeMaterial('s109', '#1b1c36', '#f9a8d4', '#93c5fd', 3, 7);
+  const towerFacadeA = createSkyscraperFacadeMaterial('qfront', '#132a4c', '#ffe6b3', '#7dd3fc', 3, 7);
+  const towerFacadeB = createSkyscraperFacadeMaterial('s109', '#1a2b4c', '#fbcfe8', '#93c5fd', 3, 7);
   const billboardA = createTokyoBillboardMaterial(
     'shibuya_live',
     'SHIBUYA 109',
     'TOKYO NEON NIGHTS • LIVE',
-    '#1e1b4b',
-    '#701a75',
-    '#fde047',
-    '#ec4899',
+    '#141f4a',
+    '#5c1658',
+    '#ffd166',
+    '#ff4d94',
   );
   const billboardB = createTokyoBillboardMaterial(
     'cyber_ramen',
     'TOKYO BEAT',
     'SCRAMBLE FESTIVAL 2026',
-    '#083344',
-    '#1e3a8a',
-    '#5eead4',
-    '#06b6d4',
+    '#0b2948',
+    '#1b4978',
+    '#7dd3fc',
+    '#00d4ff',
   );
   const billboardC = createTokyoBillboardMaterial(
     'sakura_expo',
     'SAKURA SKY',
     'HACHIKO PLAZA • SHIBUYA',
-    '#4c0519',
-    '#831843',
-    '#fbcfe8',
-    '#f472b6',
+    '#24184a',
+    '#7a1c54',
+    '#ffd6e7',
+    '#ff4d94',
   );
   const billboardD = createTokyoBillboardMaterial(
     'arcade_max',
     'ARCADE NEO',
     '24H GAME CENTER • FLOOR 1',
-    '#064e3b',
-    '#1e1b4b',
-    '#bef264',
-    '#22d3ee',
+    '#0f2447',
+    '#1d3b72',
+    '#ffd166',
+    '#00d4ff',
   );
 
   // 4 Perimeter Landmark Skyscrapers framing the skyline (non-blocking outer silhouette + ground bases)
@@ -2068,11 +2069,12 @@ export function buildShibuyaTokyoMap(_textures: VillageTextureSet): VillageBuild
 
   // Sakura Blossom Park Gardens & Playable Swings (South-West & South-East)
   const sakuraCrownMat = new THREE.MeshStandardMaterial({
-    color: 0xffb7d5,
-    emissive: 0xec4899,
-    emissiveIntensity: 0.22,
-    roughness: 0.68,
+    color: 0xffc2dc,
+    emissive: 0xf472b6,
+    emissiveIntensity: 0.18,
+    roughness: 0.64,
   });
+  sakuraCrownMat.userData.pubgSkip = true;
   const sakuraTrunkMat = createArchitecturalWoodMaterial('#4a342a', '#2e1e18', 3);
   const addSakuraTree = (tx: number, tz: number, sc = 1.0) => {
     const t = new THREE.Group();

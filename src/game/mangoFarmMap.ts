@@ -659,14 +659,15 @@ function addSittableCharpai(
     topY: 0.5,
   });
 
+  const edgeOff = 0.29;
   ctx.seats.push({
     id: `mango-charpai-${x.toFixed(1)}-${z.toFixed(1)}`,
     label,
     kind: 'charpai',
-    x,
-    z,
+    x: x + Math.sin(rotY) * edgeOff,
+    z: z + Math.cos(rotY) * edgeOff,
     seatY: 0.5,
-    rotY: rotY + Math.PI / 2,
+    rotY,
   });
 }
 

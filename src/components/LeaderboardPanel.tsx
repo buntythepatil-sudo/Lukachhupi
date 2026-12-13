@@ -438,9 +438,7 @@ export function LeaderboardPanel({
                     <div
                       key={entry.uid}
                       className={`flex items-center justify-between gap-2.5 px-3 py-2 ${
-                        isCurrent
-                          ? 'bg-amber-500/18 border-l-2 border-l-amber-300'
-                          : ''
+                        isCurrent ? 'bg-amber-500/18' : ''
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">

@@ -33,41 +33,46 @@ import {
 // LEVEL 27: SYDNEY OPERA HOUSE – AUSTRALIA (BENNELONG POINT & SYDNEY HARBOUR)
 // ============================================================================
 export function buildSydneyOperaHouseMap(_textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#d8cfc0');
+  const ctx = createMapContext(54, '#8f9ba8');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  // Coastal Australian Sandstone, Ceramic Sail & Harbour Materials
-  const sandstoneGroundMat = createArchitecturalStoneMaterial('#dcd2c2', '#c3b7a4', 18);
-  const podiumGraniteMat = createArchitecturalStoneMaterial('#cbbba7', '#ac9a84', 10);
-  const forecourtTileMat = createMarbleTileMaterial('#e6dfd3', '#cac1b2', 12);
-  const boardWalkWoodMat = createArchitecturalWoodMaterial('#9a6d45', '#6e4a2b', 6);
-  const lawnMat = createNaturalLawnMaterial('#458241', '#31652e', 14);
-  const hedgeMat = createNaturalLawnMaterial('#2e6530', '#1f4a22', 6);
-  const ceramicSailMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f3ea,
-    roughness: 0.24,
-    metalness: 0.08,
-    envMapIntensity: 1.35,
+  // Sunlit Sydney Harbour 60-30-10 Palette: cool coastal slate & Pacific cerulean vs rose Bennelong granite & pearl-white sails
+  const sandstoneGroundMat = createArchitecturalStoneMaterial('#8f9ba8', '#727f8e', 18);
+  const podiumGraniteMat = createArchitecturalStoneMaterial('#b88874', '#966b59', 10);
+  const forecourtTileMat = createMarbleTileMaterial('#cfd9e3', '#b2c0ce', 12);
+  const boardWalkWoodMat = createArchitecturalWoodMaterial('#854c2c', '#5c321b', 6);
+  const lawnMat = createNaturalLawnMaterial('#2f7e47', '#1e5c32', 14);
+  const hedgeMat = createNaturalLawnMaterial('#1f5e34', '#144224', 6);
+  const ceramicSailMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfcfdff,
+    roughness: 0.18,
+    metalness: 0.06,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.5,
     side: THREE.DoubleSide,
   });
-  const sailRibMat = createArchitecturalStoneMaterial('#e2d9c9', '#c4b8a5', 4);
-  const bronzeGlassMat = createModernGlassMaterial(0xd99b4e, 0.54);
+  ceramicSailMat.userData.pubgSkip = true;
+  const sailRibMat = createArchitecturalStoneMaterial('#e5e2db', '#c8c3ba', 4);
+  const bronzeGlassMat = createModernGlassMaterial(0xd9822b, 0.56);
   const warmFoyerGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xffefc9,
-    emissive: 0xffb84d,
-    emissiveIntensity: 0.95,
-    roughness: 0.28,
+    color: 0xfff2cc,
+    emissive: 0xffb340,
+    emissiveIntensity: 1.05,
+    roughness: 0.25,
   });
-  const harborWaterMat = createRealisticWaterMaterial(0x136a94, 0.9, 14);
-  const steelBridgeMat = createArchitecturalMetalMaterial('#5e6b78', 0.72, 0.36);
-  const modernWallMat = createArchitecturalWallMaterial('#eee8dd', '#d2cabd', 6);
-  const slateRoofMat = createArchitecturalMetalMaterial('#344252', 0.45, 0.5);
-  const ferryGreenMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.42 });
-  const ferryGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.38 });
-  const whiteHullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  warmFoyerGlowMat.userData.pubgSkip = true;
+  const harborWaterMat = createRealisticWaterMaterial(0x0a6ea8, 0.92, 14);
+  harborWaterMat.userData.pubgSkip = true;
+  const steelBridgeMat = createArchitecturalMetalMaterial('#4d6175', 0.74, 0.34);
+  const modernWallMat = createArchitecturalWallMaterial('#eef3f8', '#d5e0eb', 6);
+  const slateRoofMat = createArchitecturalMetalMaterial('#263b54', 0.48, 0.46);
+  const ferryGreenMat = new THREE.MeshStandardMaterial({ color: 0x116b3a, roughness: 0.4 });
+  const ferryGoldMat = new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.36 });
+  const whiteHullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.32 });
 
-  // Warm Bennelong Point Sandstone Ground
+  // Cool Bennelong Point coastal slate ground
   addGroundPlane(ctx, 136, sandstoneGroundMat);
 
   // ---- SYDNEY HARBOUR WATERFRONT (North, z = -35..-74) ----
@@ -668,25 +673,43 @@ export function buildSydneyOperaHouseMap(_textures: VillageTextureSet): VillageB
 // LEVEL 28: BURJ KHALIFA & DUBAI FOUNTAIN – UAE (DOWNTOWN DUBAI PROMENADE)
 // ============================================================================
 export function buildBurjKhalifaDubaiMap(_textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#e4d6be');
+  const ctx = createMapContext(54, '#4e5968');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  // Sleek Downtown Dubai Travertine, Chrome-Glass & Lagoon Materials
-  const travertineMat = createArchitecturalStoneMaterial('#e6d8c0', '#cbbba0', 18);
-  const marblePromenadeMat = createMarbleTileMaterial('#f2ece1', '#d6cbb9', 14);
-  const podiumMarbleMat = createArchitecturalStoneMaterial('#d9d2c7', '#b9b0a2', 8);
-  const lawnMat = createNaturalLawnMaterial('#43843f', '#2f652c', 12);
-  const hedgeMat = createNaturalLawnMaterial('#2b662d', '#1d4a20', 6);
-  const burjGlassMat = createArchitecturalMetalMaterial('#87b4cc', 0.84, 0.16);
-  const burjSilverFinMat = createArchitecturalMetalMaterial('#dce4ec', 0.9, 0.22);
-  const burjGoldTrimMat = createArchitecturalMetalMaterial('#e2ba62', 0.88, 0.22);
-  const dubaiWallMat = createArchitecturalWallMaterial('#efe7d8', '#d3c8b4', 6);
-  const darkMetalMat = createArchitecturalMetalMaterial('#2a3340', 0.72, 0.32);
-  const warmWoodMat = createArchitecturalWoodMaterial('#8c613d', '#624024', 5);
-  const lagoonWaterMat = createRealisticWaterMaterial(0x0ea5b8, 0.9, 10);
+  // Sleek Downtown Dubai 60-30-10 Luxury Palette: charcoal basalt & ivory marble vs mirror ice-blue Burj glass, turquoise lagoons & champagne gold
+  const travertineMat = createArchitecturalStoneMaterial('#4e5968', '#39424f', 18);
+  const marblePromenadeMat = createMarbleTileMaterial('#eceff4', '#cfd6e0', 14);
+  const podiumMarbleMat = createArchitecturalStoneMaterial('#323c4a', '#242c38', 8);
+  const lawnMat = createNaturalLawnMaterial('#2e7a48', '#1f5934', 12);
+  const hedgeMat = createNaturalLawnMaterial('#1f5d36', '#144125', 6);
+  const burjGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x5ea9d6,
+    metalness: 0.78,
+    roughness: 0.14,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.75,
+  });
+  burjGlassMat.userData.pubgSkip = true;
+  const burjSilverFinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe6eff8,
+    metalness: 0.92,
+    roughness: 0.16,
+    clearcoat: 0.7,
+    envMapIntensity: 1.8,
+  });
+  burjSilverFinMat.userData.pubgSkip = true;
+  const burjGoldTrimMat = createArchitecturalMetalMaterial('#e8be5a', 0.9, 0.2);
+  burjGoldTrimMat.userData.pubgSkip = true;
+  const dubaiWallMat = createArchitecturalWallMaterial('#273447', '#1b2535', 6);
+  const soukSandstoneWallMat = createArchitecturalWallMaterial('#dec399', '#bfa072', 6);
+  const darkMetalMat = createArchitecturalMetalMaterial('#1a2230', 0.78, 0.28);
+  const warmWoodMat = createArchitecturalWoodMaterial('#8a5a32', '#5e3b1e', 5);
+  const lagoonWaterMat = createRealisticWaterMaterial(0x06b6d4, 0.92, 10);
+  lagoonWaterMat.userData.pubgSkip = true;
 
-  // Sunlit Downtown Dubai Travertine Ground
+  // Sleek Downtown Dubai Charcoal-Basalt Ground
   addGroundPlane(ctx, 136, travertineMat);
 
   // ---- DOWNTOWN DUBAI MARBLE BOULEVARDS ----
@@ -1087,8 +1110,8 @@ export function buildBurjKhalifaDubaiMap(_textures: VillageTextureSet): VillageB
     h: 4.8,
     doorSide: 'south',
     doorWidth: 2.6,
-    wallMat: dubaiWallMat,
-    roofMat: podiumMarbleMat,
+    wallMat: soukSandstoneWallMat,
+    roofMat: burjGoldTrimMat,
     floorMat: warmWoodMat,
     minimapKind: 'house',
   });

@@ -383,6 +383,7 @@ function buildMudHouse(
     group.add(innerMatka);
 
     // Authentic 1995 interior furnishings: wooden cot/bed, cupboard, earthen chulha & storage sacks
+    const interiorFurnitureColliders: BoxCollider[] = [];
     addMudHouseInteriorFurnishings(
       group,
       width,
@@ -391,6 +392,7 @@ function buildMudHouse(
       wallThick,
       spec.trimColor,
       textures,
+      { x: spec.x, z: spec.z, rotY: spec.rotationY, boxes: interiorFurnitureColliders },
     );
 
     // Colorful painted lower exterior dado trim band (geru / indigo village limewash accent)
@@ -523,6 +525,7 @@ function buildMudHouse(
         sideFrontW,
         wallThick,
       ),
+      ...interiorFurnitureColliders,
     ];
   } else {
     // Non-enterable solid mud house with closed carved teak door
@@ -1546,13 +1549,13 @@ export function buildIndianVillage(
     const faceOut = c.rot + Math.PI / 2;
     const offsets = c.withRadio ? [0.46] : [-0.44, 0.44];
     for (let oi = 0; oi < offsets.length; oi++) {
-      const localX = 0.24;
+      const localX = 0.33;
       const localZ = offsets[oi];
       seats.push({
         id: `l1_charpai_${ci}_${oi}`,
         x: c.x + localX * cosR + localZ * sinR,
         z: c.z - localX * sinR + localZ * cosR,
-        seatY: 0.48,
+        seatY: 0.51,
         rotY: faceOut,
         label: 'Charpai',
         kind: 'charpai',

@@ -61,6 +61,7 @@ export interface PlayerEmotePayload {
   senderId: string;
   senderName: string;
   emote: EmoteType;
+  bubbleText?: string;
   timestamp: number;
 }
 
@@ -133,6 +134,7 @@ export interface ClientToServerMessage {
   text?: string;
   isQuickChat?: boolean;
   emote?: EmoteType;
+  levelSpecial?: boolean;
   reason?: ReportReason;
   details?: string;
 }

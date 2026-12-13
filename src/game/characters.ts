@@ -29,6 +29,8 @@ export interface CharacterAnimationInput {
   isSpeaking?: boolean;
   interactionProgress?: number;
   seatY?: number;
+  /** Local X pitch tilt (radians) of a moving seat surface (e.g. swinging plank). */
+  seatTiltX?: number;
   airHeight?: number;
   /** 0..1 landing impact shock-absorption compression. */
   landingSquash?: number;
@@ -1661,6 +1663,7 @@ export function createCustomizedCharacter(
       isSpeaking = false,
       interactionProgress = 0,
       seatY = 0.46,
+      seatTiltX = 0,
       airHeight = 0,
       landingSquash = 0,
       stopMomentum = 0,
@@ -1789,6 +1792,9 @@ export function createCustomizedCharacter(
 
       // Reset caught extras & elevated shoulder stretch
       dizzyStars.visible = false;
+      if (state !== 'sit_down' && state !== 'sitting' && state !== 'stand_up') {
+        bodyRoot.rotation.x = THREE.MathUtils.damp(bodyRoot.rotation.x, 0, 12, dt);
+      }
       bodyRoot.rotation.y = THREE.MathUtils.damp(bodyRoot.rotation.y, 0, 12, dt);
       bodyRoot.rotation.z = THREE.MathUtils.damp(bodyRoot.rotation.z, 0, 12, dt);
       if (state !== 'ring_bell') {
@@ -2138,11 +2144,14 @@ export function createCustomizedCharacter(
         const t = rig.idlePhase;
         const p = THREE.MathUtils.clamp(interactionProgress, 0, 1);
         const ease = p * p * (3 - 2 * p);
-        // Scale hip height cleanly relative to seat surface (account for heightScale)
+        // Position pelvis & underside of horizontal thighs flush ON TOP of the seat surface
+        // (thigh/hip underside sits ~0.088 local units below bodyRoot; divide by heightScale
+        // and allow up to 1.08 so tall seats like park swings never clamp below the plank!)
+        const heightScale = Math.max(0.75, preset.heightScale);
         const seatedHipY = THREE.MathUtils.clamp(
-          (seatY + 0.06) / Math.max(0.75, preset.heightScale),
-          0.36,
-          0.56,
+          (seatY + 0.014) / heightScale + 0.088,
+          0.42,
+          1.08,
         );
 
         let sitBlend = 1;
@@ -2168,11 +2177,11 @@ export function createCustomizedCharacter(
             : 0;
         const torsoZ = state === 'sitting' ? Math.sin(t * 0.85) * 0.02 : 0;
 
-        // Thighs swing horizontally forward, shins hang vertically down naturally
-        const lHipX = THREE.MathUtils.lerp(0, -1.44, sitBlend);
-        const rHipX = THREE.MathUtils.lerp(0, -1.42, sitBlend);
-        const lKneeX = THREE.MathUtils.lerp(0.05, 1.46 + legRelax, sitBlend);
-        const rKneeX = THREE.MathUtils.lerp(0.05, 1.44 - legRelax, sitBlend);
+        // Thighs rest level along the seat top; shins hang cleanly down over the front edge
+        const lHipX = THREE.MathUtils.lerp(0, -1.54, sitBlend);
+        const rHipX = THREE.MathUtils.lerp(0, -1.52, sitBlend);
+        const lKneeX = THREE.MathUtils.lerp(0.05, 1.56 + legRelax, sitBlend);
+        const rKneeX = THREE.MathUtils.lerp(0.05, 1.54 - legRelax, sitBlend);
 
         // Hands rest relaxed on knees/thighs while seated; push gently during sit_down / stand_up
         const lArmX = THREE.MathUtils.lerp(0.04, -0.58, sitBlend) - braceHands * 0.24;
@@ -2197,8 +2206,13 @@ export function createCustomizedCharacter(
             : Math.sin(t * 0.75) * 0.14;
         const headZ = convTilt;
 
-        const k = state === 'sitting' ? 11 : 16;
+        const k = state === 'sitting' ? 18 : 16;
+        const targetSeatTiltX = THREE.MathUtils.clamp(seatTiltX, -0.55, 0.55) * sitBlend;
         bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, hipY, k, dt);
+        bodyRoot.rotation.x =
+          state === 'sitting' && Math.abs(seatTiltX) > 0.001
+            ? targetSeatTiltX
+            : THREE.MathUtils.damp(bodyRoot.rotation.x, targetSeatTiltX, 18, dt);
         torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, torsoX, k, dt);
         torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, torsoY, k, dt);
         torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, torsoZ, k, dt);
@@ -2220,17 +2234,23 @@ export function createCustomizedCharacter(
         return;
       }
 
-      // Expressive 3D Emotes: Laugh, Surprise, Wave, Dance, Clap, Cry
+      // Expressive 3D Emotes & Funny Gestures
       if (
         state === 'emote_laugh' ||
         state === 'emote_surprise' ||
         state === 'emote_wave' ||
         state === 'emote_dance' ||
         state === 'emote_clap' ||
-        state === 'emote_cry'
+        state === 'emote_cry' ||
+        state === 'emote_chicken' ||
+        state === 'emote_nagin' ||
+        state === 'emote_banana_slip' ||
+        state === 'emote_selfie' ||
+        state === 'emote_robot' ||
+        state === 'emote_tease'
       ) {
         const t = rig.idlePhase;
-        const k = 15;
+        const k = state === 'emote_robot' ? 24 : 15;
         let hipY = 0.68;
         let torsoX = 0;
         let torsoY = 0;
@@ -2342,6 +2362,144 @@ export function createCustomizedCharacter(
           rElbowX = -1.12;
           headX = 0.04 + clapCycle * 0.07;
           headY = Math.sin(t * 4.5) * 0.1;
+        } else if (state === 'emote_chicken') {
+          // Hilarious Murga / Chicken Flap: tucked elbows flapping like wings + pecking head + strutting knees!
+          const flap = Math.sin(t * 16.5);
+          const strut = Math.sin(t * 8.25);
+          const peck = Math.abs(Math.sin(t * 8.25));
+          hipY = 0.68 - 0.09 + peck * 0.075;
+          torsoX = 0.22 + peck * 0.12;
+          torsoY = strut * 0.18;
+          torsoZ = strut * 0.12;
+          lHipX = -0.22 + Math.max(0, strut) * -0.45;
+          rHipX = -0.22 + Math.max(0, -strut) * -0.45;
+          lKneeX = 0.34 + Math.max(0, strut) * 0.55;
+          rKneeX = 0.34 + Math.max(0, -strut) * 0.55;
+          // Tucked chicken wings flapping rapidly out to the sides
+          lArmX = -0.35 + flap * 0.22;
+          rArmX = -0.35 + flap * 0.22;
+          lArmZ = 0.88 + flap * 0.52;
+          rArmZ = -0.88 - flap * 0.52;
+          lElbowX = -2.05;
+          rElbowX = -2.05;
+          // Comedic forward rooster peck
+          headX = 0.28 * peck - 0.16;
+          headY = strut * 0.22;
+          headZ = -strut * 0.16;
+        } else if (state === 'emote_nagin') {
+          // Classic 1990s Indian Nagin (Snake-Charmer) Dance: hands joined overhead like a cobra hood + hypnotic sway!
+          const slither = Math.sin(t * 6.8);
+          const hoodBob = Math.sin(t * 13.6);
+          const dip = Math.abs(Math.cos(t * 6.8));
+          hipY = 0.68 - 0.12 + dip * 0.09;
+          torsoX = 0.08 + hoodBob * 0.05;
+          torsoY = slither * 0.38;
+          torsoZ = slither * 0.26;
+          lHipX = -0.28 + slither * 0.16;
+          rHipX = -0.28 - slither * 0.16;
+          lKneeX = 0.48 + dip * 0.2;
+          rKneeX = 0.48 + dip * 0.2;
+          // Both arms raised high & inward forming a swaying snake hood above the head
+          lArmX = -2.42 + hoodBob * 0.16;
+          rArmX = -2.42 + hoodBob * 0.16;
+          lArmZ = -0.34 + slither * 0.28;
+          rArmZ = 0.34 + slither * 0.28;
+          lElbowX = -0.62 - hoodBob * 0.14;
+          rElbowX = -0.62 - hoodBob * 0.14;
+          headX = -0.14 + hoodBob * 0.08;
+          headY = -slither * 0.24;
+          headZ = -slither * 0.22;
+        } else if (state === 'emote_banana_slip') {
+          // Comedic Banana-Peel / Puddle Slip: flailing windmill arms, high leg kick & comical wobble recovery!
+          const cycle = (t * 0.85) % 1;
+          const slipWave = cycle < 0.62 ? Math.sin((cycle / 0.62) * Math.PI) : 0;
+          const recoverWave = cycle >= 0.56 ? Math.sin(((cycle - 0.56) / 0.44) * Math.PI) : 0;
+          const flail = Math.sin(t * 24);
+          hipY = 0.68 - slipWave * 0.16 - recoverWave * 0.05 + Math.abs(flail) * 0.025 * slipWave;
+          torsoX = -0.44 * slipWave + 0.18 * recoverWave;
+          torsoY = flail * 0.18 * slipWave;
+          torsoZ = flail * 0.24 * slipWave;
+          // One leg shoots forward comically in the air!
+          lHipX = -1.05 * slipWave - 0.14 * recoverWave;
+          rHipX = 0.28 * slipWave - 0.14 * recoverWave;
+          lKneeX = 0.12 + 0.24 * recoverWave;
+          rKneeX = 0.62 * slipWave + 0.26 * recoverWave;
+          // Arms windmill wildly to keep balance
+          lArmX = (-1.8 + flail * 0.85) * slipWave - 0.55 * recoverWave;
+          rArmX = (-1.8 - flail * 0.85) * slipWave - 0.55 * recoverWave;
+          lArmZ = 0.68 * slipWave + 0.18 * recoverWave;
+          rArmZ = -0.68 * slipWave - 0.18 * recoverWave;
+          lElbowX = -0.3 - 0.6 * recoverWave;
+          rElbowX = -0.3 - 0.6 * recoverWave;
+          headX = 0.22 * slipWave - 0.08 * recoverWave;
+          headY = Math.sin(t * 11) * 0.24 * recoverWave;
+          headZ = -flail * 0.22 * slipWave;
+        } else if (state === 'emote_selfie') {
+          // Cheeky Landmark Selfie Pose: extended camera arm, peace-sign cheek arm, tilted grin & shutter pop!
+          const snap = Math.sin(t * 3.6);
+          const pop = Math.max(0, Math.sin(t * 7.2));
+          hipY = 0.68 - 0.03 + pop * 0.035;
+          torsoX = -0.05;
+          torsoY = -0.26 + snap * 0.08;
+          torsoZ = 0.1;
+          lHipX = 0.06;
+          rHipX = -0.14;
+          lKneeX = 0.12;
+          rKneeX = 0.26;
+          // Right arm held high & forward taking the selfie; left hand near cheek throwing a pose
+          rArmX = -1.78 + snap * 0.06;
+          rArmZ = -0.24;
+          rElbowX = -0.36;
+          lArmX = -1.68 + pop * 0.12;
+          lArmZ = 0.34;
+          lElbowX = -1.48;
+          headX = -0.08;
+          headY = 0.24 - snap * 0.08;
+          headZ = 0.24 + snap * 0.06;
+        } else if (state === 'emote_robot') {
+          // Retro 90s Mechanical Robot: crisp quantized step poses & tick-tock head snaps!
+          const stepIdx = Math.floor(t * 3.2) % 4;
+          const microBuzz = Math.sin(t * 32) * 0.012;
+          hipY = 0.68 - (stepIdx % 2 === 1 ? 0.04 : 0) + microBuzz;
+          torsoX = stepIdx === 2 ? 0.08 : 0.0;
+          torsoY = stepIdx === 0 ? 0.24 : stepIdx === 2 ? -0.24 : 0;
+          torsoZ = stepIdx === 1 ? 0.1 : stepIdx === 3 ? -0.1 : 0;
+          lHipX = stepIdx === 1 ? -0.2 : 0;
+          rHipX = stepIdx === 3 ? -0.2 : 0;
+          lKneeX = stepIdx === 1 ? 0.35 : 0.06;
+          rKneeX = stepIdx === 3 ? 0.35 : 0.06;
+          // Alternating crisp 90-degree robotic arm lifts
+          lArmX = stepIdx === 0 || stepIdx === 1 ? -1.55 : -0.35;
+          rArmX = stepIdx === 2 || stepIdx === 3 ? -1.55 : -0.35;
+          lArmZ = stepIdx === 1 ? 0.45 : 0.14;
+          rArmZ = stepIdx === 3 ? -0.45 : -0.14;
+          lElbowX = -1.52;
+          rElbowX = -1.52;
+          headX = stepIdx === 2 ? -0.14 : 0.04;
+          headY = stepIdx === 0 ? -0.32 : stepIdx === 2 ? 0.32 : 0;
+          headZ = stepIdx === 1 ? 0.2 : stepIdx === 3 ? -0.2 : 0;
+        } else if (state === 'emote_tease') {
+          // Cheeky Playground "Catch Me!" Tease: hands wiggling beside ears + cheeky hip shimmy!
+          const wig = Math.sin(t * 14);
+          const shimmy = Math.sin(t * 7);
+          hipY = 0.68 - 0.05 + Math.abs(shimmy) * 0.05;
+          torsoX = 0.14;
+          torsoY = shimmy * 0.24;
+          torsoZ = -shimmy * 0.16;
+          lHipX = -0.16 + shimmy * 0.12;
+          rHipX = -0.16 - shimmy * 0.12;
+          lKneeX = 0.28;
+          rKneeX = 0.28;
+          // Both hands up beside ears wiggling playfully
+          lArmX = -2.18 + wig * 0.1;
+          rArmX = -2.18 - wig * 0.1;
+          lArmZ = 0.62 + wig * 0.24;
+          rArmZ = -0.62 + wig * 0.24;
+          lElbowX = -1.68;
+          rElbowX = -1.68;
+          headX = 0.06 + Math.abs(wig) * 0.06;
+          headY = -shimmy * 0.26;
+          headZ = shimmy * 0.24;
         } else {
           // emote_cry: dramatic comical sobbing with hands rubbing eyes
           const sob = Math.sin(t * 11);

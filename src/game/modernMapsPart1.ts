@@ -1210,11 +1210,9 @@ export function buildIndiaGateMap(textures: VillageTextureSet): VillageBuildResu
     const bridgeDeck = new THREE.Mesh(getBoxGeo(6.4, 0.16, 4.2), creamGraniteMat);
     bridgeDeck.position.set(cx, 0.12, cz);
     bridgeDeck.receiveShadow = true;
-    const bridgeRailN = new THREE.Mesh(getBoxGeo(6.2, 0.72, 0.18), redSandstoneMat);
-    bridgeRailN.position.set(cx, 0.54, cz - 2.0);
-    const bridgeRailS = new THREE.Mesh(getBoxGeo(6.2, 0.72, 0.18), redSandstoneMat);
-    bridgeRailS.position.set(cx, 0.54, cz + 2.0);
-    ctx.group.add(bridgeDeck, bridgeRailN, bridgeRailS);
+    ctx.group.add(bridgeDeck);
+    addSolidBox(ctx, cx, 0.54, cz - 2.0, 6.2, 0.72, 0.18, redSandstoneMat, { blocksSight: false });
+    addSolidBox(ctx, cx, 0.54, cz + 2.0, 6.2, 0.72, 0.18, redSandstoneMat, { blocksSight: false });
   }
 
   // ---- 4 ENTERABLE HERITAGE PAVILIONS & KIOSKS (STRONGLY CONTRASTING WALLS, FLOORS & ROOFS) ----

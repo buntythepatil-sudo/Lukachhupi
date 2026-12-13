@@ -14,7 +14,19 @@ import {
   stepSwingSeatMotion,
 } from '../interactivePhysics';
 import { resolveWorldCollisions } from '../collisionSolver';
-import type { SeatSpot, VillageColliders } from '../types';
+import type { CharacterAnimState, SeatSpot, VillageColliders } from '../types';
+import {
+  ALLOWED_EMOTES,
+  FUNNY_EMOTE_DEFINITIONS,
+  getLevelSignatureGesture,
+  LEVEL_SIGNATURE_GESTURES,
+} from '../chatFilter';
+import {
+  createCharacterFromCustomization,
+  disposeCharacterRig,
+} from '../characters';
+import { deriveAutoExpression } from '../characterFaces';
+import { createCustomizationFromPreset, VILLAGE_CHARACTER_PRESETS } from '../characterPresets';
 
 function installMinimalCanvasMock() {
   if (typeof globalThis.document !== 'undefined') return;
@@ -44,6 +56,7 @@ function installMinimalCanvasMock() {
     arc: noop,
     ellipse: noop,
     rect: noop,
+    roundRect: noop,
     fill: noop,
     stroke: noop,
     clip: noop,
@@ -415,4 +428,147 @@ describe('Funny Dynamic World Interaction System (All 30 Maps)', () => {
     expect(elapsedMs).toBeLessThan(80);
     dyn.dispose();
   });
+
+  it('defines a unique valid signature funny gesture for every level (1–30) and animates all 6 funny player gestures cleanly', () => {
+    expect(FUNNY_EMOTE_DEFINITIONS.length).toBe(6);
+    const uniqueLabels = new Set<string>();
+
+    for (let levelId = 1; levelId <= TOTAL_LEVELS; levelId++) {
+      const sig = LEVEL_SIGNATURE_GESTURES[levelId];
+      expect(sig).toBeDefined();
+      expect(getLevelSignatureGesture(levelId)).toEqual(sig);
+      expect(ALLOWED_EMOTES.has(sig.emote)).toBe(true);
+      expect(sig.label.length).toBeGreaterThan(2);
+      expect(sig.icon.length).toBeGreaterThan(0);
+      expect(sig.bubbleText.length).toBeGreaterThan(2);
+      expect(sig.chatAction.length).toBeGreaterThan(2);
+      uniqueLabels.add(sig.label);
+    }
+    // Every single level 1-30 has its own themed funny gesture name
+    expect(uniqueLabels.size).toBe(TOTAL_LEVELS);
+
+    // Animate all 6 funny gesture states on a real 3D character rig and verify finite transforms + expressions
+    const preset = VILLAGE_CHARACTER_PRESETS[0];
+    const rig = createCharacterFromCustomization(
+      createCustomizationFromPreset(preset),
+      false,
+      textures.contactShadow,
+    );
+    const funnyStates: CharacterAnimState[] = [
+      'emote_chicken',
+      'emote_nagin',
+      'emote_banana_slip',
+      'emote_selfie',
+      'emote_robot',
+      'emote_tease',
+    ];
+
+    for (const st of funnyStates) {
+      const expr = deriveAutoExpression(st, 'neutral', 1.2);
+      expect(expr).not.toBe('neutral');
+      for (let f = 0; f < 15; f++) {
+        rig.updateAnimation({
+          dt: 0.05,
+          moveSpeed: 0,
+          state: st,
+          expression: expr,
+        });
+      }
+      expect(Number.isFinite(rig.root.position.y)).toBe(true);
+      expect(Number.isFinite(rig.idlePhase)).toBe(true);
+    }
+    disposeCharacterRig(rig);
+  });
+
+  it('seats characters cleanly on top of swings (including mid-arc tilt) and charpais without clipping through them', () => {
+    // 1. Verify seated hip/thigh clearance across every character preset heightScale on both charpai & tall swing
+    const seatCases = [
+      { name: 'charpai', seatY: 0.50 },
+      { name: 'swing', seatY: 0.698 },
+    ];
+    for (const preset of VILLAGE_CHARACTER_PRESETS) {
+      const rig = createCharacterFromCustomization(
+        createCustomizationFromPreset(preset),
+        false,
+        textures.contactShadow,
+      );
+      for (const sc of seatCases) {
+        rig.root.position.set(0, 0, 0);
+        rig.root.rotation.set(0, 0, 0);
+        for (let f = 0; f < 30; f++) {
+          rig.updateAnimation({
+            dt: 0.05,
+            moveSpeed: 0,
+            state: 'sitting',
+            seatY: sc.seatY,
+            seatTiltX: 0,
+            interactionProgress: 1,
+          });
+        }
+        rig.root.updateMatrixWorld(true);
+        const thighBox = new THREE.Box3();
+        // Measure hip cap & thigh cylinder (first two children of leftLeg/rightLeg, excluding hanging shins/shoes)
+        for (const leg of [rig.leftLeg, rig.rightLeg]) {
+          for (let ci = 0; ci < Math.min(2, leg.children.length); ci++) {
+            thighBox.expandByObject(leg.children[ci]);
+          }
+        }
+        // Underside of seated thighs must sit flush ON TOP of the seat surface, never sinking through it
+        expect(thighBox.min.y).toBeGreaterThanOrEqual(sc.seatY - 0.012);
+        expect(thighBox.min.y).toBeLessThanOrEqual(sc.seatY + 0.075);
+      }
+
+      // 2. Verify swing pendulum arc: seated thighs stay parallel & above the tilted plank throughout the arc
+      const swingBuilt = buildLevelMap(16, textures);
+      const swing = (swingBuilt.seats ?? []).find((s) => s.kind === 'swing');
+      expect(swing).toBeDefined();
+      if (swing) {
+        expect(swing.seatY).toBeGreaterThanOrEqual(0.69);
+        for (let step = 0; step < 30; step++) {
+          const pose = stepSwingSeatMotion(swing, 0.05, true);
+          rig.root.position.set(
+            pose.x + Math.sin(swing.rotY) * 0.04,
+            pose.y,
+            pose.z + Math.cos(swing.rotY) * 0.04,
+          );
+          rig.root.rotation.set(0, swing.rotY, 0);
+          rig.updateAnimation({
+            dt: 0.05,
+            moveSpeed: 0,
+            state: 'sitting',
+            seatY: swing.seatY,
+            seatTiltX: -pose.swingAngle,
+            interactionProgress: 1,
+          });
+        }
+        // Body root pitch matches the swing plank tilt cleanly
+        expect(Math.abs(rig.bodyRoot.rotation.x - (swing.swingPivot?.rotation.x ?? 0))).toBeLessThan(0.02);
+      }
+      disposeCharacterRig(rig);
+    }
+
+    // 3. Verify charpais in classic levels (1, 3, 4, 6, 7) place seats at the outer long edge so shins hang outside the bed
+    for (const levelId of [1, 3, 4, 6, 7]) {
+      const built = buildLevelMap(levelId, textures);
+      const charpais = (built.seats ?? []).filter((s) => s.kind === 'charpai');
+      expect(charpais.length).toBeGreaterThan(0);
+      for (const seat of charpais) {
+        expect(seat.seatY).toBeGreaterThanOrEqual(0.49);
+        expect(seat.seatY).toBeLessThanOrEqual(0.54);
+        // Knee/shin drop zone (+0.32m forward of seat along rotY) must clear past the charpai center onto/beyond the outer rail
+        const shinX = seat.x + Math.sin(seat.rotY) * 0.34;
+        const shinZ = seat.z + Math.cos(seat.rotY) * 0.34;
+        const insideDeepBed = built.colliders.boxes.some(
+          (b) =>
+            (b.topY ?? 99) < 0.7 &&
+            shinX > b.minX + 0.08 &&
+            shinX < b.maxX - 0.08 &&
+            shinZ > b.minZ + 0.08 &&
+            shinZ < b.maxZ - 0.08,
+        );
+        expect(insideDeepBed).toBe(false);
+      }
+    }
+  });
 });
+

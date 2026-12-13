@@ -294,14 +294,15 @@ function addVillageCharpai(
     blocksSight: false,
     topY: 0.5,
   });
+  const edgeOff = 0.28;
   ctx.seats.push({
     id: `river-charpai-${x.toFixed(1)}-${z.toFixed(1)}`,
     label,
     kind: 'charpai',
-    x,
-    z,
+    x: x + Math.sin(rotY) * edgeOff,
+    z: z + Math.cos(rotY) * edgeOff,
     seatY: 0.5,
-    rotY: rotY + Math.PI / 2,
+    rotY,
   });
 }
 
@@ -335,7 +336,16 @@ function addRiverGhat(
 
   // Low stepped stone side parapets flanking the ghat stairs
   for (const dz of [-4.45, 4.45]) {
-    addVisualBox(g, bankX + dir * 2.1, 0.42, centerZ + dz, 4.4, 0.68, 0.36, ghatMat);
+    const paraX = bankX + dir * 2.1;
+    addVisualBox(g, paraX, 0.42, centerZ + dz, 4.4, 0.68, 0.36, ghatMat);
+    ctx.boxes.push({
+      minX: paraX - 2.2,
+      maxX: paraX + 2.2,
+      minZ: centerZ + dz - 0.2,
+      maxZ: centerZ + dz + 0.2,
+      topY: 0.78,
+      blocksSight: false,
+    });
     // Carved stone ghat lamp pillar (Diya Stambh) near water edge
     const postX = bankX + dir * 4.1;
     addVisualBox(g, postX, 0.92, centerZ + dz, 0.44, 1.65, 0.44, ghatMat);
@@ -349,6 +359,12 @@ function addRiverGhat(
   for (const px of [-0.95, 0.95]) {
     for (const pz of [-0.95, 0.95]) {
       addVisualBox(g, chhatriX + px, 1.38, chhatriZ + pz, 0.22, 2.35, 0.22, ghatMat);
+      ctx.circles.push({
+        x: chhatriX + px,
+        z: chhatriZ + pz,
+        radius: 0.16,
+        blocksSight: false,
+      });
     }
   }
   const dome = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.15, 6), trimMat);
@@ -365,9 +381,9 @@ function addRiverGhat(
     id: `ghat-bench-${side}`,
     label: side === 'west' ? 'West River Ghat Bench' : 'East River Ghat Bench',
     kind: 'bench',
-    x: benchX,
+    x: benchX + (side === 'west' ? 0.16 : -0.16),
     z: benchZ,
-    seatY: 0.56,
+    seatY: 0.58,
     rotY: side === 'west' ? Math.PI / 2 : -Math.PI / 2,
   });
 
@@ -856,6 +872,14 @@ export function buildRiverVillageMap(
       for (let px = -5.8; px <= 5.8; px += 2.9) {
         addVisualBox(bridge, px, 0.5, rz, 0.16, 1.02, 0.16, railPostMat);
       }
+      ctx.boxes.push({
+        minX: -6.4,
+        maxX: 6.4,
+        minZ: bz + rz - 0.12,
+        maxZ: bz + rz + 0.12,
+        topY: 1.06,
+        blocksSight: false,
+      });
     }
     ctx.group.add(bridge);
     ctx.buildings.push({ x: 0, z: bz, width: 13.4, depth: bw, rotY: 0, kind: 'bridge' });

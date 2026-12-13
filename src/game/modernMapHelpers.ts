@@ -1635,10 +1635,10 @@ export function buildInteractiveSeat(
 
     extras.seats.push({
       id: opts.id,
-      x: opts.x,
-      z: opts.z,
+      x: opts.x + Math.sin(rotY) * 0.08,
+      z: opts.z + Math.cos(rotY) * 0.08,
       floorY,
-      seatY: 0.54,
+      seatY: 0.53,
       rotY,
       label: opts.label ?? 'Bench',
       kind: 'bench',
@@ -1777,10 +1777,10 @@ export function buildInteractiveSeat(
 
     extras.seats.push({
       id: opts.id,
-      x: opts.x,
-      z: opts.z,
+      x: opts.x + Math.sin(rotY) * 0.16,
+      z: opts.z + Math.cos(rotY) * 0.16,
       floorY,
-      seatY: 0.56,
+      seatY: 0.55,
       rotY,
       label: opts.label ?? 'Lounge Sofa',
       kind: 'sofa',
@@ -1840,7 +1840,7 @@ export function buildInteractiveSeat(
       x: opts.x,
       z: opts.z,
       floorY,
-      seatY: swingHeight - 0.08 - chainLen + 0.07,
+      seatY: swingHeight - 0.08 - chainLen + 0.048,
       rotY,
       label: opts.label ?? 'Garden Swing',
       kind: 'swing',

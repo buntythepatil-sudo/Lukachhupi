@@ -85,6 +85,12 @@ export type CharacterAnimState =
   | 'emote_dance'
   | 'emote_clap'
   | 'emote_cry'
+  | 'emote_chicken'
+  | 'emote_nagin'
+  | 'emote_banana_slip'
+  | 'emote_selfie'
+  | 'emote_robot'
+  | 'emote_tease'
   | 'ride_bicycle'
   | 'ride_scooter';
 

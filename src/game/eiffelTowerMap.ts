@@ -33,37 +33,39 @@ import {
 // LEVEL 26: EIFFEL TOWER – PARIS (CHAMP DE MARS, SEINE RIVERFRONT & CAFÉS)
 // ============================================================================
 export function buildEiffelTowerParisMap(_textures: VillageTextureSet): VillageBuildResult {
-  const ctx = createMapContext(54, '#d8ccb8');
+  const ctx = createMapContext(54, '#9da4ad');
   const animator = new PixarAnimator();
   const extras = createModernExtras();
 
-  // Authentic Parisian PBR Materials
-  const gravelMat = createArchitecturalStoneMaterial('#dcd0bc', '#c4b69f', 18);
-  const ashlarPlazaMat = createMarbleTileMaterial('#e5dfd3', '#c8bfb0', 12);
-  const esplanadeMat = createArchitecturalStoneMaterial('#cfc5b4', '#b4a894', 12);
-  const lawnMat = createNaturalLawnMaterial('#437d3c', '#2f612b', 14);
-  const hedgeMat = createNaturalLawnMaterial('#2d622c', '#1e481e', 6);
-  const haussmannWallMat = createArchitecturalWallMaterial('#efe6d5', '#d5c9b3', 6);
-  const slateRoofMat = createArchitecturalMetalMaterial('#36414f', 0.42, 0.56);
-  const chevronWoodMat = createArchitecturalWoodMaterial('#8f623d', '#634024', 5);
-  const eiffelIronMat = createArchitecturalMetalMaterial('#6c5646', 0.72, 0.36, '#4c3a2d');
-  const eiffelDarkMat = createArchitecturalMetalMaterial('#4d3c30', 0.76, 0.34);
-  const eiffelGoldTrimMat = createArchitecturalMetalMaterial('#d7ae58', 0.85, 0.24);
-  const stonePierMat = createArchitecturalStoneMaterial('#cfc3ae', '#aba08b', 6);
-  const parisGreenMat = createArchitecturalMetalMaterial('#1f543d', 0.58, 0.38);
+  // Authentic Parisian 60-30-10 PBR Palette: cool French granite & zinc-blue slate vs warm Lutetian limestone & Eiffel bronze
+  const gravelMat = createArchitecturalStoneMaterial('#9da4ad', '#7e8691', 18);
+  const ashlarPlazaMat = createMarbleTileMaterial('#d6dbe2', '#b3bcc8', 12);
+  const esplanadeMat = createArchitecturalStoneMaterial('#69727f', '#4e5662', 14);
+  const lawnMat = createNaturalLawnMaterial('#387a42', '#255a2e', 14);
+  const hedgeMat = createNaturalLawnMaterial('#215429', '#153b1c', 6);
+  const haussmannWallMat = createArchitecturalWallMaterial('#f4ecdc', '#dcd0b8', 6);
+  const slateRoofMat = createArchitecturalMetalMaterial('#2c3b4f', 0.48, 0.46);
+  const chevronWoodMat = createArchitecturalWoodMaterial('#855530', '#5a361b', 5);
+  const eiffelIronMat = createArchitecturalMetalMaterial('#6e4d37', 0.74, 0.34, '#4c3424');
+  const eiffelDarkMat = createArchitecturalMetalMaterial('#483223', 0.78, 0.32);
+  const eiffelGoldTrimMat = createArchitecturalMetalMaterial('#e5b95c', 0.88, 0.22);
+  eiffelGoldTrimMat.userData.pubgSkip = true;
+  const stonePierMat = createArchitecturalStoneMaterial('#d9cfbe', '#b8ac98', 6);
+  const parisGreenMat = createArchitecturalMetalMaterial('#15523b', 0.62, 0.36);
   const bistroCrimsonMat = new THREE.MeshStandardMaterial({
-    color: 0xa62632,
-    roughness: 0.62,
+    color: 0xa81d31,
+    roughness: 0.58,
     metalness: 0.06,
   });
   const creamAwningMat = new THREE.MeshStandardMaterial({
-    color: 0xf7efe0,
-    roughness: 0.68,
+    color: 0xfbf5e8,
+    roughness: 0.66,
   });
-  const glassMat = createModernGlassMaterial(0xa7d9f2, 0.44);
-  const seineWaterMat = createRealisticWaterMaterial(0x1f6e8c, 0.9, 12);
+  const glassMat = createModernGlassMaterial(0x9bd6f2, 0.44);
+  const seineWaterMat = createRealisticWaterMaterial(0x165e7c, 0.92, 12);
+  seineWaterMat.userData.pubgSkip = true;
 
-  // Warm Parisian limestone gravel base
+  // Cool Parisian pebble-slate gravel base
   addGroundPlane(ctx, 136, gravelMat);
 
   // ---- SEINE RIVER WATERFRONT (North, z = -36..-68) ----

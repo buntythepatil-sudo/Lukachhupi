@@ -560,11 +560,12 @@ export function buildOldMarketMap(
       topY: 0.55,
     });
     seatIdx++;
+    const edgeOff = kind === 'charpai' ? 0.31 : 0.12;
     ctx.seats.push({
       id: `market_seat_${seatIdx}`,
-      x,
-      z,
-      seatY: 0.5,
+      x: x + Math.sin(rotY) * edgeOff,
+      z: z + Math.cos(rotY) * edgeOff,
+      seatY: 0.51,
       rotY,
       label,
       kind,

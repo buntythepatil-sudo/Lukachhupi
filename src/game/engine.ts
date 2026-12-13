@@ -269,6 +269,45 @@ function emoteToAnimState(emote: EmoteType): CharacterAnimState {
       return 'emote_clap';
     case 'cry':
       return 'emote_cry';
+    case 'chicken':
+      return 'emote_chicken';
+    case 'nagin':
+      return 'emote_nagin';
+    case 'banana_slip':
+      return 'emote_banana_slip';
+    case 'selfie':
+      return 'emote_selfie';
+    case 'robot':
+      return 'emote_robot';
+    case 'tease':
+      return 'emote_tease';
+  }
+}
+
+function emoteToFunnyAudioCue(
+  emote: EmoteType,
+): 'laugh' | 'selfie_flash' | 'slip' | 'wave' | 'dance' | 'chicken' | 'nagin' | 'robot' | 'tease' | null {
+  switch (emote) {
+    case 'laugh':
+      return 'laugh';
+    case 'dance':
+      return 'dance';
+    case 'wave':
+      return 'wave';
+    case 'chicken':
+      return 'chicken';
+    case 'nagin':
+      return 'nagin';
+    case 'banana_slip':
+      return 'slip';
+    case 'selfie':
+      return 'selfie_flash';
+    case 'robot':
+      return 'robot';
+    case 'tease':
+      return 'tease';
+    default:
+      return null;
   }
 }
 
@@ -2632,6 +2671,8 @@ export class ChhupanChhupaiEngine {
       this.previewEmote = emote;
       this.previewEmoteTimer = 3.2;
       this.showCharacterChatBubble(playerId, bubbleText, true);
+      const cue = emoteToFunnyAudioCue(emote);
+      if (cue) this.audio.playFunnyWorldCue(cue, 0);
       return;
     }
 
@@ -2641,6 +2682,28 @@ export class ChhupanChhupaiEngine {
     actor.activeEmote = emote;
     actor.emoteTimer = 3.2;
     this.showCharacterChatBubble(playerId, bubbleText, true);
+
+    // Play playful funny SFX (never reveal hidden hiders outside fair visibility range to seeker)
+    const cue = emoteToFunnyAudioCue(emote);
+    if (cue) {
+      if (actor.isPlayer) {
+        this.audio.playFunnyWorldCue(cue, 0);
+      } else {
+        const localSeekerPos =
+          this.playerActor?.role === 'seeker'
+            ? this.playerActor.rig.root.position
+            : null;
+        const dist = this.camera.position.distanceTo(actor.rig.root.position);
+        const allowAudio =
+          !localSeekerPos ||
+          actor.role !== 'hider' ||
+          this.hasLineOfSight(localSeekerPos, actor.rig.root.position) ||
+          localSeekerPos.distanceTo(actor.rig.root.position) <= 10.5;
+        if (allowAudio) {
+          this.audio.playFunnyWorldCue(cue, dist);
+        }
+      }
+    }
 
     if (actor.isPlayer && this.onlineMode) {
       this.lastPlayerAnimState = emoteToAnimState(emote);
@@ -2834,16 +2897,25 @@ export class ChhupanChhupaiEngine {
                       actor.isHiding,
                     ));
 
+      const remoteSeat = actor.remoteSeatId
+        ? this.mapSeats.find((s) => s.id === actor.remoteSeatId) ?? null
+        : null;
+      const remoteSeatedOnProp =
+        Boolean(remoteSeat) &&
+        (animState === 'sitting' || animState === 'sit_down' || animState === 'stand_up');
+
       // Prevent remote feet from sinking below stairs/ground or floating when not jumping
-      if (pos.y < remoteSupportY) {
-        pos.y = remoteSupportY;
-      } else if (
-        animState !== 'jump' &&
-        pos.y > remoteSupportY &&
-        pos.y - remoteSupportY <= 0.24
-      ) {
-        pos.y = THREE.MathUtils.damp(pos.y, remoteSupportY, 24, dt);
-        if (pos.y - remoteSupportY < 0.012) pos.y = remoteSupportY;
+      if (!remoteSeatedOnProp) {
+        if (pos.y < remoteSupportY) {
+          pos.y = remoteSupportY;
+        } else if (
+          animState !== 'jump' &&
+          pos.y > remoteSupportY &&
+          pos.y - remoteSupportY <= 0.24
+        ) {
+          pos.y = THREE.MathUtils.damp(pos.y, remoteSupportY, 24, dt);
+          if (pos.y - remoteSupportY < 0.012) pos.y = remoteSupportY;
+        }
       }
 
       const remoteVy = dt > 0.0005 ? THREE.MathUtils.clamp((pos.y - prevY) / dt, -14, 14) : 0;
@@ -2904,6 +2976,11 @@ export class ChhupanChhupaiEngine {
         isConversing: gaze.isConversing,
         isSpeaking: gaze.isSpeaking,
         interactionProgress,
+        seatY: remoteSeat?.seatY,
+        seatTiltX:
+          remoteSeatedOnProp && remoteSeat?.kind === 'swing' && remoteSeat.swingPivot
+            ? remoteSeat.swingPivot.rotation.x
+            : 0,
         airHeight: animState === 'jump' ? Math.max(0, pos.y - remoteSupportY) : 0,
         landingSquash: actor.landingSquash ?? 0,
         stopMomentum: actor.stopMomentum ?? 0,
@@ -4458,7 +4535,7 @@ export class ChhupanChhupaiEngine {
     radius: number,
   ): boolean => {
     let hitAny = false;
-    if (this.activeNpcSystem?.resolveLargeAnimalCollisions(pos, radius)) {
+    if (this.activeNpcSystem?.resolveNpcAndPropCollisions(pos, radius)) {
       hitAny = true;
     }
     if (this.activeDynamicWorld?.resolveDynamicPropCollisions(pos, radius)) {
@@ -5047,9 +5124,20 @@ export class ChhupanChhupaiEngine {
 
       if (actor.sitPhase === 'sit_down') {
         const progress = Math.min(1, actor.sitTimer / SIT_DOWN_DURATION);
-        pos.x = THREE.MathUtils.damp(pos.x, seat.x, 12, dt);
-        pos.z = THREE.MathUtils.damp(pos.z, seat.z, 12, dt);
-        pos.y = THREE.MathUtils.damp(pos.y, seatFloorY, 14, dt);
+        let targetX = seat.x;
+        let targetY = seatFloorY;
+        let targetZ = seat.z;
+        let swingTiltX = 0;
+        if (seat.kind === 'swing') {
+          const swingPose = stepSwingSeatMotion(seat, dt, false);
+          targetX = swingPose.x + Math.sin(seat.rotY) * 0.04;
+          targetY = swingPose.y;
+          targetZ = swingPose.z + Math.cos(seat.rotY) * 0.04;
+          swingTiltX = -swingPose.swingAngle;
+        }
+        pos.x = THREE.MathUtils.damp(pos.x, targetX, 14, dt);
+        pos.z = THREE.MathUtils.damp(pos.z, targetZ, 14, dt);
+        pos.y = THREE.MathUtils.damp(pos.y, targetY, 16, dt);
         const targetSeatYaw =
           seat.kind === 'spin_chair' ? seat.rotY + (seat.spinAngle ?? 0) : seat.rotY;
         let diff = targetSeatYaw - actor.rig.root.rotation.y;
@@ -5060,9 +5148,9 @@ export class ChhupanChhupaiEngine {
         if (progress >= 1) {
           actor.sitPhase = 'sitting';
           actor.sitTimer = 0;
-          pos.x = seat.x;
-          pos.y = seatFloorY;
-          pos.z = seat.z;
+          pos.x = targetX;
+          pos.y = targetY;
+          pos.z = targetZ;
           actor.rig.root.rotation.y = targetSeatYaw;
           if (seat.kind === 'spin_chair') {
             this.audio.playFunnyWorldCue('chair_spin', 0);
@@ -5086,6 +5174,7 @@ export class ChhupanChhupaiEngine {
           isSpeaking: gaze.isSpeaking,
           interactionProgress: progress,
           seatY: seat.seatY,
+          seatTiltX: swingTiltX,
           airHeight: 0,
         });
         return;
@@ -5093,11 +5182,16 @@ export class ChhupanChhupaiEngine {
 
       if (actor.sitPhase === 'sitting') {
         let targetSeatedYaw = seat.rotY;
+        let swingTiltX = 0;
         if (seat.kind === 'swing') {
+          // Lock directly to the live swing plank world position & pitch so the player never lags or clips through it
           const swingPose = stepSwingSeatMotion(seat, dt, true);
-          pos.x = THREE.MathUtils.damp(pos.x, swingPose.x, 18, dt);
-          pos.y = THREE.MathUtils.damp(pos.y, swingPose.y, 18, dt);
-          pos.z = THREE.MathUtils.damp(pos.z, swingPose.z, 18, dt);
+          pos.set(
+            swingPose.x + Math.sin(seat.rotY) * 0.04,
+            swingPose.y,
+            swingPose.z + Math.cos(seat.rotY) * 0.04,
+          );
+          swingTiltX = -swingPose.swingAngle;
         } else if (seat.kind === 'spin_chair') {
           const spinPose = stepSpinningChairMotion(seat, dt, true, rightInput);
           pos.x = THREE.MathUtils.damp(pos.x, spinPose.x, 16, dt);
@@ -5118,12 +5212,8 @@ export class ChhupanChhupaiEngine {
         actor.rig.root.rotation.y += diff * (1 - Math.exp(-(seat.kind === 'spin_chair' ? 22 : 12) * dt));
 
         const gaze = this.computeConversationLook(actor);
-        const sittingState: CharacterAnimState =
-          actor.activeEmote && actor.emoteTimer && actor.emoteTimer > 0
-            ? actor.activeEmote === 'laugh' || actor.activeEmote === 'surprise'
-              ? 'sitting'
-              : emoteToAnimState(actor.activeEmote)
-            : 'sitting';
+        // Keep seated leg/hip pose intact while seated so emotes never snap standing legs through the seat
+        const sittingState: CharacterAnimState = 'sitting';
         const expr =
           actor.activeEmote === 'laugh' && (actor.emoteTimer ?? 0) > 0
             ? 'laughing'
@@ -5147,6 +5237,7 @@ export class ChhupanChhupaiEngine {
           isSpeaking: gaze.isSpeaking,
           interactionProgress: 1,
           seatY: seat.seatY,
+          seatTiltX: swingTiltX,
           airHeight: 0,
         });
         return;
@@ -7314,7 +7405,8 @@ export class ChhupanChhupaiEngine {
           const s = this.mapSeats[i];
           const localUsing =
             this.playerActor?.activeSeat?.id === s.id &&
-            this.playerActor?.sitPhase === 'sitting';
+            (this.playerActor?.sitPhase === 'sitting' ||
+              this.playerActor?.sitPhase === 'sit_down');
           if (localUsing) continue;
 
           if (s.kind === 'swing' && s.swingPivot) {

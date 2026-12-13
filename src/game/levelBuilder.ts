@@ -153,6 +153,9 @@ function ensureMapParkedVehicles(
 
       const mesh = createParkedVehicleMesh(vehicleType, c.x, 0, c.z, c.rotY);
       built.group.add(mesh);
+      const vRadius = vehicleType === 'scooter' ? 0.56 : 0.46;
+      const vCircle = { x: c.x, z: c.z, radius: vRadius, blocksSight: false };
+      built.colliders.circles.push(vCircle);
       vehicles.push({
         id: `level-${levelId}-${vehicleType}-${vehicles.length + 1}`,
         type: vehicleType,
@@ -166,6 +169,8 @@ function ensureMapParkedVehicles(
         homeZ: c.z,
         homeRotY: c.rotY,
         mesh,
+        colliderCircle: vCircle,
+        origCircle: { x: c.x, z: c.z, radius: vRadius },
       });
       placed = true;
       break;
@@ -190,6 +195,9 @@ function ensureMapParkedVehicles(
 
         const mesh = createParkedVehicleMesh(vehicleType, c.x, 0, c.z, c.rotY);
         built.group.add(mesh);
+        const vRadius = vehicleType === 'scooter' ? 0.56 : 0.46;
+        const vCircle = { x: c.x, z: c.z, radius: vRadius, blocksSight: false };
+        built.colliders.circles.push(vCircle);
         vehicles.push({
           id: `level-${levelId}-${vehicleType}-${vehicles.length + 1}`,
           type: vehicleType,
@@ -203,6 +211,8 @@ function ensureMapParkedVehicles(
           homeZ: c.z,
           homeRotY: c.rotY,
           mesh,
+          colliderCircle: vCircle,
+          origCircle: { x: c.x, z: c.z, radius: vRadius },
         });
         break;
       }

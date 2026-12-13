@@ -613,9 +613,13 @@ export class MultiplayerClient {
     this.sendRaw({ type: 'send_chat', text: trimmed, isQuickChat });
   }
 
-  public sendEmote(emote: EmoteType): void {
+  public sendEmote(emote: EmoteType, levelSpecial = false): void {
     if (!this.roomCode) return;
-    this.sendRaw({ type: 'send_emote', emote });
+    this.sendRaw({
+      type: 'send_emote',
+      emote,
+      levelSpecial: levelSpecial || undefined,
+    });
   }
 
   public reportPlayer(

@@ -222,9 +222,15 @@ export function buildPalaceGardensMap(textures: VillageTextureSet): VillageBuild
   }
 
   // 3 Proud Strutting Animated Peacocks fanning iridescent turquoise tails!
-  anim.addAnimatedPeacock(ctx.group, -4.8, -5.2, 0.7, 0);
-  anim.addAnimatedPeacock(ctx.group, 5.2, 5.0, -2.4, 2.2);
-  anim.addAnimatedPeacock(ctx.group, -14.5, 4.5, 1.2, 4.1);
+  const peacockSpots: Array<[number, number, number, number]> = [
+    [-4.8, -5.2, 0.7, 0],
+    [5.2, 5.0, -2.4, 2.2],
+    [-14.5, 4.5, 1.2, 4.1],
+  ];
+  for (const [px, pz, rotY, phase] of peacockSpots) {
+    anim.addAnimatedPeacock(ctx.group, px, pz, rotY, phase);
+    ctx.circles.push({ x: px, z: pz, radius: 0.56, blocksSight: false });
+  }
 
   // Royal Cypress & Pink Blossom Trees
   const trees: Array<[number, number, 'royal_cypress' | 'blossom']> = [
@@ -517,6 +523,14 @@ export function buildSnowHamletMap(textures: VillageTextureSet): VillageBuildRes
     ctx.group.add(deck);
     for (const rx of [-2.15, 2.15]) {
       addVisualBox(ctx.group, bx + rx, 0.55, 0, 0.18, 0.85, 8.4, cedarMat);
+      ctx.boxes.push({
+        minX: bx + rx - 0.12,
+        maxX: bx + rx + 0.12,
+        minZ: -4.25,
+        maxZ: 4.25,
+        topY: 1.0,
+        blocksSight: false,
+      });
     }
     ctx.buildings.push({ x: bx, z: 0, width: 4.6, depth: 8.8, rotY: 0, kind: 'bridge' });
     ctx.roads.push({ x: bx, z: 0, width: 4.4, length: 42, rotY: 0 });

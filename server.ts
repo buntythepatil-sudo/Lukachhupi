@@ -29,6 +29,7 @@ import {
   ALLOWED_REPORT_REASONS,
   filterChatMessage,
   getEmoteDefinition,
+  getLevelSignatureGesture,
   MAX_REPORT_DETAILS_LENGTH,
 } from './src/game/chatFilter.ts';
 import {
@@ -137,6 +138,12 @@ const ALLOWED_ANIM_STATES = new Set<CharacterAnimState>([
   'emote_dance',
   'emote_clap',
   'emote_cry',
+  'emote_chicken',
+  'emote_nagin',
+  'emote_banana_slip',
+  'emote_selfie',
+  'emote_robot',
+  'emote_tease',
   'ride_bicycle',
   'ride_scooter',
 ]);
@@ -2469,12 +2476,17 @@ export function createMultiplayerHub(
       }
       player.lastEmoteAt = now;
 
-      const def = getEmoteDefinition(msg.emote);
+      const levelSig =
+        msg.levelSpecial === true
+          ? getLevelSignatureGesture(room.levelId)
+          : null;
+      const def = getEmoteDefinition(levelSig ? levelSig.emote : msg.emote);
       const playerEmote: PlayerEmotePayload = {
         id: crypto.randomUUID(),
         senderId: player.id,
         senderName: player.name,
         emote: def.id,
+        bubbleText: levelSig ? levelSig.bubbleText : def.bubbleText,
         timestamp: now,
       };
 
@@ -2483,7 +2495,7 @@ export function createMultiplayerHub(
         senderId: player.id,
         senderName: player.name,
         senderRole: player.role,
-        text: def.chatAction,
+        text: levelSig ? levelSig.chatAction : def.chatAction,
         kind: 'emote',
         emote: def.id,
         timestamp: now,

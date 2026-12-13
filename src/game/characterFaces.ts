@@ -1091,15 +1091,23 @@ export function deriveAutoExpression(
     if (caughtElapsed < 1.35) return 'fear';
     return 'sad';
   }
-  if (state === 'emote_laugh') return 'laughing';
-  if (state === 'emote_surprise') return 'surprise';
-  if (state === 'handshake' || state === 'ring_bell') return 'happy';
+  if (state === 'emote_laugh' || state === 'emote_tease') return 'laughing';
+  if (state === 'emote_surprise' || state === 'emote_banana_slip') return 'surprise';
+  if (state === 'handshake' || state === 'ring_bell' || state === 'emote_selfie') return 'happy';
   if (state === 'jump') return 'excited';
-  if (state === 'emote_dance' || state === 'tag_lunge') {
+  if (
+    state === 'emote_dance' ||
+    state === 'emote_chicken' ||
+    state === 'emote_nagin' ||
+    state === 'tag_lunge'
+  ) {
     return 'excited';
   }
   if (state === 'emote_wave' || state === 'emote_clap') {
     return 'happy';
+  }
+  if (state === 'emote_robot') {
+    return 'determined';
   }
   if (state === 'emote_cry') {
     return 'sad';

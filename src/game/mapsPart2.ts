@@ -403,6 +403,14 @@ export function buildRiverVillageMap(
       for (let px = -5.8; px <= 5.8; px += 2.9) {
         addVisualBox(bridge, px, 0.5, rz, 0.16, 1.0, 0.16, railPostMat);
       }
+      ctx.boxes.push({
+        minX: -6.4,
+        maxX: 6.4,
+        minZ: bz + rz - 0.12,
+        maxZ: bz + rz + 0.12,
+        topY: 1.05,
+        blocksSight: false,
+      });
     }
     ctx.group.add(bridge);
     ctx.buildings.push({ x: 0, z: bz, width: 13.2, depth: 4.8, rotY: 0, kind: 'bridge' });
@@ -738,6 +746,29 @@ export function buildFestivalVillageMap(
     topY: 0.9,
     climbable: true,
   });
+  // Solid Pandal stage backdrop curtain & 4 stage corner pillars above stage deck (y >= 0.9m)
+  ctx.boxes.push({
+    minX: -3.55,
+    maxX: 3.55,
+    minZ: -12.66,
+    maxZ: -12.34,
+    minY: 0.9,
+    topY: 4.1,
+    blocksSight: true,
+  });
+  for (const px of [-3.4, 3.4]) {
+    for (const pz of [-1.9, 1.9]) {
+      ctx.boxes.push({
+        minX: px - 0.2,
+        maxX: px + 0.2,
+        minZ: -10.5 + pz - 0.2,
+        maxZ: -10.5 + pz + 0.2,
+        minY: 0.9,
+        topY: 4.1,
+        blocksSight: false,
+      });
+    }
+  }
   ctx.landmarks.push({ x: 0, z: -10.5, radius: 4.2, kind: 'stage' });
   ctx.hidingSpots.push({
     x: 0,

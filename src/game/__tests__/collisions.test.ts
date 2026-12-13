@@ -1225,5 +1225,135 @@ describe('Gully Chhupan Chhupai 1995 — 3D Collision & Map Integrity', () => {
       }
     });
   });
+
+  describe('7. Solid Human NPCs, Ambient Props, Parked Vehicles & Sealed Map Objects (All 30 Levels)', () => {
+    it('attaches solid colliders to every parked vehicle and resolves collisions against human NPCs, goats/dogs, and ambient props across all 30 levels', () => {
+      for (let levelId = 1; levelId <= TOTAL_LEVELS; levelId++) {
+        const map = buildLevelMap(levelId, textures);
+        for (const v of map.vehicles ?? []) {
+          expect(
+            Boolean(v.colliderBox || v.colliderCircle),
+            `L${levelId} vehicle ${v.id} must have a collider`,
+          ).toBe(true);
+        }
+
+        const npcSystem = new VillageNpcSystem(
+          levelId,
+          textures,
+          map.colliders,
+          map.minimapLayout,
+          'high',
+        );
+        const humanHead = npcSystem.getNearestHumanNpcHead(0, 0, 120);
+        if (humanHead) {
+          // Ground-level actor collides with the human NPC
+          const groundProbe = new THREE.Vector3(humanHead.x, 0, humanHead.z);
+          const hit = npcSystem.resolveNpcAndPropCollisions(groundProbe, CHAR_RADIUS);
+          expect(hit, `L${levelId} human NPC at (${humanHead.x.toFixed(1)},${humanHead.z.toFixed(1)}) must be solid`).toBe(true);
+          expect(Math.hypot(groundProbe.x - humanHead.x, groundProbe.z - humanHead.z)).toBeGreaterThan(0.35);
+
+          // Upper-floor actor passes freely above ground NPC
+          const upperProbe = new THREE.Vector3(humanHead.x, 3.2, humanHead.z);
+          npcSystem.resolveNpcAndPropCollisions(upperProbe, CHAR_RADIUS);
+          expect(upperProbe.x).toBeCloseTo(humanHead.x, 3);
+          expect(upperProbe.z).toBeCloseTo(humanHead.z, 3);
+        }
+        npcSystem.dispose();
+      }
+    });
+
+    it('resolves collisions against ambient charpais, vendor displays, and medium animals (goats/dogs)', () => {
+      // Level 8 Festival Village spawns an ambient charpai with sitters; Level 1 has goats/dogs & walkers
+      const map8 = buildLevelMap(8, textures);
+      const npcs8 = new VillageNpcSystem(8, textures, map8.colliders, map8.minimapLayout, 'high');
+      const props8 = (
+        npcs8 as unknown as {
+          ambientPropColliders: Array<{ x: number; z: number; topY: number }>;
+        }
+      ).ambientPropColliders;
+      expect(props8.length).toBeGreaterThan(0);
+      const propProbe = new THREE.Vector3(props8[0].x, 0, props8[0].z);
+      expect(npcs8.resolveNpcAndPropCollisions(propProbe, CHAR_RADIUS)).toBe(true);
+      expect(Math.hypot(propProbe.x - props8[0].x, propProbe.z - props8[0].z)).toBeGreaterThan(0.45);
+      npcs8.dispose();
+
+      const map1 = buildLevelMap(1, textures);
+      const npcs1 = new VillageNpcSystem(1, textures, map1.colliders, map1.minimapLayout, 'high');
+      const liveAnimals = (
+        npcs1 as unknown as {
+          animals: Array<{ species: string; x: number; z: number }>;
+        }
+      ).animals;
+      const goatOrDog = liveAnimals.find((a) => a.species === 'goat' || a.species === 'dog');
+      expect(goatOrDog).toBeDefined();
+      const animalProbe = new THREE.Vector3(goatOrDog!.x, 0, goatOrDog!.z);
+      expect(npcs1.resolveNpcAndPropCollisions(animalProbe, CHAR_RADIUS)).toBe(true);
+      expect(Math.hypot(animalProbe.x - goatOrDog!.x, animalProbe.z - goatOrDog!.z)).toBeGreaterThan(0.5);
+      npcs1.dispose();
+    });
+
+    it('verifies previously hollow static map objects are now physically solid without blocking walkways', () => {
+      // Level 2 Village School: Headmaster desk (16.5, -17.5 - 0.95) & East Library bookshelves (24.5, -2.5)
+      const l2 = buildLevelMap(2, textures);
+      const deskProbe = new THREE.Vector3(16.5, 0, -18.45);
+      resolveWorldCollisions(deskProbe, CHAR_RADIUS, l2.colliders);
+      expect(Math.hypot(deskProbe.x - 16.5, deskProbe.z - -18.45)).toBeGreaterThan(0.4);
+
+      // Level 7 River Village: bridge side railing solid, center deck open
+      const l7 = buildLevelMap(7, textures);
+      const railProbe7 = new THREE.Vector3(0, 0, 2.24);
+      resolveWorldCollisions(railProbe7, CHAR_RADIUS, l7.colliders);
+      expect(Math.abs(railProbe7.z - 2.24)).toBeGreaterThan(0.2);
+      const deckProbe7 = new THREE.Vector3(0, 0, 0);
+      resolveWorldCollisions(deckProbe7, CHAR_RADIUS, l7.colliders);
+      expect(Math.hypot(deckProbe7.x, deckProbe7.z)).toBeLessThan(0.05);
+
+      // Level 8 Festival Village: Pandal stage backdrop curtain solid at stage height (y = 0.9m)
+      const l8 = buildLevelMap(8, textures);
+      const backdropProbe = new THREE.Vector3(0, 0.9, -12.5);
+      resolveWorldCollisions(backdropProbe, CHAR_RADIUS, l8.colliders);
+      expect(Math.abs(backdropProbe.z - -12.5)).toBeGreaterThan(0.2);
+
+      // Level 11 Tea Estate: stone bridge parapet solid
+      const l11 = buildLevelMap(11, textures);
+      const parapetProbe11 = new THREE.Vector3(0, 0, 2.1);
+      resolveWorldCollisions(parapetProbe11, CHAR_RADIUS, l11.colliders);
+      expect(Math.abs(parapetProbe11.z - 2.1)).toBeGreaterThan(0.2);
+
+      // Level 13 Palace Gardens: ornamental peacock solid
+      const l13 = buildLevelMap(13, textures);
+      const peacockProbe = new THREE.Vector3(-4.72, 0, -5.2);
+      resolveWorldCollisions(peacockProbe, CHAR_RADIUS, l13.colliders);
+      expect(Math.hypot(peacockProbe.x - -4.8, peacockProbe.z - -5.2)).toBeGreaterThan(0.5);
+
+      // Level 15 Snow Hamlet: cedar bridge railing solid
+      const l15 = buildLevelMap(15, textures);
+      const railProbe15 = new THREE.Vector3(2.15, 0, 0);
+      resolveWorldCollisions(railProbe15, CHAR_RADIUS, l15.colliders);
+      expect(Math.abs(railProbe15.x - 2.15)).toBeGreaterThan(0.2);
+
+      // Level 18 India Gate: footbridge sandstone railing solid, walkway center open
+      const l18 = buildLevelMap(18, textures);
+      const railProbe18 = new THREE.Vector3(-14.5, 0, 11.5 - 2.0);
+      resolveWorldCollisions(railProbe18, CHAR_RADIUS, l18.colliders);
+      expect(Math.abs(railProbe18.z - 9.5)).toBeGreaterThan(0.2);
+      const walkProbe18 = new THREE.Vector3(-14.5, 0, 11.5);
+      resolveWorldCollisions(walkProbe18, CHAR_RADIUS, l18.colliders);
+      expect(Math.hypot(walkProbe18.x - -14.5, walkProbe18.z - 11.5)).toBeLessThan(0.05);
+
+      // Level 20 University Campus: Central Library bookshelves solid
+      const l20 = buildLevelMap(20, textures);
+      const shelfProbe = new THREE.Vector3(-4.6, 0, -33.2);
+      resolveWorldCollisions(shelfProbe, CHAR_RADIUS, l20.colliders);
+      expect(Math.abs(shelfProbe.x - -4.6)).toBeGreaterThan(0.4);
+
+      // Level 21 Indian Wedding: Sacred Havan Kund solid on Mandap stage (y = 0.56m)
+      const l21 = buildLevelMap(21, textures);
+      const kundProbe = new THREE.Vector3(0, 0.56, 3.0);
+      resolveWorldCollisions(kundProbe, CHAR_RADIUS, l21.colliders);
+      expect(Math.hypot(kundProbe.x, kundProbe.z - 3.0)).toBeGreaterThan(0.5);
+    });
+  });
 });
+
 

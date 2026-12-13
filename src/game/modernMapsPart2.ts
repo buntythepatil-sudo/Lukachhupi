@@ -154,6 +154,28 @@ export function buildInternationalAirportMap(textures: VillageTextureSet): Villa
     const bridge = new THREE.Mesh(getBoxGeo(2.4, 2.4, 11.5), steelMat);
     bridge.position.set(-2.5, 0.3, 14.5);
     plane.add(bridge);
+
+    // Solid fuselage & jet engine colliders so parked aircraft are never hollow
+    const cosY = Math.cos(rotY);
+    const sinY = Math.sin(rotY);
+    for (const lz of [-9, -4.5, 0, 4.5, 9]) {
+      ctx.circles.push({
+        x: ax + lz * sinY,
+        z: az + lz * cosY,
+        radius: 2.0,
+        blocksSight: true,
+      });
+    }
+    for (const side of [-1, 1]) {
+      const lx = side * 5.2;
+      const lz = 0.8;
+      ctx.circles.push({
+        x: ax + lx * cosY + lz * sinY,
+        z: az - lx * sinY + lz * cosY,
+        radius: 1.3,
+        blocksSight: true,
+      });
+    }
   };
   buildParkedAircraft(-18, -42, 0.14, 0x1d4ed8);
   buildParkedAircraft(20, -44, -0.18, 0xd97706);
@@ -814,6 +836,14 @@ export function buildUniversityCampusMap(textures: VillageTextureSet): VillageBu
         const shelf = new THREE.Mesh(getBoxGeo(1.1, 2.5, 5.2), uniWoodMat);
         shelf.position.set(sx, 1.25, -1.2);
         roomG.add(shelf);
+        ctx.boxes.push({
+          minX: sx - 0.58,
+          maxX: sx + 0.58,
+          minZ: -32 - 1.2 - 2.62,
+          maxZ: -32 - 1.2 + 2.62,
+          topY: 2.55,
+          blocksSight: true,
+        });
       }
     },
   });
@@ -1109,6 +1139,15 @@ export function buildIndianWeddingMap(textures: VillageTextureSet): VillageBuild
   );
   flame.position.set(0, 1.24, 3);
   ctx.group.add(kund, flame);
+  ctx.boxes.push({
+    minX: -0.62,
+    maxX: 0.62,
+    minZ: 2.38,
+    maxZ: 3.62,
+    minY: 0.56,
+    topY: 1.6,
+    blocksSight: false,
+  });
 
   // ---- GRAND RAISED WEDDING STAGE (North Focal Point, z = -22) ----
   buildElevatedFloorSlab(ctx, {

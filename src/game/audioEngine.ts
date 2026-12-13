@@ -4639,6 +4639,10 @@ export class VillageAudioEngine {
       | 'slip'
       | 'wave'
       | 'dance'
+      | 'chicken'
+      | 'nagin'
+      | 'robot'
+      | 'tease'
       | 'pigeon_flutter'
       | 'chair_spin'
       | 'crowd_wave'
@@ -4865,6 +4869,108 @@ export class VillageAudioEngine {
         env.connect(this.sfxGain);
         osc.start(t);
         osc.stop(t + 0.1);
+      }
+      return;
+    }
+
+    if (kind === 'chicken') {
+      // Playful comedic rooster/chicken "bawk-bawk-bawk!" formant clucks
+      const freqs = [620, 740, 580];
+      for (let i = 0; i < freqs.length; i++) {
+        const t = now + i * 0.105;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freqs[i], t);
+        osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.62, t + 0.075);
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1350, t);
+        bp.Q.setValueAtTime(3.2, t);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.85, t + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+        osc.connect(bp);
+        bp.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.095);
+      }
+      return;
+    }
+
+    if (kind === 'nagin') {
+      // Iconic 1990s Indian Been / Pungi snake-charmer trill!
+      const notes = [659.25, 698.46, 659.25, 554.37, 523.25];
+      const step = 0.078;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(notes[0], now);
+      for (let i = 1; i < notes.length; i++) {
+        osc.frequency.setValueAtTime(notes[i], now + i * step);
+      }
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1250, now);
+      bp.Q.setValueAtTime(3.4, now);
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(vol * 0.78, now + 0.025);
+      env.gain.setValueAtTime(vol * 0.72, now + notes.length * step - 0.05);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + notes.length * step + 0.08);
+      osc.connect(bp);
+      bp.connect(env);
+      env.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + notes.length * step + 0.1);
+      return;
+    }
+
+    if (kind === 'robot') {
+      // Retro 90s 8-bit square-wave "beep-boop-bop!"
+      const freqs = [660, 440, 880];
+      for (let i = 0; i < freqs.length; i++) {
+        const t = now + i * 0.095;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freqs[i], t);
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2200, t);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.48, t + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+        osc.connect(lp);
+        lp.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.085);
+      }
+      return;
+    }
+
+    if (kind === 'tease') {
+      // Playful cheeky spring-boing double hop ("catch me!")
+      const pairs: [number, number][] = [
+        [360, 620],
+        [420, 740],
+      ];
+      for (let i = 0; i < pairs.length; i++) {
+        const t = now + i * 0.14;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(pairs[i][0], t);
+        osc.frequency.exponentialRampToValueAtTime(pairs[i][1], t + 0.09);
+        osc.frequency.exponentialRampToValueAtTime(pairs[i][0] * 1.12, t + 0.125);
+        const env = this.ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(vol * 0.78, t + 0.014);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+        osc.connect(env);
+        env.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.14);
       }
       return;
     }

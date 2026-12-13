@@ -11,6 +11,7 @@ import {
   resolveLargeAnimalCapsuleCollision,
   segmentIntersectsLargeAnimal,
 } from './collisionSolver';
+import { EmoteType, getLevelSignatureGesture } from './chatFilter';
 import {
   AnimalAnimMode,
   AnimalRig,
@@ -141,12 +142,83 @@ function createNpcReactionBubbleSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-export type FunnyNpcActivity = 'dance' | 'selfie' | 'laugh' | 'slip' | 'wave' | 'talk';
+export type FunnyNpcActivity =
+  | 'dance'
+  | 'selfie'
+  | 'laugh'
+  | 'slip'
+  | 'wave'
+  | 'talk'
+  | 'chicken'
+  | 'nagin'
+  | 'robot'
+  | 'tease';
 
 export type NpcFunnySoundCallback = (
-  kind: 'laugh' | 'selfie_flash' | 'slip' | 'wave' | 'dance' | 'dog_tail' | 'goat_munch',
+  kind:
+    | 'laugh'
+    | 'selfie_flash'
+    | 'slip'
+    | 'wave'
+    | 'dance'
+    | 'chicken'
+    | 'nagin'
+    | 'robot'
+    | 'tease'
+    | 'dog_tail'
+    | 'goat_munch',
   distance: number,
 ) => void;
+
+function emoteToNpcFunnyActivity(emote: EmoteType): FunnyNpcActivity {
+  switch (emote) {
+    case 'banana_slip':
+      return 'slip';
+    case 'chicken':
+      return 'chicken';
+    case 'nagin':
+      return 'nagin';
+    case 'selfie':
+      return 'selfie';
+    case 'robot':
+      return 'robot';
+    case 'tease':
+      return 'tease';
+    case 'dance':
+      return 'dance';
+    case 'laugh':
+      return 'laugh';
+    case 'wave':
+      return 'wave';
+    default:
+      return 'laugh';
+  }
+}
+
+function npcActivityToCueKind(
+  act: FunnyNpcActivity,
+): 'laugh' | 'selfie_flash' | 'slip' | 'wave' | 'dance' | 'chicken' | 'nagin' | 'robot' | 'tease' {
+  switch (act) {
+    case 'selfie':
+      return 'selfie_flash';
+    case 'slip':
+      return 'slip';
+    case 'laugh':
+      return 'laugh';
+    case 'dance':
+      return 'dance';
+    case 'chicken':
+      return 'chicken';
+    case 'nagin':
+      return 'nagin';
+    case 'robot':
+      return 'robot';
+    case 'tease':
+      return 'tease';
+    default:
+      return 'wave';
+  }
+}
 
 interface WalkerNpc {
   kind: 'walker' | 'cyclist';
@@ -2680,6 +2752,15 @@ export class VillageNpcSystem {
   private stadiumMatch: StadiumCricketMatch | null = null;
   private animals: AnimalNpc[] = [];
   private extraProps: Array<{ obj: THREE.Object3D; minQuality: QualityTier }> = [];
+  private ambientPropColliders: Array<{
+    x: number;
+    z: number;
+    halfW: number;
+    halfD: number;
+    rotY: number;
+    topY: number;
+    minQuality: QualityTier;
+  }> = [];
   private ambientSeats: Array<{ seat: SeatSpot; minQuality: QualityTier }> = [];
 
   private frameCounter = 0;
@@ -3037,6 +3118,15 @@ export class VillageNpcSystem {
         charpaiMesh.rotation.y = ch.rotY;
         this.group.add(charpaiMesh);
         this.extraProps.push({ obj: charpaiMesh, minQuality: ch.minQuality });
+        this.ambientPropColliders.push({
+          x: cx,
+          z: cz,
+          halfW: 0.52,
+          halfD: 0.94,
+          rotY: ch.rotY,
+          topY: 0.54,
+          minQuality: ch.minQuality,
+        });
       }
 
       // Compute charpai local axes: length along local Z, facing outward along local +X
@@ -3045,8 +3135,8 @@ export class VillageNpcSystem {
       const seatFaceRot = ch.rotY + Math.PI / 2;
 
       for (const occ of ch.occupants) {
-        // Sit slightly toward the outer edge (+0.24 along local X, sideOffset along local Z)
-        const localX = 0.22;
+        // Sit cleanly near the outer long edge (+0.28 along local X, sideOffset along local Z)
+        const localX = 0.28;
         const localZ = occ.sideOffset;
         const wx = cx + localX * cosR + localZ * sinR;
         const wz = cz - localX * sinR + localZ * cosR;
@@ -3100,7 +3190,7 @@ export class VillageNpcSystem {
             (occ) => Math.abs(occ.sideOffset - offsetZ) < 0.42,
           );
           if (occupied) continue;
-          const localX = 0.24;
+          const localX = 0.32;
           const sx = cx + localX * cosR + offsetZ * sinR;
           const sz = cz - localX * sinR + offsetZ * cosR;
           this.ambientSeats.push({
@@ -3109,7 +3199,7 @@ export class VillageNpcSystem {
               id: `npc_charpai_${this.levelId}_${lodCounter}_${oi}`,
               x: sx,
               z: sz,
-              seatY: 0.46,
+              seatY: 0.49,
               rotY: seatFaceRot,
               label: 'Charpai',
               kind: 'charpai',
@@ -3119,7 +3209,7 @@ export class VillageNpcSystem {
         }
         // If both front spots are taken by villagers, offer the opposite long edge of the charpai
         if (addedOnFront === 0) {
-          const localX = -0.24;
+          const localX = -0.32;
           const sx = cx + localX * cosR;
           const sz = cz - localX * sinR;
           this.ambientSeats.push({
@@ -3128,7 +3218,7 @@ export class VillageNpcSystem {
               id: `npc_charpai_back_${this.levelId}_${lodCounter}`,
               x: sx,
               z: sz,
-              seatY: 0.46,
+              seatY: 0.49,
               rotY: ch.rotY - Math.PI / 2,
               label: 'Charpai',
               kind: 'charpai',
@@ -3148,14 +3238,21 @@ export class VillageNpcSystem {
 
       if (mp.spawnDisplay) {
         const display = createAmbientVendorDisplay(this.pool);
-        display.position.set(
-          (sPos.x + bPos.x) * 0.5,
-          0,
-          (sPos.z + bPos.z) * 0.5,
-        );
+        const dispX = (sPos.x + bPos.x) * 0.5;
+        const dispZ = (sPos.z + bPos.z) * 0.5;
+        display.position.set(dispX, 0, dispZ);
         display.rotation.y = sellerFace;
         this.group.add(display);
         this.extraProps.push({ obj: display, minQuality: mp.minQuality });
+        this.ambientPropColliders.push({
+          x: dispX,
+          z: dispZ,
+          halfW: 0.76,
+          halfD: 0.52,
+          rotY: sellerFace,
+          topY: 0.52,
+          minQuality: mp.minQuality,
+        });
       }
 
       const sellerRig = createVillagerNpc(this.pool, {
@@ -3830,23 +3927,23 @@ export class VillageNpcSystem {
     last: FunnyNpcActivity | null,
     allowSlip: boolean,
   ): FunnyNpcActivity {
-    // Location-flavored weighted pool (wedding loves dancing, landmarks/malls love selfies!)
+    // Every single level (1-30) showcases its own signature funny gesture alongside classic comedy moves!
+    const levelSig = getLevelSignatureGesture(this.levelId);
+    const sigActivity = emoteToNpcFunnyActivity(levelSig.emote);
     const basePool: FunnyNpcActivity[] =
-      this.levelId === 21
-        ? ['dance', 'dance', 'laugh', 'selfie', 'wave', 'talk']
-        : this.levelId === 16 ||
-            this.levelId === 18 ||
-            this.levelId === 23 ||
-            this.levelId === 24 ||
-            this.levelId === 26 ||
-            this.levelId === 27 ||
-            this.levelId === 28 ||
-            this.levelId === 29 ||
-            this.levelId === 30
-          ? ['selfie', 'selfie', 'wave', 'laugh', 'dance', 'talk']
-          : this.levelId === 25
-            ? ['dance', 'wave', 'selfie', 'laugh', 'dance', 'talk']
-            : ['laugh', 'wave', 'selfie', 'dance', 'talk'];
+      this.levelId === 20 || this.levelId === 21
+        ? ['dance', 'nagin', 'laugh', 'selfie', 'tease', 'wave']
+        : this.levelId >= 26
+          ? ['selfie', 'tease', 'robot', 'wave', 'laugh', 'dance']
+          : this.levelId === 16 || this.levelId === 18 || this.levelId === 23 || this.levelId === 24
+            ? ['selfie', 'chicken', 'wave', 'laugh', 'dance', 'tease']
+            : this.levelId === 25
+              ? ['dance', 'nagin', 'selfie', 'laugh', 'chicken', 'wave']
+              : ['laugh', 'chicken', 'nagin', 'wave', 'selfie', 'dance', 'tease', 'robot'];
+    if (allowSlip || sigActivity !== 'slip') {
+      // Double-weight the level's signature funny gesture so each map feels uniquely comedic!
+      basePool.push(sigActivity, sigActivity);
+    }
     if (allowSlip) {
       basePool.push('slip');
     }
@@ -3854,6 +3951,9 @@ export class VillageNpcSystem {
     let chosen = basePool[idx];
     if (chosen === last) {
       chosen = basePool[(idx + 1) % basePool.length];
+    }
+    if (!allowSlip && chosen === 'slip') {
+      chosen = 'tease';
     }
     return chosen;
   }
@@ -3864,18 +3964,32 @@ export class VillageNpcSystem {
   ): void {
     // Keep Android UI clean: only pop occasional comic speech bubbles on medium/high or nearby
     if (this.quality === 'low') return;
+    const levelSig = getLevelSignatureGesture(this.levelId);
+    const sigActivity = emoteToNpcFunnyActivity(levelSig.emote);
+    // Strip leading emoji characters so the 2D canvas bubble renders crisp bold text on every device
+    const sigText = levelSig.bubbleText.replace(/^[^\p{L}\p{N}]+/u, '').trim() || levelSig.label;
     const text =
-      activity === 'laugh'
-        ? 'Hahaha!'
-        : activity === 'selfie'
-          ? 'Cheese!'
-          : activity === 'slip'
-            ? 'Whoa!'
-            : activity === 'dance'
-              ? 'Balle!'
-              : activity === 'wave'
-                ? 'Namaste!'
-                : 'Arre Wah!';
+      activity === sigActivity
+        ? sigText
+        : activity === 'laugh'
+          ? 'Hahaha!'
+          : activity === 'selfie'
+            ? 'Cheese!'
+            : activity === 'slip'
+              ? 'Whoa!'
+              : activity === 'dance'
+                ? 'Balle!'
+                : activity === 'chicken'
+                  ? 'Bawk bawk!'
+                  : activity === 'nagin'
+                    ? 'Been bajao!'
+                    : activity === 'robot'
+                      ? 'Beep boop!'
+                      : activity === 'tease'
+                        ? 'Catch me!'
+                        : activity === 'wave'
+                          ? 'Namaste!'
+                          : 'Arre Wah!';
     if (entry.bubbleSprite) {
       entry.rig.root.remove(entry.bubbleSprite);
       const oldMat = entry.bubbleSprite.material as THREE.SpriteMaterial;
@@ -3962,17 +4076,7 @@ export class VillageNpcSystem {
               (act !== 'selfie' || prog >= 0.45)
             ) {
               w.funnySoundPlayed = true;
-              const cueKind =
-                act === 'selfie'
-                  ? 'selfie_flash'
-                  : act === 'slip'
-                    ? 'slip'
-                    : act === 'laugh'
-                      ? 'laugh'
-                      : act === 'dance'
-                        ? 'dance'
-                        : 'wave';
-              onFunnySound(cueKind, Math.sqrt(dCamSq));
+              onFunnySound(npcActivityToCueKind(act), Math.sqrt(dCamSq));
             }
           } else {
             w.rig.updatePose('idle', stepDt, w.currentSpeed);
@@ -4199,15 +4303,7 @@ export class VillageNpcSystem {
               s.funnyCooldown = 9.0 + detAnimalRoll(s.funnySeed, funnyStepBucket + 5, 10) * 1.15;
               activeMode = nextAct;
               if (onFunnySound && dCamSq < 20 * 20) {
-                const cue =
-                  nextAct === 'selfie'
-                    ? 'selfie_flash'
-                    : nextAct === 'laugh'
-                      ? 'laugh'
-                      : nextAct === 'dance'
-                        ? 'dance'
-                        : 'wave';
-                onFunnySound(cue, Math.sqrt(dCamSq));
+                onFunnySound(npcActivityToCueKind(nextAct), Math.sqrt(dCamSq));
               }
               if (dCamSq < 16 * 16 && detAnimalRoll(s.funnySeed, funnyStepBucket + 6, 4) === 0) {
                 this.showFunnyReactionBubble(s.slapState, nextAct);
@@ -5090,6 +5186,150 @@ export class VillageNpcSystem {
   }
 
   /**
+   * Resolves smooth solid collisions against ALL active NPCs (large animals, medium animals,
+   * walking villagers, cyclists, stationary vendors/villagers/tourists, gully & stadium cricket
+   * players/umpires) and spawned ambient props (charpais & vendor displays).
+   * Respects quality-tier LOD visibility and vertical floor height so upper-floor actors never
+   * collide with ground-level NPCs or props.
+   */
+  public resolveNpcAndPropCollisions(
+    pos: THREE.Vector3,
+    actorRadius: number,
+  ): boolean {
+    const rank = QUALITY_RANK[this.quality];
+    let collided = this.resolveLargeAnimalCollisions(pos, actorRadius);
+
+    const pushCircle = (cx: number, cz: number, obsRadius: number): void => {
+      const dx = pos.x - cx;
+      const dz = pos.z - cz;
+      const minDist = actorRadius + obsRadius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDist * minDist) return;
+      if (distSq < 1e-8) {
+        pos.x = cx + minDist;
+        collided = true;
+        return;
+      }
+      const dist = Math.sqrt(distSq);
+      const push = minDist - dist;
+      pos.x += (dx / dist) * push;
+      pos.z += (dz / dist) * push;
+      collided = true;
+    };
+
+    const pushOrientedBox = (
+      cx: number,
+      cz: number,
+      halfW: number,
+      halfD: number,
+      rotY: number,
+    ): void => {
+      const dx = pos.x - cx;
+      const dz = pos.z - cz;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      // Transform world delta into box local coordinates (Three.js +Y rotation)
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      const clampedX = Math.max(-halfW, Math.min(halfW, lx));
+      const clampedZ = Math.max(-halfD, Math.min(halfD, lz));
+      const ox = lx - clampedX;
+      const oz = lz - clampedZ;
+      const distSq = ox * ox + oz * oz;
+      if (distSq >= actorRadius * actorRadius) return;
+
+      let pushLx = 0;
+      let pushLz = 0;
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const pen = actorRadius - dist;
+        pushLx = (ox / dist) * pen;
+        pushLz = (oz / dist) * pen;
+      } else {
+        // Actor center is inside the box: push out along nearest edge
+        const penX = halfW + actorRadius - Math.abs(lx);
+        const penZ = halfD + actorRadius - Math.abs(lz);
+        if (penX < penZ) {
+          pushLx = lx >= 0 ? penX : -penX;
+        } else {
+          pushLz = lz >= 0 ? penZ : -penZ;
+        }
+      }
+      // Rotate local push vector back to world XZ
+      pos.x += pushLx * cosR + pushLz * sinR;
+      pos.z += -pushLx * sinR + pushLz * cosR;
+      collided = true;
+    };
+
+    // Medium animals (goats & dogs) on ground level; tiny cats/chickens remain non-blocking
+    if (pos.y < 0.85) {
+      for (let i = 0; i < this.animals.length; i++) {
+        const an = this.animals[i];
+        if (an.species !== 'goat' && an.species !== 'dog') continue;
+        if (QUALITY_RANK[an.minQuality] > rank || !an.rig.root.visible) continue;
+        pushCircle(an.x, an.z, 0.34);
+      }
+    }
+
+    // All standing/walking/cycling/cricket human NPCs on ground level
+    if (pos.y < 1.85) {
+      for (let i = 0; i < this.walkers.length; i++) {
+        const w = this.walkers[i];
+        if (QUALITY_RANK[w.minQuality] > rank || !w.rig.root.visible) continue;
+        const p = w.rig.root.position;
+        if (Math.abs(pos.y - p.y) > 1.75) continue;
+        pushCircle(p.x, p.z, w.kind === 'cyclist' ? 0.48 : 0.35);
+      }
+
+      for (let i = 0; i < this.stationary.length; i++) {
+        const s = this.stationary[i];
+        if (QUALITY_RANK[s.minQuality] > rank || !s.rig.root.visible) continue;
+        const p = s.rig.root.position;
+        if (Math.abs(pos.y - p.y) > 1.75) continue;
+        pushCircle(p.x, p.z, 0.35);
+      }
+
+      if (
+        this.cricket &&
+        QUALITY_RANK[this.cricket.minQuality] <= rank &&
+        this.cricket.group.visible
+      ) {
+        const cr = this.cricket;
+        pushCircle(cr.batter.root.position.x, cr.batter.root.position.z, 0.35);
+        pushCircle(cr.bowler.root.position.x, cr.bowler.root.position.z, 0.35);
+        pushCircle(cr.fielder.root.position.x, cr.fielder.root.position.z, 0.35);
+      }
+
+      if (this.stadiumMatch && this.stadiumMatch.group.visible) {
+        const sm = this.stadiumMatch;
+        pushCircle(sm.striker.root.position.x, sm.striker.root.position.z, 0.36);
+        pushCircle(sm.nonStriker.root.position.x, sm.nonStriker.root.position.z, 0.36);
+        pushCircle(sm.bowler.root.position.x, sm.bowler.root.position.z, 0.36);
+        pushCircle(sm.keeper.root.position.x, sm.keeper.root.position.z, 0.36);
+        pushCircle(sm.mainUmpire.root.position.x, sm.mainUmpire.root.position.z, 0.36);
+        if (sm.squareUmpire.root.visible) {
+          pushCircle(sm.squareUmpire.root.position.x, sm.squareUmpire.root.position.z, 0.36);
+        }
+        for (let i = 0; i < sm.fielders.length; i++) {
+          const f = sm.fielders[i];
+          if (QUALITY_RANK[f.minQuality] > rank || !f.rig.root.visible) continue;
+          pushCircle(f.rig.root.position.x, f.rig.root.position.z, 0.36);
+        }
+      }
+    }
+
+    // Spawned ambient charpais and vendor floor displays
+    for (let i = 0; i < this.ambientPropColliders.length; i++) {
+      const prop = this.ambientPropColliders[i];
+      if (QUALITY_RANK[prop.minQuality] > rank) continue;
+      if (pos.y > prop.topY + 0.12) continue;
+      pushOrientedBox(prop.x, prop.z, prop.halfW, prop.halfD, prop.rotY);
+    }
+
+    return collided;
+  }
+
+  /**
    * Checks whether any active cow or buffalo stands physically between two actors.
    */
   public isSegmentBlockedByLargeAnimal(from: Point3Like, to: Point3Like): boolean {
@@ -5272,6 +5512,7 @@ export class VillageNpcSystem {
     this.stationary.length = 0;
     this.animals.length = 0;
     this.extraProps.length = 0;
+    this.ambientPropColliders.length = 0;
     this.ambientSeats.length = 0;
     this.cricket = null;
     this.stadiumMatch = null;

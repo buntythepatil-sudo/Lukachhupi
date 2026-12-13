@@ -195,7 +195,48 @@ export function addMudHouseInteriorFurnishings(
   wallThick: number,
   trimColor: number,
   textures: VillageTextureSet,
+  worldTransform?: { x: number; z: number; rotY: number; boxes: BoxCollider[] },
 ): void {
+  const pushLocalBox = (
+    lx: number,
+    lz: number,
+    w: number,
+    d: number,
+    topY: number,
+    blocksSight: boolean,
+    climbable?: boolean,
+  ): void => {
+    if (!worldTransform) return;
+    const cosR = Math.cos(worldTransform.rotY);
+    const sinR = Math.sin(worldTransform.rotY);
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const dx of [-hw, hw]) {
+      for (const dz of [-hd, hd]) {
+        const cx = lx + dx;
+        const cz = lz + dz;
+        const wx = worldTransform.x + cx * cosR + cz * sinR;
+        const wz = worldTransform.z - cx * sinR + cz * cosR;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+    }
+    worldTransform.boxes.push({
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      topY,
+      blocksSight,
+      ...(climbable ? { climbable: true } : {}),
+    });
+  };
   const woodMat = new THREE.MeshStandardMaterial({
     map: textures.wood,
     roughness: 0.84,
@@ -357,6 +398,11 @@ export function addMudHouseInteriorFurnishings(
   );
   sack.position.set(storeX - 0.06, floorY + 0.31, storeZ + 0.56);
   houseGroup.add(sack);
+
+  // Solid colliders for interior furniture (bed & trunk are climbable; steel cupboard blocks sight)
+  pushLocalBox(bedX, bedZ, bedW, bedD, floorY + 0.5, false, true);
+  pushLocalBox(almX, almZ, 0.86, 0.46, floorY + 1.66, true);
+  pushLocalBox(storeX, storeZ, 0.56, 0.76, floorY + 0.42, false, true);
 }
 
 /** Builds a warm vintage 1990s brass kerosene lantern (Laltain) on a carved wooden post (zero dynamic PointLight!) */
@@ -932,6 +978,7 @@ export function applyTraditionalVillageAddons(
       wallT,
       0x2f5d8a,
       textures,
+      { x: hx, z: hz, rotY: 0, boxes },
     );
 
     // Flat terrace roof slab + low parapet (open on East edge for the connected rooftop bridge!)
@@ -1297,6 +1344,7 @@ export function applyTraditionalVillageAddons(
       wallT,
       0x99422c,
       textures,
+      { x: hx, z: hz, rotY: -Math.PI / 2, boxes },
     );
 
     // Pitched Khaprail tiled roof (fades smoothly when player enters!)
@@ -1372,6 +1420,16 @@ export function applyTraditionalVillageAddons(
         minZ: hz + doorW * 0.5,
         maxZ: hz + halfWorldZ,
         blocksSight: true,
+      },
+      // Front courtyard wooden bench (climbable seat)
+      {
+        minX: hx - halfWorldX - 1.2 - 0.28,
+        maxX: hx - halfWorldX - 1.2 + 0.28,
+        minZ: hz - 1.6 - 0.76,
+        maxZ: hz - 1.6 + 0.76,
+        topY: 0.44,
+        climbable: true,
+        blocksSight: false,
       },
     );
 

@@ -1030,11 +1030,13 @@ export function buildHauntedHaveliMap(
     });
     if (yBase < 0.2) {
       seatCounter++;
+      const edgeOff = kind === 'charpai' ? 0.32 : 0.16;
       ctx.seats.push({
         id: `haveli_seat_${seatCounter}`,
-        x,
-        z,
-        seatY: yBase + 0.5,
+        x: x + Math.sin(rotY) * edgeOff,
+        z: z + Math.cos(rotY) * edgeOff,
+        floorY: yBase,
+        seatY: 0.52,
         rotY,
         label,
         kind,
@@ -1452,14 +1454,30 @@ export function buildHauntedHaveliMap(
   // Heavy old weathered wooden & rusted-iron double doors propped half-open!
   for (const side of [-1, 1]) {
     const doorPivot = new THREE.Group();
-    doorPivot.position.set(side * 2.7, 0, 33.2);
-    doorPivot.rotation.y = side * 0.95; // swung half-open inward/outward
+    const pivotX = side * 2.7;
+    const pivotZ = 33.2;
+    const rotY = side * 0.95; // swung half-open inward/outward
+    doorPivot.position.set(pivotX, 0, pivotZ);
+    doorPivot.rotation.y = rotY;
     addVisualBox(doorPivot, -side * 1.25, 1.85, 0, 2.5, 3.65, 0.22, darkWoodMat, true);
     // Rusted iron bands & studs
     for (const by of [0.7, 1.85, 3.0]) {
       addVisualBox(doorPivot, -side * 1.25, by, 0.13, 2.45, 0.12, 0.04, rustIronMat, false);
     }
     ctx.group.add(doorPivot);
+
+    // Solid colliders along the angled door leaf while keeping the central passage wide open
+    const cosR = Math.cos(rotY);
+    const sinR = Math.sin(rotY);
+    for (const frac of [0.22, 0.52, 0.82]) {
+      const lx = -side * (2.5 * frac);
+      ctx.circles.push({
+        x: pivotX + lx * cosR,
+        z: pivotZ - lx * sinR,
+        radius: 0.22,
+        blocksSight: true,
+      });
+    }
   }
   addOilLampSconce(-2.85, 2.75, 33.65, true, 14);
   addOilLampSconce(2.85, 2.75, 33.65, false);

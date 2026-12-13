@@ -381,9 +381,10 @@ function addSittableBench(
     id: `rail-bench-${x.toFixed(1)}-${z.toFixed(1)}`,
     label,
     kind: 'bench',
-    x,
-    z,
-    seatY: yBase + 0.5,
+    x: x + Math.sin(rotY) * 0.08,
+    z: z + Math.cos(rotY) * 0.08,
+    floorY: yBase,
+    seatY: 0.5,
     rotY,
   });
 }

@@ -187,14 +187,54 @@ export function buildSchoolCampusMap(
     room: THREE.Group,
     doorSide: 'south' | 'east' | 'west',
     roomId: string,
+    roomX: number,
+    roomZ: number,
   ) => {
     const interior = new THREE.Group();
-    if (doorSide === 'east') {
-      interior.rotation.y = -Math.PI / 2;
-    } else if (doorSide === 'west') {
-      interior.rotation.y = Math.PI / 2;
-    }
+    const roomRotY =
+      doorSide === 'east' ? -Math.PI / 2 : doorSide === 'west' ? Math.PI / 2 : 0;
+    interior.rotation.y = roomRotY;
     room.add(interior);
+
+    const cosR = Math.cos(roomRotY);
+    const sinR = Math.sin(roomRotY);
+    const pushRoomBox = (
+      lx: number,
+      lz: number,
+      w: number,
+      d: number,
+      topY: number,
+      blocksSight: boolean,
+      climbable?: boolean,
+    ) => {
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const dx of [-hw, hw]) {
+        for (const dz of [-hd, hd]) {
+          const cx = lx + dx;
+          const cz = lz + dz;
+          const wx = roomX + cx * cosR + cz * sinR;
+          const wz = roomZ - cx * sinR + cz * cosR;
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wz < minZ) minZ = wz;
+          if (wz > maxZ) maxZ = wz;
+        }
+      }
+      ctx.boxes.push({
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        topY,
+        blocksSight,
+        ...(climbable ? { climbable: true } : {}),
+      });
+    };
 
     const wallBackZ = doorSide === 'south' ? -2.74 : -2.84;
 
@@ -220,6 +260,10 @@ export function buildSchoolCampusMap(
       // Visitor wooden benches
       addVisualBox(interior, -1.75, 0.42, 1.05, 1.35, 0.07, 0.42, woodMat);
       addVisualBox(interior, 1.75, 0.42, 1.05, 1.35, 0.07, 0.42, woodMat);
+      pushRoomBox(0, -0.95, 2.1, 0.95, 0.84, false);
+      pushRoomBox(2.85, -1.45, 0.75, 1.35, 2.12, true);
+      pushRoomBox(-1.75, 1.05, 1.35, 0.42, 0.46, false, true);
+      pushRoomBox(1.75, 1.05, 1.35, 0.42, 0.46, false, true);
       return;
     }
 
@@ -262,6 +306,7 @@ export function buildSchoolCampusMap(
     // Teacher's wooden chair
     addVisualBox(interior, -2.25, 0.45, -2.28, 0.48, 0.05, 0.44, darkWoodMat);
     addVisualBox(interior, -2.25, 0.78, -2.48, 0.48, 0.62, 0.05, darkWoodMat);
+    pushRoomBox(-2.25, -1.65, 1.24, 0.7, 0.8, false);
 
     // 2 Rows of Paired Wooden School Desks + Benches (leaving a wide central aisle for gameplay!)
     const rowCoords = doorSide === 'south' ? [-0.42, 1.02] : [-0.48, 0.92];
@@ -270,6 +315,8 @@ export function buildSchoolCampusMap(
     for (const rz of rowCoords) {
       for (const cx of colCoords) {
         addDeskAndBench(interior, cx, rz, bagSeed++);
+        pushRoomBox(cx, rz, 1.56, 0.44, 0.76, false);
+        pushRoomBox(cx, rz + 0.52, 1.54, 0.32, 0.46, false, true);
       }
     }
 
@@ -278,6 +325,7 @@ export function buildSchoolCampusMap(
       // Wooden library bookshelves stacked with colorful Hindi/English textbooks
       for (const sz of [-1.2, 0.75]) {
         addVisualBox(interior, 3.05, 1.05, sz, 0.45, 2.1, 1.45, darkWoodMat);
+        pushRoomBox(3.05, sz, 0.48, 1.45, 2.12, true);
         for (let sh = 0; sh < 4; sh++) {
           addVisualBox(
             interior,
@@ -344,7 +392,7 @@ export function buildSchoolCampusMap(
       trimColor: 0x26486c,
       textures,
       minimapKind: 'school',
-      addInteriorProps: (r) => addClassroomFurniture(r, c.door, c.id),
+      addInteriorProps: (r) => addClassroomFurniture(r, c.door, c.id, c.x, c.z),
     });
 
     // Register interactive classroom wooden benches & Headmaster visitor benches
@@ -393,11 +441,11 @@ export function buildSchoolCampusMap(
       }
     }
 
-    // Prime interior classroom hiding spots behind desks/corner
+    // Prime interior classroom hiding spots in open front-right corner
     if (c.door === 'south') {
       ctx.hidingSpots.push({
-        x: c.x - 2.35,
-        z: c.z - 1.35,
+        x: c.x + 2.05,
+        z: c.z - 1.75,
         label: `Inside ${c.label}`,
         kind: 'house',
       });

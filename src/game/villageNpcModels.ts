@@ -45,7 +45,11 @@ export type VillagerAnimMode =
   | 'selfie'
   | 'laugh'
   | 'slip'
-  | 'wave';
+  | 'wave'
+  | 'chicken'
+  | 'nagin'
+  | 'robot'
+  | 'tease';
 
 export type AnimalSpecies = 'cow' | 'buffalo' | 'goat' | 'dog' | 'cat' | 'chicken';
 export type AnimalAnimMode =
@@ -1396,6 +1400,10 @@ export function createVillagerNpc(
         mode === 'dance' ||
         mode === 'selfie' ||
         mode === 'wave' ||
+        mode === 'chicken' ||
+        mode === 'nagin' ||
+        mode === 'robot' ||
+        mode === 'tease' ||
         mode === 'slapped' ||
         mode === 'slapped_seated';
       if (!isFunnyFaceMode) {
@@ -1964,6 +1972,135 @@ export function createVillagerNpc(
         rightLegParts.hip.rotation.set(-0.02, 0, 0.05);
         leftLegParts.knee.rotation.x = 0.06;
         rightLegParts.knee.rotation.x = 0.06;
+        return;
+      }
+
+      if (mode === 'chicken') {
+        // Hilarious Murga / Chicken flap with tucked wing elbows & strutting head pecks
+        const flap = Math.sin(t * 15.5 + seed);
+        const strut = Math.sin(t * 7.75 + seed);
+        const peck = Math.abs(Math.sin(t * 7.75 + seed));
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.59 + peck * 0.07, 15, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(0.2 + peck * 0.1, strut * 0.18, strut * 0.12);
+        head.rotation.set(-0.15 + peck * 0.28, strut * 0.22, -strut * 0.15);
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.232 + peck * 0.008;
+        browR.position.y = 0.232 + peck * 0.008;
+        browL.rotation.z = 0.18;
+        browR.rotation.z = -0.18;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.18, 0.72 + peck * 0.4, 0.45);
+
+        leftArmParts.shoulder.rotation.set(-0.32 + flap * 0.2, 0, 0.86 + flap * 0.48);
+        rightArmParts.shoulder.rotation.set(-0.32 + flap * 0.2, 0, -0.86 - flap * 0.48);
+        leftArmParts.elbow.rotation.x = -2.0;
+        rightArmParts.elbow.rotation.x = -2.0;
+
+        leftLegParts.hip.rotation.set(-0.2 + Math.max(0, strut) * -0.4, 0, -0.09);
+        rightLegParts.hip.rotation.set(-0.2 + Math.max(0, -strut) * -0.4, 0, 0.09);
+        leftLegParts.knee.rotation.x = 0.3 + Math.max(0, strut) * 0.48;
+        rightLegParts.knee.rotation.x = 0.3 + Math.max(0, -strut) * 0.48;
+        return;
+      }
+
+      if (mode === 'nagin') {
+        // Classic 90s desi Nagin snake-charmer sway with cobra-hood arms overhead!
+        const slither = Math.sin(t * 6.4 + seed);
+        const hoodBob = Math.sin(t * 12.8 + seed);
+        const dip = Math.abs(Math.cos(t * 6.4 + seed));
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.56 + dip * 0.085, 14, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(0.08 + hoodBob * 0.05, slither * 0.34, slither * 0.24);
+        head.rotation.set(-0.12 + hoodBob * 0.07, -slither * 0.22, -slither * 0.2);
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.23;
+        browR.position.y = 0.23;
+        browL.rotation.z = 0.15;
+        browR.rotation.z = -0.15;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.3, 0.78 + dip * 0.32, 0.45);
+
+        leftArmParts.shoulder.rotation.set(-2.4 + hoodBob * 0.14, 0, -0.32 + slither * 0.24);
+        rightArmParts.shoulder.rotation.set(-2.4 + hoodBob * 0.14, 0, 0.32 + slither * 0.24);
+        leftArmParts.elbow.rotation.x = -0.6;
+        rightArmParts.elbow.rotation.x = -0.6;
+
+        leftLegParts.hip.rotation.set(-0.24 + slither * 0.14, 0, -0.1);
+        rightLegParts.hip.rotation.set(-0.24 - slither * 0.14, 0, 0.1);
+        leftLegParts.knee.rotation.x = 0.44 + dip * 0.18;
+        rightLegParts.knee.rotation.x = 0.44 + dip * 0.18;
+        return;
+      }
+
+      if (mode === 'robot') {
+        // Retro 90s mechanical robot freeze-steps
+        const stepIdx = Math.floor((t + seed * 0.37) * 3.0) % 4;
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, stepIdx % 2 === 1 ? 0.62 : 0.66, 20, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 14, dt);
+        torso.rotation.set(
+          stepIdx === 2 ? 0.07 : 0,
+          stepIdx === 0 ? 0.22 : stepIdx === 2 ? -0.22 : 0,
+          stepIdx === 1 ? 0.09 : stepIdx === 3 ? -0.09 : 0,
+        );
+        head.rotation.set(
+          stepIdx === 2 ? -0.12 : 0.03,
+          stepIdx === 0 ? -0.28 : stepIdx === 2 ? 0.28 : 0,
+          stepIdx === 1 ? 0.18 : stepIdx === 3 ? -0.18 : 0,
+        );
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.224;
+        browR.position.y = 0.224;
+        browL.rotation.z = 0;
+        browR.rotation.z = 0;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.05, 0.32, 0.45);
+
+        leftArmParts.shoulder.rotation.set(stepIdx <= 1 ? -1.52 : -0.35, 0, stepIdx === 1 ? 0.4 : 0.14);
+        rightArmParts.shoulder.rotation.set(stepIdx >= 2 ? -1.52 : -0.35, 0, stepIdx === 3 ? -0.4 : -0.14);
+        leftArmParts.elbow.rotation.x = -1.48;
+        rightArmParts.elbow.rotation.x = -1.48;
+
+        leftLegParts.hip.rotation.set(stepIdx === 1 ? -0.18 : 0, 0, -0.06);
+        rightLegParts.hip.rotation.set(stepIdx === 3 ? -0.18 : 0, 0, 0.06);
+        leftLegParts.knee.rotation.x = stepIdx === 1 ? 0.3 : 0.06;
+        rightLegParts.knee.rotation.x = stepIdx === 3 ? 0.3 : 0.06;
+        return;
+      }
+
+      if (mode === 'tease') {
+        // Cheeky playground hands-by-ears wiggle & hip shimmy!
+        const wig = Math.sin(t * 13.5 + seed);
+        const shimmy = Math.sin(t * 6.8 + seed);
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, 0.62 + Math.abs(shimmy) * 0.045, 14, dt);
+        bodyRoot.position.z = THREE.MathUtils.damp(bodyRoot.position.z, 0, 10, dt);
+        torso.rotation.set(0.12, shimmy * 0.22, -shimmy * 0.14);
+        head.rotation.set(0.05, -shimmy * 0.24, shimmy * 0.22);
+
+        browL.visible = true;
+        browR.visible = true;
+        browL.position.y = 0.232;
+        browR.position.y = 0.232;
+        browL.rotation.z = 0.16;
+        browR.rotation.z = -0.16;
+        funnyMouth.visible = true;
+        funnyMouth.scale.set(1.36, 0.9 + Math.abs(wig) * 0.32, 0.45);
+
+        leftArmParts.shoulder.rotation.set(-2.12 + wig * 0.1, 0, 0.58 + wig * 0.22);
+        rightArmParts.shoulder.rotation.set(-2.12 - wig * 0.1, 0, -0.58 + wig * 0.22);
+        leftArmParts.elbow.rotation.x = -1.62;
+        rightArmParts.elbow.rotation.x = -1.62;
+
+        leftLegParts.hip.rotation.set(-0.14 + shimmy * 0.1, 0, -0.08);
+        rightLegParts.hip.rotation.set(-0.14 - shimmy * 0.1, 0, 0.08);
+        leftLegParts.knee.rotation.x = 0.24;
+        rightLegParts.knee.rotation.x = 0.24;
         return;
       }
 

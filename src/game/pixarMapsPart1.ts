@@ -229,6 +229,24 @@ export function buildHillStationMap(textures: VillageTextureSet): VillageBuildRe
       addInteriorProps: (g) => {
         addVisualBox(g, -2.0, 0.45, -1.6, 1.5, 0.9, 0.75, furnitureMat);
         addVisualBox(g, 2.0, 0.9, -1.8, 1.1, 1.8, 0.65, timberMat);
+        ctx.boxes.push(
+          {
+            minX: c.x - 2.0 - 0.75,
+            maxX: c.x - 2.0 + 0.75,
+            minZ: c.z - 1.6 - 0.38,
+            maxZ: c.z - 1.6 + 0.38,
+            topY: 0.92,
+            blocksSight: false,
+          },
+          {
+            minX: c.x + 2.0 - 0.55,
+            maxX: c.x + 2.0 + 0.55,
+            minZ: c.z - 1.8 - 0.33,
+            maxZ: c.z - 1.8 + 0.33,
+            topY: 1.82,
+            blocksSight: true,
+          },
+        );
       },
     });
     if (c.hasChimney) {
@@ -498,6 +516,24 @@ export function buildDesertFortMap(textures: VillageTextureSet): VillageBuildRes
         const rugMat = new THREE.MeshStandardMaterial({ color: silkColors[i % silkColors.length], roughness: 0.85 });
         addVisualBox(g, -2.0, 0.4, -1.5, 1.6, 0.8, 0.8, rugMat);
         addVisualBox(g, 2.0, 0.55, -1.8, 1.2, 1.1, 0.8, carvedMat);
+        ctx.boxes.push(
+          {
+            minX: s.x - 2.0 - 0.8,
+            maxX: s.x - 2.0 + 0.8,
+            minZ: s.z - 1.5 - 0.4,
+            maxZ: s.z - 1.5 + 0.4,
+            topY: 0.84,
+            blocksSight: false,
+          },
+          {
+            minX: s.x + 2.0 - 0.6,
+            maxX: s.x + 2.0 + 0.6,
+            minZ: s.z - 1.8 - 0.4,
+            maxZ: s.z - 1.8 + 0.4,
+            topY: 1.14,
+            blocksSight: false,
+          },
+        );
       },
     });
   }
@@ -702,6 +738,14 @@ export function buildTeaEstateMap(textures: VillageTextureSet): VillageBuildResu
       parapet.position.set(0, 0.45, bz + rz);
       parapet.castShadow = true;
       ctx.group.add(parapet);
+      ctx.boxes.push({
+        minX: -4.75,
+        maxX: 4.75,
+        minZ: bz + rz - 0.14,
+        maxZ: bz + rz + 0.14,
+        topY: 0.84,
+        blocksSight: false,
+      });
     }
     ctx.buildings.push({ x: 0, z: bz, width: 9.8, depth: 4.6, rotY: 0, kind: 'bridge' });
     ctx.roads.push({ x: 0, z: bz, width: 4.4, length: 42, rotY: Math.PI / 2 });
@@ -736,6 +780,24 @@ export function buildTeaEstateMap(textures: VillageTextureSet): VillageBuildResu
     addInteriorProps: (g) => {
       addVisualBox(g, -2.4, 0.42, -1.8, 1.8, 0.84, 1.0, woodMat);
       addVisualBox(g, 2.0, 0.95, -2.0, 1.2, 1.9, 0.65, woodMat);
+      ctx.boxes.push(
+        {
+          minX: -20.5 - 2.4 - 0.9,
+          maxX: -20.5 - 2.4 + 0.9,
+          minZ: -10.5 - 1.8 - 0.5,
+          maxZ: -10.5 - 1.8 + 0.5,
+          topY: 0.86,
+          blocksSight: false,
+        },
+        {
+          minX: -20.5 + 2.0 - 0.6,
+          maxX: -20.5 + 2.0 + 0.6,
+          minZ: -10.5 - 2.0 - 0.34,
+          maxZ: -10.5 - 2.0 + 0.34,
+          topY: 1.92,
+          blocksSight: true,
+        },
+      );
     },
   });
 
@@ -758,6 +820,14 @@ export function buildTeaEstateMap(textures: VillageTextureSet): VillageBuildResu
     minimapKind: 'market',
     addInteriorProps: (g) => {
       addVisualBox(g, 0, 0.52, -1.8, 4.2, 1.04, 1.1, woodMat);
+      ctx.boxes.push({
+        minX: 20.5 - 2.1,
+        maxX: 20.5 + 2.1,
+        minZ: -10.5 - 1.8 - 0.55,
+        maxZ: -10.5 - 1.8 + 0.55,
+        topY: 1.06,
+        blocksSight: false,
+      });
     },
   });
 

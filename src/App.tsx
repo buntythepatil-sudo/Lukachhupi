@@ -64,6 +64,7 @@ import {
   PlayerProfilePanel,
   ProfileSyncState,
 } from './components/PlayerProfilePanel';
+import { PlayerRanksPanel } from './components/PlayerRanksPanel';
 import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
 import {
@@ -117,10 +118,13 @@ import {
   VILLAGE_CHARACTER_PRESETS,
 } from './game/characterPresets';
 import {
+  CLASSIC_EMOTE_DEFINITIONS,
   EMOTE_DEFINITIONS,
   EmoteType,
   filterChatMessage,
+  FUNNY_EMOTE_DEFINITIONS,
   getEmoteDefinition,
+  getLevelSignatureGesture,
   MAX_CHAT_LENGTH,
   MAX_REPORT_DETAILS_LENGTH,
   QUICK_CHAT_MESSAGES,
@@ -395,6 +399,7 @@ export default function App() {
     | 'privacy'
     | 'leaderboard'
     | 'ranks'
+    | 'player_ranks'
   >('menu');
   const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('missions');
   const [privacyReturnScreen, setPrivacyReturnScreen] = useState<
@@ -1297,7 +1302,11 @@ export default function App() {
           return;
         }
         const def = getEmoteDefinition(ev.emote);
-        engine.triggerCharacterEmote(ev.senderId, ev.emote, def.bubbleText);
+        engine.triggerCharacterEmote(
+          ev.senderId,
+          ev.emote,
+          ev.bubbleText ?? def.bubbleText,
+        );
       },
       onReportAck: (reportedPlayerId, message) => {
         setReportedPlayerIds((prev) => ({
@@ -1953,7 +1962,8 @@ export default function App() {
       | 'friends'
       | 'privacy'
       | 'leaderboard'
-      | 'ranks',
+      | 'ranks'
+      | 'player_ranks',
   ) => {
     engineRef.current?.playUiClick();
     if (section === 'privacy') {
@@ -2235,10 +2245,15 @@ export default function App() {
     }
   };
 
-  const handleSendEmote = (emote: EmoteType) => {
+  const handleSendEmote = (emote: EmoteType, levelSpecial = false) => {
     if (hud.phase === 'playing' && hud.playerCaught) return;
     if (onlineRoom && localOnlinePlayerId) {
-      mpClientRef.current?.sendEmote(emote);
+      mpClientRef.current?.sendEmote(emote, levelSpecial);
+    } else if (levelSpecial) {
+      const activeLevelId =
+        hud.phase === 'playing' ? hud.currentLevelId : selectedLevelId;
+      const sig = getLevelSignatureGesture(activeLevelId);
+      engineRef.current?.triggerLocalEmote(sig.emote, sig.bubbleText);
     } else {
       const def = getEmoteDefinition(emote);
       engineRef.current?.triggerLocalEmote(emote, def.bubbleText);
@@ -3729,42 +3744,96 @@ export default function App() {
                 )}
               </div>
 
-              {/* Compact Quick Expressions & Emotes Strip (disabled while spectating) */}
-              {showEmotePicker && !hud.playerCaught && (
-                <div
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute bottom-[74px] sm:bottom-[88px] right-2 sm:right-5 z-20 max-w-[calc(100vw-1rem)] rounded-xl border border-amber-200/25 bg-[#1f150f]/95 p-2 sm:p-2.5 shadow-2xl"
-                >
-                  <div className="flex items-center justify-between gap-2 pb-1 mb-1.5 border-b border-amber-100/12">
-                    <span className="text-[10.5px] sm:text-[11px] font-bold text-amber-200">
-                      Expressions & Emotes
-                    </span>
+              {/* Compact Funny Gestures & Emotes Picker (disabled while spectating) */}
+              {showEmotePicker && !hud.playerCaught && (() => {
+                const levelSpecial = getLevelSignatureGesture(hud.currentLevelId);
+                return (
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute bottom-[74px] sm:bottom-[88px] right-2 sm:right-5 z-20 w-[246px] sm:w-[278px] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-11rem)] overflow-y-auto rounded-xl border border-amber-200/25 bg-[#1f150f]/96 p-2 sm:p-2.5 shadow-2xl"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-1 mb-1.5 border-b border-amber-100/12">
+                      <span className="text-[10.5px] sm:text-[11px] font-bold text-amber-200">
+                        Funny Gestures &amp; Emotes
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowEmotePicker(false)}
+                        aria-label="Close emotes"
+                        className="text-amber-100/70 hover:text-amber-50 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {/* Level Signature Funny Gesture — unique per map (Levels 1-30) */}
                     <button
                       type="button"
-                      onClick={() => setShowEmotePicker(false)}
-                      aria-label="Close emotes"
-                      className="text-amber-100/70 hover:text-amber-50 cursor-pointer"
+                      onClick={() => handleSendEmote(levelSpecial.emote, true)}
+                      className="w-full mb-2 flex items-center gap-2 rounded-lg border border-amber-400/55 bg-gradient-to-r from-amber-500/22 via-orange-500/18 to-amber-400/12 hover:from-amber-500/32 hover:to-orange-500/28 px-2.5 py-1.5 text-left transition-colors cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="text-xl leading-none shrink-0">
+                        {levelSpecial.icon}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-amber-300">
+                            L{hud.currentLevelId} Map Special
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] font-bold text-amber-50 truncate">
+                          {levelSpecial.label}
+                        </div>
+                      </div>
+                      <span className="text-[9.5px] font-bold text-amber-200/90 shrink-0">
+                        Play
+                      </span>
                     </button>
+
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-200/65 mb-1">
+                      Funny Moves
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 sm:gap-1.5 mb-2">
+                      {FUNNY_EMOTE_DEFINITIONS.map((em) => (
+                        <button
+                          key={em.id}
+                          type="button"
+                          onClick={() => handleSendEmote(em.id)}
+                          className="flex flex-col items-center justify-center min-h-[42px] sm:min-h-[46px] rounded-lg border border-amber-300/20 bg-[#17100b] hover:bg-[#2b1d14] hover:border-amber-300/50 px-1.5 py-1 transition-colors cursor-pointer"
+                        >
+                          <span className="text-base sm:text-lg leading-none">
+                            {em.icon}
+                          </span>
+                          <span className="mt-0.5 text-[9.5px] sm:text-[10px] font-semibold text-amber-100/95 truncate max-w-full">
+                            {em.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-200/55 mb-1">
+                      Classic Emotes
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
+                      {CLASSIC_EMOTE_DEFINITIONS.map((em) => (
+                        <button
+                          key={em.id}
+                          type="button"
+                          onClick={() => handleSendEmote(em.id)}
+                          className="flex flex-col items-center justify-center min-h-[40px] sm:min-h-[44px] rounded-lg border border-amber-100/14 bg-[#150e0a] hover:bg-[#2a1c14] hover:border-amber-300/45 px-1.5 py-1 transition-colors cursor-pointer"
+                        >
+                          <span className="text-base leading-none">
+                            {em.icon}
+                          </span>
+                          <span className="mt-0.5 text-[9.5px] font-semibold text-amber-100/85 truncate max-w-full">
+                            {em.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-                    {EMOTE_DEFINITIONS.map((em) => (
-                      <button
-                        key={em.id}
-                        type="button"
-                        onClick={() => handleSendEmote(em.id)}
-                        className="flex flex-col items-center justify-center min-w-[46px] sm:min-w-[54px] min-h-[44px] sm:min-h-[50px] rounded-lg border border-amber-100/15 bg-[#150e0a] hover:bg-[#2a1c14] hover:border-amber-300/45 px-1.5 sm:px-2 py-1 sm:py-1.5 transition-colors cursor-pointer"
-                      >
-                        <span className="text-base sm:text-lg leading-none">{em.icon}</span>
-                        <span className="mt-1 text-[9.5px] sm:text-[10px] font-semibold text-amber-100/90">
-                          {em.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Expandable In-Match Room Chat & Quick Chat Drawer */}
               {isInOnlineRoom && showChatDrawer && (
@@ -3815,21 +3884,34 @@ export default function App() {
                       Spectator-only chat: hidden from the Seeker and active hiders so hiding spots stay fair.
                     </div>
                   ) : (
-                    /* Quick Emotes Strip inside Chat Drawer (active players only) */
-                    <div className="mt-2 flex items-center gap-1">
-                      {EMOTE_DEFINITIONS.map((em) => (
-                        <button
-                          key={em.id}
-                          type="button"
-                          onClick={() => handleSendEmote(em.id)}
-                          title={em.label}
-                          className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] rounded-lg border border-amber-100/15 bg-[#150e0a] hover:bg-[#2b1d14] hover:border-amber-300/40 px-1.5 py-1 text-[11px] font-semibold text-amber-100 transition-colors cursor-pointer"
-                        >
-                          <span>{em.icon}</span>
-                          <span className="hidden sm:inline">{em.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                    /* Quick Funny Gestures & Emotes Strip inside Chat Drawer (active players only) */
+                    (() => {
+                      const levelSig = getLevelSignatureGesture(onlineRoom.levelId);
+                      return (
+                        <div className="mt-2 flex items-center gap-1 overflow-x-auto pb-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSendEmote(levelSig.emote, true)}
+                            title={`L${onlineRoom.levelId} Special: ${levelSig.label}`}
+                            className="shrink-0 inline-flex items-center justify-center gap-1 min-h-[34px] rounded-lg border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 px-2 py-1 text-[11px] font-bold text-amber-100 transition-colors cursor-pointer"
+                          >
+                            <span>{levelSig.icon}</span>
+                            <span>{levelSig.label}</span>
+                          </button>
+                          {EMOTE_DEFINITIONS.map((em) => (
+                            <button
+                              key={em.id}
+                              type="button"
+                              onClick={() => handleSendEmote(em.id)}
+                              title={em.label}
+                              className="shrink-0 inline-flex items-center justify-center gap-1 min-w-[34px] min-h-[34px] rounded-lg border border-amber-100/15 bg-[#150e0a] hover:bg-[#2b1d14] hover:border-amber-300/40 px-2 py-1 text-[11px] font-semibold text-amber-100 transition-colors cursor-pointer"
+                            >
+                              <span>{em.icon}</span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()
                   )}
 
                   {/* Live Message Feed (filtered by per-player Mute) */}
@@ -4238,8 +4320,17 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* LEADERBOARD + PROFILE & STATS Row */}
+                  {/* PLAYER RANKS + LEADERBOARD Row */}
                   <div className="mt-1.5 sm:mt-2 grid grid-cols-2 gap-1.5 sm:gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenStartSection('player_ranks')}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl border border-amber-300/40 bg-[#2a1a10]/95 hover:bg-[#3a2415] px-2.5 py-1.5 text-xs sm:text-sm font-bold text-amber-200 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                    >
+                      <Crown className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <span>PLAYER RANKS</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => handleOpenStartSection('leaderboard')}
@@ -4248,32 +4339,32 @@ export default function App() {
                       <Trophy className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
                       <span>LEADERBOARD</span>
                     </button>
+                  </div>
 
+                  {/* PROFILE + SETTINGS + QUIT Row */}
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleOpenStartSection('profile')}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl border border-amber-200/20 bg-[#1e140e]/92 hover:bg-[#2c1d14] px-2.5 py-1.5 text-xs sm:text-sm font-bold text-amber-100 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[40px] rounded-xl border border-amber-200/20 bg-[#1e140e]/92 hover:bg-[#2c1d14] px-2 py-1.5 text-[11px] sm:text-xs font-bold text-amber-100 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
                     >
-                      <BarChart3 className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-                      <span>PROFILE &amp; STATS</span>
+                      <BarChart3 className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                      <span>PROFILE</span>
                     </button>
-                  </div>
 
-                  {/* SETTINGS + QUIT Row */}
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:gap-2">
                     <button
                       type="button"
                       onClick={() => handleOpenStartSection('settings')}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[36px] sm:min-h-[40px] rounded-xl border border-amber-200/20 bg-[#1e140e]/92 hover:bg-[#2c1d14] px-2.5 py-1.5 text-xs sm:text-sm font-bold text-amber-100 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[40px] rounded-xl border border-amber-200/20 bg-[#1e140e]/92 hover:bg-[#2c1d14] px-2 py-1.5 text-[11px] sm:text-xs font-bold text-amber-100 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
                     >
-                      <SlidersHorizontal className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300 shrink-0" aria-hidden="true" />
                       <span>SETTINGS</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleQuitGame}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[36px] sm:min-h-[40px] rounded-xl border border-amber-100/15 bg-[#130c08]/88 hover:bg-[#2c1712] px-3 py-1.5 text-xs sm:text-sm font-semibold text-amber-100/85 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                      className="inline-flex items-center justify-center gap-1 min-h-[38px] sm:min-h-[40px] rounded-xl border border-amber-100/15 bg-[#130c08]/88 hover:bg-[#2c1712] px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-amber-100/85 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
                     >
                       <Power className="w-3.5 h-3.5 shrink-0 text-amber-200/80" aria-hidden="true" />
                       <span>QUIT</span>
@@ -4321,6 +4412,7 @@ export default function App() {
                     {startScreen === 'privacy' && 'Privacy & Safety'}
                     {startScreen === 'leaderboard' && 'Global Leaderboard'}
                     {startScreen === 'ranks' && 'Rank, RP & Missions'}
+                    {startScreen === 'player_ranks' && 'Player Ranks'}
                   </h2>
 
                   <button
@@ -4380,6 +4472,30 @@ export default function App() {
                       onClaimMission={handleClaimDailyMission}
                       onClaimRpReward={handleClaimRpReward}
                       onEquipTitle={handleEquipRpTitle}
+                    />
+                  )}
+
+                  {/* SUB-SCREEN 0F: Player Ranks List (#1-#100 Players + 8 Competitive Tiers) */}
+                  {startScreen === 'player_ranks' && (
+                    <PlayerRanksPanel
+                      firebaseUser={firebaseUser}
+                      firestoreAccount={firestoreAccount}
+                      authBusy={authBusy}
+                      syncError={syncError}
+                      playerUsername={playerProfile.username}
+                      playerAvatarId={playerProfile.avatarId}
+                      matchesWon={playerProfile.matchesWon}
+                      matchesPlayed={playerProfile.matchesPlayed}
+                      rankAndMissions={rankAndMissions}
+                      refreshToken={leaderboardRefreshToken}
+                      onCreateFirestoreAccount={handleCreateFirestoreAccount}
+                      onSignInFirestoreAccount={handleSignInFirestoreAccount}
+                      onSignInGoogle={handleGoogleSignIn}
+                      onSignInGoogleRedirect={
+                        offerRedirectFallback
+                          ? handleGoogleSignInRedirect
+                          : undefined
+                      }
                     />
                   )}
 
@@ -5421,20 +5537,35 @@ export default function App() {
                           </span>
                         </div>
 
-                        {/* Emote Triggers (also plays live on the 3D preview character!) */}
-                        <div className="flex items-center gap-1 mb-1.5">
-                          {EMOTE_DEFINITIONS.map((em) => (
-                            <button
-                              key={em.id}
-                              type="button"
-                              onClick={() => handleSendEmote(em.id)}
-                              className="flex-1 min-w-0 inline-flex items-center justify-center gap-0.5 min-h-[28px] rounded-md border border-amber-100/15 bg-[#1d140e] hover:bg-[#2b1d14] hover:border-amber-300/40 px-1 py-0.5 text-[9.5px] sm:text-[10.5px] font-semibold text-amber-100 transition-colors cursor-pointer"
-                            >
-                              <span>{em.icon}</span>
-                              <span className="truncate hidden sm:inline">{em.label}</span>
-                            </button>
-                          ))}
-                        </div>
+                        {/* Funny Gesture & Emote Triggers (also plays live on the 3D preview character!) */}
+                        {(() => {
+                          const lobbyLevelId = onlineRoom ? onlineRoom.levelId : selectedLevelId;
+                          const lobbySpecial = getLevelSignatureGesture(lobbyLevelId);
+                          return (
+                            <div className="flex items-center gap-1 mb-1.5 overflow-x-auto pb-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSendEmote(lobbySpecial.emote, true)}
+                                title={`L${lobbyLevelId} Special: ${lobbySpecial.label}`}
+                                className="shrink-0 inline-flex items-center justify-center gap-1 min-h-[28px] rounded-md border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 px-1.5 py-0.5 text-[9.5px] sm:text-[10.5px] font-bold text-amber-100 transition-colors cursor-pointer"
+                              >
+                                <span>{lobbySpecial.icon}</span>
+                                <span>{lobbySpecial.label}</span>
+                              </button>
+                              {EMOTE_DEFINITIONS.map((em) => (
+                                <button
+                                  key={em.id}
+                                  type="button"
+                                  onClick={() => handleSendEmote(em.id)}
+                                  title={em.label}
+                                  className="shrink-0 inline-flex items-center justify-center gap-0.5 min-w-[28px] min-h-[28px] rounded-md border border-amber-100/15 bg-[#1d140e] hover:bg-[#2b1d14] hover:border-amber-300/40 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold text-amber-100 transition-colors cursor-pointer"
+                                >
+                                  <span>{em.icon}</span>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
 
                         {/* Lobby Chat Feed */}
                         <div
@@ -6212,14 +6343,27 @@ export default function App() {
                   <span className="text-[11px] font-bold text-amber-200">
                     Post-Match Chat &amp; Emotes
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 overflow-x-auto max-w-[65%]">
+                    {(() => {
+                      const postSig = getLevelSignatureGesture(onlineRoom.levelId);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleSendEmote(postSig.emote, true)}
+                          title={`L${onlineRoom.levelId} Special: ${postSig.label}`}
+                          className="shrink-0 inline-flex items-center justify-center px-1.5 h-7 rounded border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-xs font-bold text-amber-100 cursor-pointer"
+                        >
+                          {postSig.icon}
+                        </button>
+                      );
+                    })()}
                     {EMOTE_DEFINITIONS.map((em) => (
                       <button
                         key={em.id}
                         type="button"
                         onClick={() => handleSendEmote(em.id)}
                         title={em.label}
-                        className="inline-flex items-center justify-center w-7 h-7 rounded border border-amber-100/15 bg-[#1e140e] hover:border-amber-300/45 text-sm cursor-pointer"
+                        className="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded border border-amber-100/15 bg-[#1e140e] hover:border-amber-300/45 text-sm cursor-pointer"
                       >
                         {em.icon}
                       </button>
