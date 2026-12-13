@@ -4,8 +4,11 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkAuthRateLimit,
+  clearPasswordResetOtpsForTests,
   deriveAuthProofId,
+  deriveEmailRecoveryProofId,
   deriveRecoveryProofId,
+  hashPasswordResetOtp,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
   resetCachedSessionKeyForTests,
@@ -13,9 +16,12 @@ import {
   resolveSessionEncryptionKey,
   sanitizeAccountProfileFields,
   validateAccountPassword,
+  validateAccountRecoveryEmail,
   validateAccountRecoverySecret,
+  validateOtpCode,
   validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
+  verifyOtpAndResetFirestorePassword,
 } from '../../server/firestoreAccountService';
 import { verifiedLeaderboardStore } from '../../server/leaderboardStore';
 import {
@@ -245,6 +251,59 @@ describe('Session Key Management & Auth Token Security', () => {
     if (!badRecoveryRes.ok) {
       expect(badRecoveryRes.status).toBe(401);
       expect(badRecoveryRes.error).toMatch(/Invalid username or recovery/i);
+    }
+  });
+
+  it('validates recovery emails and 6-digit OTPs, domain-separates email recovery proofs, and hashes OTPs with keyed HMAC', async () => {
+    clearPasswordResetOtpsForTests();
+    expect(validateAccountRecoveryEmail('  Player.One@Example.COM  ')).toBe(
+      'player.one@example.com',
+    );
+    expect(validateAccountRecoveryEmail('not-an-email')).toBeNull();
+    expect(validateAccountRecoveryEmail('bad@example.com\r\nBcc:evil@x.com')).toBeNull();
+
+    expect(validateOtpCode(' 123456 ')).toBe('123456');
+    expect(validateOtpCode('12345')).toBeNull();
+    expect(validateOtpCode('12345a')).toBeNull();
+
+    const emailProof = deriveEmailRecoveryProofId('raju_95', 'player@example.com');
+    const authProof = deriveAuthProofId('raju_95', 'player@example.com');
+    const otherUserEmailProof = deriveEmailRecoveryProofId(
+      'meena_95',
+      'player@example.com',
+    );
+    expect(emailProof).toMatch(/^[a-f0-9]{64}$/);
+    expect(emailProof).not.toBe(authProof);
+    expect(emailProof).not.toBe(otherUserEmailProof);
+
+    const otpHmacA = hashPasswordResetOtp('raju_95', 'player@example.com', '482910');
+    const otpHmacB = hashPasswordResetOtp('raju_95', 'player@example.com', '482911');
+    const otpHmacOther = hashPasswordResetOtp('meena_95', 'player@example.com', '482910');
+    expect(otpHmacA).toMatch(/^[a-f0-9]{64}$/);
+    expect(otpHmacA).not.toBe(otpHmacB);
+    expect(otpHmacA).not.toBe(otpHmacOther);
+
+    const shortPassRes = await verifyOtpAndResetFirestorePassword({
+      username: 'raju_95',
+      recoveryEmail: 'player@example.com',
+      otp: '482910',
+      newPassword: '123',
+    });
+    expect(shortPassRes.ok).toBe(false);
+    if (!shortPassRes.ok) {
+      expect(shortPassRes.status).toBe(400);
+    }
+
+    const noChallengeRes = await verifyOtpAndResetFirestorePassword({
+      username: 'raju_95',
+      recoveryEmail: 'player@example.com',
+      otp: '482910',
+      newPassword: 'newpassword123',
+    });
+    expect(noChallengeRes.ok).toBe(false);
+    if (!noChallengeRes.ok) {
+      expect(noChallengeRes.status).toBe(401);
+      expect(noChallengeRes.error).toMatch(/Invalid or expired OTP/i);
     }
   });
 });

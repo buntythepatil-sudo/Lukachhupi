@@ -249,6 +249,25 @@ export function validateAccountRecoverySecret(raw: unknown): string | null {
   return normalized;
 }
 
+const RECOVERY_EMAIL_PATTERN =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const OTP_CODE_PATTERN = /^\d{6}$/;
+
+export function validateAccountRecoveryEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length < 5 || normalized.length > 254) return null;
+  if (/[\r\n\s]/.test(normalized)) return null;
+  if (!RECOVERY_EMAIL_PATTERN.test(normalized)) return null;
+  return normalized;
+}
+
+export function validateOtpCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim();
+  return OTP_CODE_PATTERN.test(cleaned) ? cleaned : null;
+}
+
 export function sanitizeAccountAvatarId(raw: unknown): string {
   if (typeof raw === 'string' && AVATAR_ID_PATTERN.test(raw.trim())) {
     return raw.trim();
@@ -278,6 +297,21 @@ export function deriveRecoveryProofId(
     .pbkdf2Sync(
       normalizedRecoverySecret,
       `gully1995:recovery:v1:${usernameLower}`,
+      PBKDF2_ITERATIONS,
+      32,
+      'sha256',
+    )
+    .toString('hex');
+}
+
+export function deriveEmailRecoveryProofId(
+  usernameLower: string,
+  normalizedEmail: string,
+): string {
+  return crypto
+    .pbkdf2Sync(
+      normalizedEmail,
+      `gully1995:email-recovery:v1:${usernameLower}`,
       PBKDF2_ITERATIONS,
       32,
       'sha256',
@@ -634,6 +668,7 @@ async function firestoreCommit(writes: unknown[]): Promise<Response> {
 export async function registerFirestoreAccount(params: {
   username: unknown;
   password: unknown;
+  recoveryEmail?: unknown;
   recoverySecret?: unknown;
   avatarId?: unknown;
   initialProfile?: Record<string, unknown>;
@@ -662,6 +697,22 @@ export async function registerFirestoreAccount(params: {
       status: 400,
       error: 'Password must be between 6 and 72 characters.',
     };
+  }
+
+  let recoveryEmail: string | null = null;
+  if (
+    params.recoveryEmail !== undefined &&
+    params.recoveryEmail !== null &&
+    params.recoveryEmail !== ''
+  ) {
+    recoveryEmail = validateAccountRecoveryEmail(params.recoveryEmail);
+    if (!recoveryEmail) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Please enter a valid recovery email address for OTP password reset.',
+      };
+    }
   }
 
   let recoverySecret: string | null = null;
@@ -698,6 +749,9 @@ export async function registerFirestoreAccount(params: {
   const uid = `fs_${crypto.randomBytes(12).toString('hex')}`;
   const profileKey = crypto.randomBytes(32).toString('hex');
   const authProofId = deriveAuthProofId(normalized.usernameLower, password);
+  const emailRecoveryProofId = recoveryEmail
+    ? deriveEmailRecoveryProofId(normalized.usernameLower, recoveryEmail)
+    : null;
   const recoveryProofId = recoverySecret
     ? deriveRecoveryProofId(normalized.usernameLower, recoverySecret)
     : null;
@@ -769,7 +823,27 @@ export async function registerFirestoreAccount(params: {
     },
   ];
 
-  if (recoveryProofId && recoveryProofId !== authProofId) {
+  const addedProofIds = new Set<string>([authProofId]);
+  if (emailRecoveryProofId && !addedProofIds.has(emailRecoveryProofId)) {
+    addedProofIds.add(emailRecoveryProofId);
+    writes.push({
+      update: {
+        name: `${docPathPrefix}/accountAuth/${emailRecoveryProofId}`,
+        fields: {
+          uid: { stringValue: uid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: profileKey },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    });
+  }
+
+  if (recoveryProofId && !addedProofIds.has(recoveryProofId)) {
+    addedProofIds.add(recoveryProofId);
     writes.push({
       update: {
         name: `${docPathPrefix}/accountAuth/${recoveryProofId}`,
@@ -1052,6 +1126,430 @@ export async function resetFirestoreAccountPassword(params: {
     }
     console.error(
       'Firestore account password reset commit failed:',
+      commitRes.status,
+      errBody,
+    );
+    return {
+      ok: false,
+      status: 500,
+      error: 'Could not reset your password right now. Please try again.',
+    };
+  }
+
+  return { ok: true };
+}
+
+// ============================================================================
+// OTP Password Recovery (CSPRNG 6-digit OTP, HMAC-SHA256 hashed, 10m TTL,
+// 60s resend cooldown, max 5 attempts, single-use, Resend email delivery)
+// ============================================================================
+
+const OTP_TTL_MS = 10 * 60_000;
+const OTP_RESEND_COOLDOWN_MS = 60_000;
+const OTP_MAX_VERIFY_ATTEMPTS = 5;
+const OTP_MAX_ACTIVE_CHALLENGES = 5_000;
+
+interface PendingPasswordResetOtp {
+  uid: string;
+  usernameLower: string;
+  profileKey: string;
+  emailNormalized: string;
+  otpHmac: string;
+  issuedAt: number;
+  expiresAt: number;
+  attempts: number;
+}
+
+const activePasswordResetOtps = new Map<string, PendingPasswordResetOtp>();
+
+function pruneExpiredOtpChallenges(now = Date.now()): void {
+  if (activePasswordResetOtps.size === 0) return;
+  for (const [key, record] of activePasswordResetOtps.entries()) {
+    if (record.expiresAt <= now) {
+      activePasswordResetOtps.delete(key);
+    }
+  }
+  while (activePasswordResetOtps.size > OTP_MAX_ACTIVE_CHALLENGES) {
+    const oldestKey = activePasswordResetOtps.keys().next().value;
+    if (!oldestKey) break;
+    activePasswordResetOtps.delete(oldestKey);
+  }
+}
+
+export function clearPasswordResetOtpsForTests(): void {
+  activePasswordResetOtps.clear();
+}
+
+export function hashPasswordResetOtp(
+  usernameLower: string,
+  emailNormalized: string,
+  otpCode: string,
+): string {
+  const key = getSessionEncryptionKey();
+  return crypto
+    .createHmac('sha256', key)
+    .update(`gully1995:otp:v1:${usernameLower}:${emailNormalized}:${otpCode}`, 'utf8')
+    .digest('hex');
+}
+
+function resolveConfiguredResendApiKey(): string | null {
+  const raw = process.env.RESEND_API_KEY?.trim() || '';
+  if (!raw || raw.length < 10) return null;
+  if (/^(REPLACE_|YOUR_|MY_)/i.test(raw)) return null;
+  return raw;
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function sendPasswordResetOtpEmail(params: {
+  toEmail: string;
+  username: string;
+  otp: string;
+}): Promise<
+  | { ok: true; channel: 'email' | 'dev_preview' }
+  | { ok: false; status: number; error: string }
+> {
+  const resendApiKey = resolveConfiguredResendApiKey();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  if (!resendApiKey) {
+    if (isProd) {
+      return {
+        ok: false,
+        status: 503,
+        error:
+          'OTP email delivery is not configured on the server yet. Set RESEND_API_KEY in server environment secrets.',
+      };
+    }
+    return { ok: true, channel: 'dev_preview' };
+  }
+
+  const fromAddress =
+    process.env.OTP_FROM_EMAIL?.trim() ||
+    'Gully Chhupan Chhupai 1995 <onboarding@resend.dev>';
+  const safeUsername = escapeHtmlText(params.username);
+  const safeOtp = escapeHtmlText(params.otp);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [params.toEmail],
+        subject: 'Your Password Reset OTP — Gully Chhupan Chhupai 1995',
+        text: `Hi @${params.username},\n\nYour 6-digit password reset OTP is: ${params.otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, you can safely ignore this email.`,
+        html: `<div style="font-family:sans-serif;max-width:460px;margin:0 auto;padding:20px;background:#1a110b;color:#fef3c7;border-radius:12px;">
+          <h2 style="margin:0 0 12px;color:#fbbf24;">Password Reset OTP</h2>
+          <p style="margin:0 0 12px;font-size:14px;">Hi <strong>@${safeUsername}</strong>, use the one-time code below to reset your password:</p>
+          <div style="font-size:28px;font-weight:700;letter-spacing:6px;text-align:center;padding:14px;background:#0f0906;border:1px solid #f59e0b;border-radius:8px;color:#fde68a;margin:16px 0;">${safeOtp}</div>
+          <p style="margin:0;font-size:12px;color:#d6c7b2;">This code expires in 10 minutes and can only be used once. If you did not request this, you can safely ignore this email.</p>
+        </div>`,
+      }),
+    });
+
+    if (!res.ok) {
+      console.error('OTP email delivery failed with status:', res.status);
+      return {
+        ok: false,
+        status: 502,
+        error: 'Could not send OTP email right now. Please try again in a moment.',
+      };
+    }
+    return { ok: true, channel: 'email' };
+  } catch (err) {
+    console.error('OTP email delivery network error:', err);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Could not reach the email service right now. Please try again.',
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function requestPasswordResetOtp(params: {
+  username: unknown;
+  recoveryEmail: unknown;
+}): Promise<
+  | {
+      ok: true;
+      delivery: 'email' | 'dev_preview';
+      expiresInSeconds: number;
+      cooldownSeconds: number;
+      message: string;
+      devPreviewOtp?: string;
+    }
+  | { ok: false; status: number; error: string; retryAfterSeconds?: number }
+> {
+  const normalized = normalizeAccountUsername(params.username);
+  if (!normalized) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Username must be 3–20 characters using letters, numbers, _, ., or - (no spaces).',
+    };
+  }
+  const normalizedEmail = validateAccountRecoveryEmail(params.recoveryEmail);
+  if (!normalizedEmail) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please enter a valid recovery email address.',
+    };
+  }
+
+  const now = Date.now();
+  pruneExpiredOtpChallenges(now);
+
+  const existing = activePasswordResetOtps.get(normalized.usernameLower);
+  if (existing && now - existing.issuedAt < OTP_RESEND_COOLDOWN_MS) {
+    const retryAfterSeconds = Math.ceil(
+      (OTP_RESEND_COOLDOWN_MS - (now - existing.issuedAt)) / 1000,
+    );
+    return {
+      ok: false,
+      status: 429,
+      retryAfterSeconds,
+      error: `Please wait ${retryAfterSeconds}s before requesting another OTP.`,
+    };
+  }
+
+  const genericSentMessage =
+    'If your username and recovery email match an account, a 6-digit OTP has been sent.';
+
+  const emailRecoveryProofId = deriveEmailRecoveryProofId(
+    normalized.usernameLower,
+    normalizedEmail,
+  );
+  const [recoveryDoc, handleDoc] = await Promise.all([
+    firestoreGetDoc('accountAuth', emailRecoveryProofId),
+    firestoreGetDoc('accountHandles', normalized.usernameLower),
+  ]);
+
+  if (!recoveryDoc.exists || !handleDoc.exists) {
+    return {
+      ok: true,
+      delivery: 'email',
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      message: genericSentMessage,
+    };
+  }
+
+  const recoveryUid = readStringField(recoveryDoc.fields, 'uid');
+  const recoveryHandle = readStringField(recoveryDoc.fields, 'usernameLower');
+  const profileKey = readStringField(recoveryDoc.fields, 'profileKey');
+  const handleUid = readStringField(handleDoc.fields, 'uid');
+
+  if (
+    !UID_PATTERN.test(recoveryUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    recoveryHandle !== normalized.usernameLower ||
+    !timingSafeHexEqual(recoveryUid, handleUid)
+  ) {
+    return {
+      ok: true,
+      delivery: 'email',
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      message: genericSentMessage,
+    };
+  }
+
+  const profileDoc = await firestoreGetDoc('accountProfiles', profileKey);
+  if (!profileDoc.exists) {
+    return {
+      ok: true,
+      delivery: 'email',
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      message: genericSentMessage,
+    };
+  }
+
+  const otp = crypto.randomInt(100_000, 1_000_000).toString();
+  const deliveryResult = await sendPasswordResetOtpEmail({
+    toEmail: normalizedEmail,
+    username: normalized.username,
+    otp,
+  });
+
+  if (!deliveryResult.ok) {
+    return deliveryResult;
+  }
+
+  activePasswordResetOtps.set(normalized.usernameLower, {
+    uid: recoveryUid,
+    usernameLower: normalized.usernameLower,
+    profileKey,
+    emailNormalized: normalizedEmail,
+    otpHmac: hashPasswordResetOtp(normalized.usernameLower, normalizedEmail, otp),
+    issuedAt: now,
+    expiresAt: now + OTP_TTL_MS,
+    attempts: 0,
+  });
+
+  if (deliveryResult.channel === 'dev_preview') {
+    return {
+      ok: true,
+      delivery: 'dev_preview',
+      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      message:
+        'Preview mode (RESEND_API_KEY not set): use the 6-digit test OTP below to verify your reset.',
+      devPreviewOtp: otp,
+    };
+  }
+
+  return {
+    ok: true,
+    delivery: 'email',
+    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+    cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+    message: genericSentMessage,
+  };
+}
+
+export async function verifyOtpAndResetFirestorePassword(params: {
+  username: unknown;
+  recoveryEmail: unknown;
+  otp: unknown;
+  newPassword: unknown;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const normalized = normalizeAccountUsername(params.username);
+  const normalizedEmail = validateAccountRecoveryEmail(params.recoveryEmail);
+  const otp = validateOtpCode(params.otp);
+  const newPassword = validateAccountPassword(params.newPassword);
+
+  if (!newPassword) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'New password must be between 6 and 72 characters.',
+    };
+  }
+
+  const invalidOtpError =
+    'Invalid or expired OTP. Please check the 6-digit code or request a new OTP.';
+
+  if (!normalized || !normalizedEmail || !otp) {
+    return {
+      ok: false,
+      status: 401,
+      error: invalidOtpError,
+    };
+  }
+
+  const now = Date.now();
+  pruneExpiredOtpChallenges(now);
+
+  const challenge = activePasswordResetOtps.get(normalized.usernameLower);
+  if (!challenge || challenge.expiresAt <= now) {
+    activePasswordResetOtps.delete(normalized.usernameLower);
+    return {
+      ok: false,
+      status: 401,
+      error: invalidOtpError,
+    };
+  }
+
+  if (challenge.attempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+    activePasswordResetOtps.delete(normalized.usernameLower);
+    return {
+      ok: false,
+      status: 401,
+      error: 'Too many invalid OTP attempts. Please request a new OTP.',
+    };
+  }
+
+  const expectedHmac = hashPasswordResetOtp(
+    normalized.usernameLower,
+    normalizedEmail,
+    otp,
+  );
+  const emailMatches = challenge.emailNormalized === normalizedEmail;
+  const otpMatches = timingSafeHexEqual(expectedHmac, challenge.otpHmac);
+
+  if (!emailMatches || !otpMatches) {
+    challenge.attempts += 1;
+    if (challenge.attempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+      activePasswordResetOtps.delete(normalized.usernameLower);
+      return {
+        ok: false,
+        status: 401,
+        error: 'Too many invalid OTP attempts. Please request a new OTP.',
+      };
+    }
+    return {
+      ok: false,
+      status: 401,
+      error: invalidOtpError,
+    };
+  }
+
+  // Strictly single-use: consume OTP immediately before committing the new auth proof
+  activePasswordResetOtps.delete(normalized.usernameLower);
+
+  const newAuthProofId = deriveAuthProofId(normalized.usernameLower, newPassword);
+  const existingNewAuth = await firestoreGetDoc('accountAuth', newAuthProofId);
+  if (existingNewAuth.exists) {
+    const existingUid = readStringField(existingNewAuth.fields, 'uid');
+    const existingKey = readStringField(existingNewAuth.fields, 'profileKey');
+    if (
+      timingSafeHexEqual(existingUid, challenge.uid) &&
+      timingSafeHexEqual(existingKey, challenge.profileKey)
+    ) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      status: 409,
+      error: 'Please choose a different new password and try again.',
+    };
+  }
+
+  const { docPathPrefix } = getFirestoreBaseUrl();
+  const commitRes = await firestoreCommit([
+    {
+      update: {
+        name: `${docPathPrefix}/accountAuth/${newAuthProofId}`,
+        fields: {
+          uid: { stringValue: challenge.uid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: challenge.profileKey },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+  ]);
+
+  if (!commitRes.ok) {
+    const errBody = await commitRes.text().catch(() => '');
+    if (commitRes.status === 409 || /ALREADY_EXISTS/i.test(errBody)) {
+      return { ok: true };
+    }
+    console.error(
+      'Firestore account OTP password reset commit failed:',
       commitRes.status,
       errBody,
     );

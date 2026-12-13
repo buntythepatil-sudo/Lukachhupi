@@ -1460,7 +1460,7 @@ export default function App() {
   const handleCreateFirestoreAccount = async (
     username: string,
     password: string,
-    recoverySecret?: string,
+    recoveryEmail?: string,
   ) => {
     setAuthBusy(true);
     setSyncError(null);
@@ -1472,7 +1472,7 @@ export default function App() {
       const { account, profile } = await registerWithFirestoreAccount({
         username,
         password,
-        recoverySecret,
+        recoveryEmail,
         avatarId: profileRef.current.avatarId,
         initialProfile: profileRef.current,
       });

@@ -102,89 +102,25 @@ service cloud.firestore {
         );
     }
 
-    function isValidStarEntry(starsMap, levelKey) {
-      return !(levelKey in starsMap) ||
-        (starsMap[levelKey] is int &&
-          starsMap[levelKey] >= 1 &&
-          starsMap[levelKey] <= 3);
-    }
-
     function isValidLevelStarsMap(starsMap) {
       return starsMap is map &&
         starsMap.size() <= 30 &&
-        starsMap.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30']) &&
-        isValidStarEntry(starsMap, '1') &&
-        isValidStarEntry(starsMap, '2') &&
-        isValidStarEntry(starsMap, '3') &&
-        isValidStarEntry(starsMap, '4') &&
-        isValidStarEntry(starsMap, '5') &&
-        isValidStarEntry(starsMap, '6') &&
-        isValidStarEntry(starsMap, '7') &&
-        isValidStarEntry(starsMap, '8') &&
-        isValidStarEntry(starsMap, '9') &&
-        isValidStarEntry(starsMap, '10') &&
-        isValidStarEntry(starsMap, '11') &&
-        isValidStarEntry(starsMap, '12') &&
-        isValidStarEntry(starsMap, '13') &&
-        isValidStarEntry(starsMap, '14') &&
-        isValidStarEntry(starsMap, '15') &&
-        isValidStarEntry(starsMap, '16') &&
-        isValidStarEntry(starsMap, '17') &&
-        isValidStarEntry(starsMap, '18') &&
-        isValidStarEntry(starsMap, '19') &&
-        isValidStarEntry(starsMap, '20') &&
-        isValidStarEntry(starsMap, '21') &&
-        isValidStarEntry(starsMap, '22') &&
-        isValidStarEntry(starsMap, '23') &&
-        isValidStarEntry(starsMap, '24') &&
-        isValidStarEntry(starsMap, '25') &&
-        isValidStarEntry(starsMap, '26') &&
-        isValidStarEntry(starsMap, '27') &&
-        isValidStarEntry(starsMap, '28') &&
-        isValidStarEntry(starsMap, '29') &&
-        isValidStarEntry(starsMap, '30');
-    }
-
-    function isValidLevelEntry(levelsList, idx) {
-      return levelsList.size() <= idx ||
-        (levelsList[idx] is int &&
-          levelsList[idx] >= 1 &&
-          levelsList[idx] <= 30);
+        starsMap.keys().hasOnly([
+          '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+          '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+          '21', '22', '23', '24', '25', '26', '27', '28', '29', '30'
+        ]) &&
+        starsMap.values().hasOnly([1, 2, 3]);
     }
 
     function isValidCompletedLevelsList(levelsList) {
       return levelsList is list &&
         levelsList.size() <= 30 &&
-        isValidLevelEntry(levelsList, 0) &&
-        isValidLevelEntry(levelsList, 1) &&
-        isValidLevelEntry(levelsList, 2) &&
-        isValidLevelEntry(levelsList, 3) &&
-        isValidLevelEntry(levelsList, 4) &&
-        isValidLevelEntry(levelsList, 5) &&
-        isValidLevelEntry(levelsList, 6) &&
-        isValidLevelEntry(levelsList, 7) &&
-        isValidLevelEntry(levelsList, 8) &&
-        isValidLevelEntry(levelsList, 9) &&
-        isValidLevelEntry(levelsList, 10) &&
-        isValidLevelEntry(levelsList, 11) &&
-        isValidLevelEntry(levelsList, 12) &&
-        isValidLevelEntry(levelsList, 13) &&
-        isValidLevelEntry(levelsList, 14) &&
-        isValidLevelEntry(levelsList, 15) &&
-        isValidLevelEntry(levelsList, 16) &&
-        isValidLevelEntry(levelsList, 17) &&
-        isValidLevelEntry(levelsList, 18) &&
-        isValidLevelEntry(levelsList, 19) &&
-        isValidLevelEntry(levelsList, 20) &&
-        isValidLevelEntry(levelsList, 21) &&
-        isValidLevelEntry(levelsList, 22) &&
-        isValidLevelEntry(levelsList, 23) &&
-        isValidLevelEntry(levelsList, 24) &&
-        isValidLevelEntry(levelsList, 25) &&
-        isValidLevelEntry(levelsList, 26) &&
-        isValidLevelEntry(levelsList, 27) &&
-        isValidLevelEntry(levelsList, 28) &&
-        isValidLevelEntry(levelsList, 29);
+        levelsList.hasOnly([
+          1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+          11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+          21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+        ]);
     }
 
     function isValidPlayerProfile(data) {

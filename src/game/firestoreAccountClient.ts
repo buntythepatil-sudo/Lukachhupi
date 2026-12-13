@@ -153,6 +153,36 @@ async function deriveRecoveryProofIdWeb(
   return bytesToHex(new Uint8Array(bits));
 }
 
+async function deriveEmailRecoveryProofIdWeb(
+  usernameLower: string,
+  normalizedEmail: string,
+): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error(
+      'Secure browser cryptography requires HTTPS. Open the game over HTTPS to create or recover an account.',
+    );
+  }
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(normalizedEmail),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(`gully1995:email-recovery:v1:${usernameLower}`),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
 async function deriveLegacyScryptAuthProofIdWeb(
   usernameLower: string,
   password: string,
@@ -223,6 +253,33 @@ function validateRecoverySecret(raw: string): string {
     throw new Error('Recovery word or PIN must be between 4 and 64 characters.');
   }
   return normalized;
+}
+
+const RECOVERY_EMAIL_PATTERN =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+function validateRecoveryEmail(raw: string): string {
+  if (typeof raw !== 'string') {
+    throw new Error('Please enter a valid recovery email address.');
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (
+    normalized.length < 5 ||
+    normalized.length > 254 ||
+    /[\r\n\s]/.test(normalized) ||
+    !RECOVERY_EMAIL_PATTERN.test(normalized)
+  ) {
+    throw new Error('Please enter a valid recovery email address.');
+  }
+  return normalized;
+}
+
+function validateOtpCode(raw: string): string {
+  const cleaned = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^\d{6}$/.test(cleaned)) {
+    throw new Error('Enter the 6-digit numeric OTP.');
+  }
+  return cleaned;
 }
 
 function clampInt(raw: unknown, min: number, max: number): number {
@@ -364,6 +421,7 @@ function checkDirectResetRateLimit(): void {
 async function registerDirectFirestoreAccount(params: {
   username: string;
   password: string;
+  recoveryEmail?: string;
   recoverySecret?: string;
   avatarId: string;
   initialProfile: PlayerStatsProfile;
@@ -373,6 +431,10 @@ async function registerDirectFirestoreAccount(params: {
 }> {
   const { username, usernameLower } = normalizeHandle(params.username);
   const password = validatePassword(params.password);
+  const normalizedEmail =
+    params.recoveryEmail && params.recoveryEmail.trim().length > 0
+      ? validateRecoveryEmail(params.recoveryEmail)
+      : null;
   const normalizedRecovery =
     params.recoverySecret && params.recoverySecret.trim().length > 0
       ? validateRecoverySecret(params.recoverySecret)
@@ -392,6 +454,9 @@ async function registerDirectFirestoreAccount(params: {
   const uid = `fs_${randomHex(12)}`;
   const profileKey = randomHex(32);
   const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
+  const emailRecoveryProofId = normalizedEmail
+    ? await deriveEmailRecoveryProofIdWeb(usernameLower, normalizedEmail)
+    : null;
   const recoveryProofId = normalizedRecovery
     ? await deriveRecoveryProofIdWeb(usernameLower, normalizedRecovery)
     : null;
@@ -438,7 +503,18 @@ async function registerDirectFirestoreAccount(params: {
     profileKey,
     createdAt: serverTimestamp(),
   });
-  if (recoveryProofId && recoveryProofId !== authProofId) {
+  const addedProofs = new Set<string>([authProofId]);
+  if (emailRecoveryProofId && !addedProofs.has(emailRecoveryProofId)) {
+    addedProofs.add(emailRecoveryProofId);
+    batch.set(doc(db, 'accountAuth', emailRecoveryProofId), {
+      uid,
+      usernameLower,
+      profileKey,
+      createdAt: serverTimestamp(),
+    });
+  }
+  if (recoveryProofId && !addedProofs.has(recoveryProofId)) {
+    addedProofs.add(recoveryProofId);
     batch.set(doc(db, 'accountAuth', recoveryProofId), {
       uid,
       usernameLower,
@@ -677,6 +753,7 @@ async function resetDirectFirestoreAccountPassword(params: {
 export async function registerWithFirestoreAccount(params: {
   username: string;
   password: string;
+  recoveryEmail?: string;
   recoverySecret?: string;
   avatarId: string;
   initialProfile: PlayerStatsProfile;
@@ -687,6 +764,9 @@ export async function registerWithFirestoreAccount(params: {
   // Validate client-side first before any network call
   normalizeHandle(params.username);
   validatePassword(params.password);
+  if (params.recoveryEmail && params.recoveryEmail.trim().length > 0) {
+    validateRecoveryEmail(params.recoveryEmail);
+  }
   if (params.recoverySecret && params.recoverySecret.trim().length > 0) {
     validateRecoverySecret(params.recoverySecret);
   }
@@ -698,6 +778,7 @@ export async function registerWithFirestoreAccount(params: {
       body: JSON.stringify({
         username: params.username,
         password: params.password,
+        recoveryEmail: params.recoveryEmail,
         recoverySecret: params.recoverySecret,
         avatarId: params.avatarId,
       }),
@@ -773,6 +854,101 @@ export async function loginWithFirestoreAccount(params: {
       return loginDirectFirestoreAccount(params);
     }
     throw err;
+  }
+}
+
+export interface RequestPasswordResetOtpResult {
+  delivery: 'email' | 'dev_preview';
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+  message: string;
+  devPreviewOtp?: string;
+}
+
+export async function requestPasswordResetOtpClient(params: {
+  username: string;
+  recoveryEmail: string;
+}): Promise<RequestPasswordResetOtpResult> {
+  normalizeHandle(params.username);
+  validateRecoveryEmail(params.recoveryEmail);
+
+  const res = await fetch('/api/accounts/forgot-password/request-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: params.username,
+      recoveryEmail: params.recoveryEmail,
+    }),
+  });
+
+  if (isStaticHostMissingApi(res)) {
+    throw new Error(
+      'OTP password recovery requires the game server API to be running.',
+    );
+  }
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    delivery?: 'email' | 'dev_preview';
+    expiresInSeconds?: number;
+    cooldownSeconds?: number;
+    message?: string;
+    devPreviewOtp?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(
+      data.error || 'Could not send OTP right now. Please try again.',
+    );
+  }
+
+  return {
+    delivery: data.delivery === 'dev_preview' ? 'dev_preview' : 'email',
+    expiresInSeconds: data.expiresInSeconds ?? 600,
+    cooldownSeconds: data.cooldownSeconds ?? 60,
+    message:
+      data.message ||
+      'If your username and recovery email match an account, a 6-digit OTP has been sent.',
+    devPreviewOtp: data.devPreviewOtp,
+  };
+}
+
+export async function verifyOtpAndResetPasswordClient(params: {
+  username: string;
+  recoveryEmail: string;
+  otp: string;
+  newPassword: string;
+}): Promise<void> {
+  normalizeHandle(params.username);
+  validateRecoveryEmail(params.recoveryEmail);
+  validateOtpCode(params.otp);
+  validatePassword(params.newPassword);
+
+  const res = await fetch('/api/accounts/forgot-password/verify-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: params.username,
+      recoveryEmail: params.recoveryEmail,
+      otp: params.otp,
+      newPassword: params.newPassword,
+    }),
+  });
+
+  if (isStaticHostMissingApi(res)) {
+    throw new Error(
+      'OTP password recovery requires the game server API to be running.',
+    );
+  }
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(
+      data.error || 'Invalid or expired OTP. Please check the code and try again.',
+    );
   }
 }
 

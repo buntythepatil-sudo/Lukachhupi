@@ -45,10 +45,13 @@ import {
   normalizeAccountUsername,
   recordVerifiedMatchOutcomeToFirestoreAccount,
   registerFirestoreAccount,
+  requestPasswordResetOtp,
   resetFirestoreAccountPassword,
   saveFirestoreAccountProfile,
+  validateAccountRecoveryEmail,
   validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
+  verifyOtpAndResetFirestorePassword,
   type VerifiedFirestoreAccountSession,
 } from './src/server/firestoreAccountService.ts';
 import {
@@ -2932,6 +2935,7 @@ async function startServer(): Promise<void> {
       const result = await registerFirestoreAccount({
         username: body.username,
         password: body.password,
+        recoveryEmail: body.recoveryEmail,
         recoverySecret: body.recoverySecret,
         avatarId: body.avatarId,
         initialProfile:
@@ -2999,6 +3003,114 @@ async function startServer(): Promise<void> {
       console.error('Firestore account login error:', err);
       res.status(500).json({
         error: 'Could not sign in right now. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/accounts/forgot-password/request-otp', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`otp_req:${ip}`, 6, 15 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many OTP requests. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const normalized = normalizeAccountUsername(body.username);
+    if (
+      normalized &&
+      !checkAuthRateLimit(`otp_req_u:${normalized.usernameLower}`, 4, 15 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Too many OTP requests for this account. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+    const normalizedEmail = validateAccountRecoveryEmail(body.recoveryEmail);
+    if (
+      normalizedEmail &&
+      !checkAuthRateLimit(`otp_req_e:${normalizedEmail}`, 4, 15 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Too many OTP requests for this email. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    try {
+      const result = await requestPasswordResetOtp({
+        username: body.username,
+        recoveryEmail: body.recoveryEmail,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({
+          error: result.error,
+          retryAfterSeconds: result.retryAfterSeconds,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        delivery: result.delivery,
+        expiresInSeconds: result.expiresInSeconds,
+        cooldownSeconds: result.cooldownSeconds,
+        message: result.message,
+        ...(result.devPreviewOtp ? { devPreviewOtp: result.devPreviewOtp } : {}),
+      });
+    } catch (err) {
+      console.error('Firestore account OTP request error:', err);
+      res.status(500).json({
+        error: 'Could not send OTP right now. Please try again.',
+      });
+    }
+  });
+
+  app.post('/api/accounts/forgot-password/verify-otp', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    if (!checkAuthRateLimit(`otp_ver:${ip}`, 10, 15 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many OTP verification attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const normalized = normalizeAccountUsername(body.username);
+    if (
+      normalized &&
+      !checkAuthRateLimit(`otp_ver_u:${normalized.usernameLower}`, 6, 15 * 60_000)
+    ) {
+      res.status(429).json({
+        error: 'Too many OTP verification attempts for this account. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
+    try {
+      const result = await verifyOtpAndResetFirestorePassword({
+        username: body.username,
+        recoveryEmail: body.recoveryEmail,
+        otp: body.otp,
+        newPassword: body.newPassword,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Firestore account OTP verification error:', err);
+      res.status(500).json({
+        error: 'Could not verify OTP right now. Please try again.',
       });
     }
   });
