@@ -22,6 +22,7 @@ import {
   Copy,
   Crown,
   Droplets,
+  ExternalLink,
   Eye,
   EyeOff,
   Flag,
@@ -101,6 +102,12 @@ import {
   signInWithGoogleResilient,
 } from './firebase';
 import { createDefaultAudioSettings } from './game/audioEngine';
+import {
+  buildRoomInviteUrl,
+  getShareableAppBaseUrl,
+  isAiStudioSharedPreviewHost,
+  isPrivateAiStudioDevHost,
+} from './game/inviteUrl';
 import {
   CAMERA_MAX_SENSITIVITY,
   CAMERA_MAX_ZOOM,
@@ -2242,7 +2249,7 @@ export default function App() {
     const text =
       mode === 'code'
         ? onlineRoom.code
-        : `${window.location.origin}${window.location.pathname}?room=${onlineRoom.code}`;
+        : buildRoomInviteUrl(onlineRoom.code);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -5040,6 +5047,28 @@ export default function App() {
                     </div>
                   )}
 
+                  {isPrivateAiStudioDevHost() && getShareableAppBaseUrl() && (
+                    <div className="rounded-xl border border-amber-300/35 bg-amber-950/45 p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] sm:text-xs font-bold text-amber-100">
+                          Host from the Shared App to invite friends
+                        </div>
+                        <p className="mt-0.5 text-[10px] sm:text-[11px] text-amber-100/75 leading-snug">
+                          This developer preview is private (friends see Google 403) and uses a separate server. Open the Shared App to create a room your friends can join.
+                        </p>
+                      </div>
+                      <a
+                        href={getShareableAppBaseUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-3.5 py-1.5 text-xs font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-200"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Open Shared App</span>
+                      </a>
+                    </div>
+                  )}
+
                   {!isInOnlineRoom ? (
                     <>
                       {invitedRoomCode && (
@@ -5288,6 +5317,12 @@ export default function App() {
                             maxPlayers={MAX_ROOM_PLAYERS}
                           />
                         </div>
+
+                        {isAiStudioSharedPreviewHost() && (
+                          <p className="mt-1.5 text-[10px] text-amber-100/65 leading-snug">
+                            If a friend hits Google 403 on the link, enable link sharing via AI Studio&apos;s Share button (or deploy publicly).
+                          </p>
+                        )}
 
                         <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium">
                           {mpOffline ? (

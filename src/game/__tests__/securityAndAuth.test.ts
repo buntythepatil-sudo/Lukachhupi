@@ -35,6 +35,13 @@ import {
   createDefaultPrivacySettings,
   sanitizePrivacySettings,
 } from '../privacyService';
+import {
+  buildRoomInviteUrl,
+  isAiStudioSharedPreviewHost,
+  isPrivateAiStudioDevHost,
+  toShareableAppUrl,
+} from '../inviteUrl';
+import { buildWhatsAppInviteMessage } from '../../components/WhatsAppInviteButton';
 
 describe('Session Key Management & Auth Token Security', () => {
   const originalEnv = { ...process.env };
@@ -49,69 +56,72 @@ describe('Session Key Management & Auth Token Security', () => {
     resetCachedSessionKeyForTests();
   });
 
-  it('requires ACCOUNT_SESSION_SECRET (>= 32 chars, non-placeholder) in production and fails fast when missing, short, or placeholder', () => {
+  it('uses ACCOUNT_SESSION_SECRET when strong and falls back to a random 32-byte in-memory key when missing, short, or placeholder', () => {
     process.env.NODE_ENV = 'production';
     delete process.env.ACCOUNT_SESSION_SECRET;
-    expect(() => validateSessionKeyConfiguration()).toThrow(
-      /ACCOUNT_SESSION_SECRET/i,
-    );
+    expect(() => validateSessionKeyConfiguration()).not.toThrow();
+    const fallbackA = resolveSessionEncryptionKey();
+    expect(fallbackA.length).toBe(32);
 
+    // Resetting cache generates a fresh random in-memory key (never hardcoded or written to disk)
+    resetCachedSessionKeyForTests();
+    const fallbackB = resolveSessionEncryptionKey();
+    expect(fallbackB.length).toBe(32);
+    expect(fallbackB.equals(fallbackA)).toBe(false);
+
+    // Short or placeholder secrets are ignored in favor of a fresh random 32-byte key
     resetCachedSessionKeyForTests();
     process.env.ACCOUNT_SESSION_SECRET = 'too-short-secret';
-    expect(() => validateSessionKeyConfiguration()).toThrow(
-      /ACCOUNT_SESSION_SECRET/i,
-    );
+    const shortFallback = resolveSessionEncryptionKey();
+    expect(shortFallback.length).toBe(32);
+    const shortHash = crypto.createHash('sha256').update('too-short-secret', 'utf8').digest();
+    expect(shortFallback.equals(shortHash)).toBe(false);
 
     resetCachedSessionKeyForTests();
     process.env.ACCOUNT_SESSION_SECRET =
       'REPLACE_WITH_64_HEX_CHAR_RANDOM_SECRET';
-    expect(() => validateSessionKeyConfiguration()).toThrow(
-      /ACCOUNT_SESSION_SECRET/i,
-    );
+    const placeholderFallback = resolveSessionEncryptionKey();
+    expect(placeholderFallback.length).toBe(32);
+    const placeholderHash = crypto
+      .createHash('sha256')
+      .update('REPLACE_WITH_64_HEX_CHAR_RANDOM_SECRET', 'utf8')
+      .digest();
+    expect(placeholderFallback.equals(placeholderHash)).toBe(false);
 
+    // Valid strong secret (>= 32 chars, non-placeholder) is derived deterministically
     resetCachedSessionKeyForTests();
     process.env.ACCOUNT_SESSION_SECRET =
       'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
     expect(() => validateSessionKeyConfiguration()).not.toThrow();
-    const key = resolveSessionEncryptionKey();
-    expect(key.length).toBe(32);
+    const key1 = resolveSessionEncryptionKey();
+    resetCachedSessionKeyForTests();
+    const key2 = resolveSessionEncryptionKey();
+    expect(key1.length).toBe(32);
+    expect(key1.equals(key2)).toBe(true);
   });
 
-  it('aborts production server startup cleanly with a clear error when ACCOUNT_SESSION_SECRET is missing', () => {
+  it('starts cleanly in production mode even when ACCOUNT_SESSION_SECRET is unset', () => {
     const serverPath = path.resolve(process.cwd(), 'server.ts');
     const cleanEnv: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: 'production',
+      PORT: '3987',
     };
     delete cleanEnv.ACCOUNT_SESSION_SECRET;
 
     const result = spawnSync(
       process.execPath,
-      ['--import', 'tsx', serverPath],
+      [serverPath],
       {
         env: cleanEnv,
         encoding: 'utf8',
-        timeout: 15_000,
+        timeout: 2_500,
       },
     );
 
-    expect(result.status).not.toBe(0);
     const combinedOutput = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-    expect(combinedOutput).toMatch(/ACCOUNT_SESSION_SECRET/i);
-    expect(combinedOutput).toMatch(/Refusing to start/i);
-  });
-
-  it('persists a stable dev session key across simulated restarts when ACCOUNT_SESSION_SECRET is unset', () => {
-    process.env.NODE_ENV = 'development';
-    delete process.env.ACCOUNT_SESSION_SECRET;
-
-    const firstKey = resolveSessionEncryptionKey();
-    expect(firstKey.length).toBe(32);
-
-    // Simulate server restart by clearing the in-memory cache
-    resetCachedSessionKeyForTests();
-    const secondKey = resolveSessionEncryptionKey();
-    expect(secondKey.equals(firstKey)).toBe(true);
+    expect(combinedOutput).toMatch(/server listening on/i);
+    expect(combinedOutput).not.toMatch(/Failed to start server/i);
   });
 
   it('mints and verifies AES-256-GCM session tokens, stays compatible with existing fsa1 tokens, and rejects tampered tokens', () => {
@@ -455,5 +465,50 @@ describe('Friends, Room Invites & Privacy Helpers', () => {
     expect(sanitized.roomInvitePolicy).toBe('friends');
     expect(sanitized.appearOffline).toBe(true);
     expect(sanitized.hideProfileFromStrangers).toBe(true);
+  });
+
+  it('rewrites private ais-dev preview URLs to shareable ais-pre URLs and preserves custom domains', () => {
+    expect(
+      isPrivateAiStudioDevHost('ais-dev-abc123-635366119837.asia-southeast1.run.app'),
+    ).toBe(true);
+    expect(
+      isPrivateAiStudioDevHost('ais-pre-abc123-635366119837.asia-southeast1.run.app'),
+    ).toBe(false);
+    expect(
+      isAiStudioSharedPreviewHost('ais-pre-abc123-635366119837.asia-southeast1.run.app'),
+    ).toBe(true);
+
+    expect(
+      toShareableAppUrl(
+        'https://ais-dev-abc123-635366119837.asia-southeast1.run.app/',
+      ),
+    ).toBe('https://ais-pre-abc123-635366119837.asia-southeast1.run.app/');
+
+    expect(
+      buildRoomInviteUrl(
+        'k7m-9p2',
+        'https://ais-dev-abc123-635366119837.asia-southeast1.run.app/?old=1',
+      ),
+    ).toBe('https://ais-pre-abc123-635366119837.asia-southeast1.run.app/?room=K7M9P2');
+
+    // Custom deployed domains and localhost remain unchanged
+    expect(buildRoomInviteUrl('AB12CD', 'https://gullygame.example.com/')).toBe(
+      'https://gullygame.example.com/?room=AB12CD',
+    );
+    expect(buildRoomInviteUrl('AB12CD', 'http://localhost:3000/')).toBe(
+      'http://localhost:3000/?room=AB12CD',
+    );
+
+    const waMessage = buildWhatsAppInviteMessage({
+      roomCode: 'k7m9p2',
+      hostName: 'Raju',
+      mapName: 'Banyan Courtyard',
+      baseUrl: 'https://ais-dev-abc123-635366119837.asia-southeast1.run.app/',
+    });
+    expect(waMessage).toContain('Room Code: K7M9P2');
+    expect(waMessage).toContain(
+      'https://ais-pre-abc123-635366119837.asia-southeast1.run.app/?room=K7M9P2',
+    );
+    expect(waMessage).not.toContain('ais-dev-');
   });
 });

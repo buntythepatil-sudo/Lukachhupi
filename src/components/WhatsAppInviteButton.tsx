@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
 import { Check, Copy, Phone, X } from 'lucide-react';
+import {
+  buildRoomInviteUrl,
+  normalizeInviteRoomCode,
+} from '../game/inviteUrl';
 
 export interface WhatsAppInviteOptions {
   roomCode?: string | null;
@@ -26,19 +30,8 @@ export function sanitizeWhatsAppPhone(raw?: string | null): string {
  * map name, optional PIN guidance, and direct `?room=CODE` join link.
  */
 export function buildWhatsAppInviteMessage(options: WhatsAppInviteOptions): string {
-  const originAndPath =
-    options.baseUrl ??
-    (typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}`
-      : '');
-
-  const cleanCode = options.roomCode
-    ? options.roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
-    : '';
-
-  const inviteLink = cleanCode
-    ? `${originAndPath}?room=${cleanCode}`
-    : originAndPath;
+  const cleanCode = normalizeInviteRoomCode(options.roomCode);
+  const inviteLink = buildRoomInviteUrl(cleanCode, options.baseUrl);
 
   const cleanHost = options.hostName?.trim();
   const cleanPin = options.roomPin?.trim();

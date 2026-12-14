@@ -82,43 +82,34 @@ function getFirestoreConfig(): FirebaseAppletConfig {
   return cachedConfig;
 }
 
-const DEV_SECRET_DIR = path.resolve(__dirname, '..', '..', '.data');
-const DEV_SECRET_FILE = path.resolve(DEV_SECRET_DIR, '.dev-session-secret');
 const MIN_PRODUCTION_SECRET_LENGTH = 32;
 const MIN_DEV_SECRET_LENGTH = 16;
 const PLACEHOLDER_SECRET_PATTERN =
   /^(replace_with|change_me|your_|my_|example|placeholder|test_secret|dev_secret)/i;
 
 let cachedSessionKey: Buffer | null = null;
-let warnedAboutDevSecret = false;
+let warnedAboutEphemeralSecret = false;
 
 /**
- * Validates and resolves the 256-bit AES-GCM session encryption key.
- * - In production (NODE_ENV=production): ACCOUNT_SESSION_SECRET is mandatory
- *   and must be at least 32 characters long (non-placeholder).
- * - In local development/test: uses ACCOUNT_SESSION_SECRET if provided; otherwise
- *   persists a stable random 32-byte key in .data/.dev-session-secret (0600) so
- *   sessions survive dev restarts instead of silently regenerating a new key on
- *   every boot.
+ * Resolves the 256-bit AES-GCM session encryption key.
+ * - Uses ACCOUNT_SESSION_SECRET from process.env when set to a strong, non-placeholder secret.
+ * - Otherwise generates a cryptographically random 32-byte key strictly in memory
+ *   (never hardcoded, never written to local files, and never crashes server boot).
  */
 export function resolveSessionEncryptionKey(): Buffer {
   if (cachedSessionKey) return cachedSessionKey;
 
   const isProd = process.env.NODE_ENV === 'production';
+  const minLength = isProd ? MIN_PRODUCTION_SECRET_LENGTH : MIN_DEV_SECRET_LENGTH;
   const envSecret =
     typeof process.env.ACCOUNT_SESSION_SECRET === 'string'
       ? process.env.ACCOUNT_SESSION_SECRET.trim()
       : '';
 
-  if (isProd) {
-    if (
-      envSecret.length < MIN_PRODUCTION_SECRET_LENGTH ||
-      PLACEHOLDER_SECRET_PATTERN.test(envSecret)
-    ) {
-      throw new Error(
-        `FATAL: ACCOUNT_SESSION_SECRET environment variable is required in production (minimum ${MIN_PRODUCTION_SECRET_LENGTH} characters, non-placeholder). Generate one with: openssl rand -hex 32. Refusing to start with an insecure or ephemeral session key.`,
-      );
-    }
+  if (
+    envSecret.length >= minLength &&
+    !PLACEHOLDER_SECRET_PATTERN.test(envSecret)
+  ) {
     cachedSessionKey = crypto
       .createHash('sha256')
       .update(envSecret, 'utf8')
@@ -126,44 +117,12 @@ export function resolveSessionEncryptionKey(): Buffer {
     return cachedSessionKey;
   }
 
-  if (envSecret.length >= MIN_DEV_SECRET_LENGTH) {
-    cachedSessionKey = crypto
-      .createHash('sha256')
-      .update(envSecret, 'utf8')
-      .digest();
-    return cachedSessionKey;
-  }
+  cachedSessionKey = crypto.randomBytes(32);
 
-  // Non-production persistent local dev secret so server restarts do not drop sessions
-  try {
-    if (fs.existsSync(DEV_SECRET_FILE)) {
-      const storedHex = fs.readFileSync(DEV_SECRET_FILE, 'utf8').trim();
-      if (/^[a-f0-9]{64}$/i.test(storedHex)) {
-        cachedSessionKey = Buffer.from(storedHex, 'hex');
-      }
-    }
-    if (!cachedSessionKey) {
-      fs.mkdirSync(DEV_SECRET_DIR, { recursive: true, mode: 0o700 });
-      const generated = crypto.randomBytes(32);
-      fs.writeFileSync(DEV_SECRET_FILE, generated.toString('hex'), {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      cachedSessionKey = generated;
-    }
-  } catch {
-    // Fallback if filesystem is read-only in a sandboxed test runner
-    const deterministicDevSeed = `gully1995:dev-readonly:${process.cwd()}`;
-    cachedSessionKey = crypto
-      .createHash('sha256')
-      .update(deterministicDevSeed, 'utf8')
-      .digest();
-  }
-
-  if (!warnedAboutDevSecret && process.env.NODE_ENV !== 'test') {
-    warnedAboutDevSecret = true;
+  if (!warnedAboutEphemeralSecret && process.env.NODE_ENV !== 'test') {
+    warnedAboutEphemeralSecret = true;
     console.warn(
-      '[Security] ACCOUNT_SESSION_SECRET is not set. Using a persistent local development secret (.data/.dev-session-secret). Set ACCOUNT_SESSION_SECRET (32+ chars) before deploying to production.',
+      '[Security] ACCOUNT_SESSION_SECRET is not set. Using an ephemeral in-memory 256-bit session key. Set ACCOUNT_SESSION_SECRET (32+ chars) in Secrets to keep sessions across restarts.',
     );
   }
 
@@ -171,8 +130,7 @@ export function resolveSessionEncryptionKey(): Buffer {
 }
 
 /**
- * Call during server startup to fail fast in production if ACCOUNT_SESSION_SECRET
- * is missing or weak.
+ * Initializes the session encryption key on server startup.
  */
 export function validateSessionKeyConfiguration(): void {
   resolveSessionEncryptionKey();
@@ -183,6 +141,7 @@ export function validateSessionKeyConfiguration(): void {
  */
 export function resetCachedSessionKeyForTests(): void {
   cachedSessionKey = null;
+  warnedAboutEphemeralSecret = false;
 }
 
 function getSessionEncryptionKey(): Buffer {

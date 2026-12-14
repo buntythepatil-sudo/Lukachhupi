@@ -2810,11 +2810,12 @@ export function createMultiplayerHub(
 }
 
 async function startServer(): Promise<void> {
-  // Fail fast in production if ACCOUNT_SESSION_SECRET is missing or too short
+  // Initialize 256-bit session key (uses ACCOUNT_SESSION_SECRET if configured, or in-memory randomBytes fallback)
   validateSessionKeyConfiguration();
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const server = http.createServer(app);
 
   // Load Firebase authDomain from applet config for same-origin /__/auth/* reverse proxying

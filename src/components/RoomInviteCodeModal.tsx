@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  ExternalLink,
   Link2,
   Lock,
   Share2,
@@ -11,6 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import type { FriendRecord } from '../game/friendsService';
+import {
+  buildRoomInviteUrl,
+  getShareableAppBaseUrl,
+  isAiStudioSharedPreviewHost,
+  isPrivateAiStudioDevHost,
+} from '../game/inviteUrl';
 import {
   buildWhatsAppInviteMessage,
   WhatsAppRoomInvitePanel,
@@ -103,10 +110,11 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
     }, 1800);
   };
 
-  const buildJoinLink = (code: string): string => {
-    if (typeof window === 'undefined') return `?room=${code}`;
-    return `${window.location.origin}${window.location.pathname}?room=${code}`;
-  };
+  const onPrivateDevHost = isPrivateAiStudioDevHost();
+  const onSharedPreviewHost = isAiStudioSharedPreviewHost();
+  const sharedAppUrl = getShareableAppBaseUrl();
+
+  const buildJoinLink = (code: string): string => buildRoomInviteUrl(code);
 
   const handleCopyCode = () => {
     if (!roomCode) return;
@@ -231,6 +239,26 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
           </div>
         )}
 
+        {onPrivateDevHost && sharedAppUrl && (
+          <div className="mt-3 rounded-xl border border-amber-300/35 bg-amber-950/45 p-3 space-y-2">
+            <p className="text-xs font-semibold text-amber-100 leading-snug">
+              Private preview link detected
+            </p>
+            <p className="text-xs text-amber-100/75 leading-relaxed">
+              Friends get a Google 403 error on this developer preview, and rooms hosted here are separate from the Shared App. Open the Shared App to host so friends can join your code.
+            </p>
+            <a
+              href={sharedAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-4 py-2 text-xs font-bold text-[#1d140e] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-amber-200"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Open Shared App</span>
+            </a>
+          </div>
+        )}
+
         {roomCode ? (
           <div className="mt-4 space-y-4">
             {/* Code Display */}
@@ -333,6 +361,12 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
               playerCount={playerCount}
               maxPlayers={maxPlayers}
             />
+
+            {onSharedPreviewHost && (
+              <p className="text-[11px] text-amber-100/65 leading-relaxed">
+                If your friend sees a Google 403 page, enable link access via AI Studio&apos;s Share button (or deploy publicly) so their account can open the link.
+              </p>
+            )}
 
             {/* Direct In-App Friend List Invites */}
             {friends.length > 0 && onInviteFriend && (
