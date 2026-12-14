@@ -2013,9 +2013,14 @@ export class ChhupanChhupaiEngine {
   ): void {
     if (!this.textures) return;
     this.audio.unlock();
+    this.cancelPendingWorldLoad();
 
     if (this.loadedWorldLevelId !== room.levelId) {
       this.loadLevelWorld(room.levelId);
+    } else {
+      this.currentLevelId = room.levelId;
+      this.activeLevelConfig = getLevelConfig(room.levelId);
+      this.audio.setActiveLevel(room.levelId);
     }
 
     this.exploreMode = false;
