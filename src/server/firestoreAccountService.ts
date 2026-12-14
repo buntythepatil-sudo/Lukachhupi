@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -1199,6 +1200,48 @@ function resolveConfiguredResendApiKey(): string | null {
   return raw;
 }
 
+interface ConfiguredSmtpSettings {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+}
+
+function resolveConfiguredSmtpSettings(): ConfiguredSmtpSettings | null {
+  const host = process.env.SMTP_HOST?.trim() || '';
+  const user = process.env.SMTP_USER?.trim() || '';
+  const pass = process.env.SMTP_PASS?.trim() || '';
+  if (!host || !user || !pass) return null;
+  if (
+    /^(REPLACE_|YOUR_|MY_)/i.test(host) ||
+    /^(REPLACE_|YOUR_|MY_)/i.test(user) ||
+    /^(REPLACE_|YOUR_|MY_)/i.test(pass)
+  ) {
+    return null;
+  }
+  if (!/^[a-zA-Z0-9.-]{3,253}$/.test(host)) return null;
+  const lowerHost = host.toLowerCase();
+  if (
+    lowerHost === 'localhost' ||
+    lowerHost === '127.0.0.1' ||
+    lowerHost === '::1' ||
+    lowerHost === '169.254.169.254'
+  ) {
+    return null;
+  }
+  const rawPort = Number.parseInt(process.env.SMTP_PORT?.trim() || '465', 10);
+  const port = Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 465;
+  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secure =
+    secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
+  return { host, port, secure, user, pass };
+}
+
+export function isOtpEmailDeliveryConfigured(): boolean {
+  return Boolean(resolveConfiguredResendApiKey() || resolveConfiguredSmtpSettings());
+}
+
 function escapeHtmlText(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -1213,73 +1256,114 @@ async function sendPasswordResetOtpEmail(params: {
   username: string;
   otp: string;
 }): Promise<
-  | { ok: true; channel: 'email' | 'dev_preview' }
+  | { ok: true; channel: 'email' }
   | { ok: false; status: number; error: string }
 > {
   const resendApiKey = resolveConfiguredResendApiKey();
-  const isProd = process.env.NODE_ENV === 'production';
+  const smtp = resolveConfiguredSmtpSettings();
 
-  if (!resendApiKey) {
-    if (isProd) {
-      return {
-        ok: false,
-        status: 503,
-        error:
-          'OTP email delivery is not configured on the server yet. Set RESEND_API_KEY in server environment secrets.',
-      };
-    }
-    return { ok: true, channel: 'dev_preview' };
+  if (!resendApiKey && !smtp) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Email OTP delivery is not configured yet. Add RESEND_API_KEY (or SMTP_HOST, SMTP_USER, and SMTP_PASS) in Settings → Secrets to receive OTP emails in your inbox.',
+    };
   }
 
-  const fromAddress =
-    process.env.OTP_FROM_EMAIL?.trim() ||
-    'Gully Chhupan Chhupai 1995 <onboarding@resend.dev>';
   const safeUsername = escapeHtmlText(params.username);
   const safeOtp = escapeHtmlText(params.otp);
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [params.toEmail],
-        subject: 'Your Password Reset OTP — Gully Chhupan Chhupai 1995',
-        text: `Hi @${params.username},\n\nYour 6-digit password reset OTP is: ${params.otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, you can safely ignore this email.`,
-        html: `<div style="font-family:sans-serif;max-width:460px;margin:0 auto;padding:20px;background:#1a110b;color:#fef3c7;border-radius:12px;">
+  const subject = 'Your Password Reset OTP — Gully Chhupan Chhupai 1995';
+  const textBody = `Hi @${params.username},\n\nYour 6-digit password reset OTP is: ${params.otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, you can safely ignore this email.`;
+  const htmlBody = `<div style="font-family:sans-serif;max-width:460px;margin:0 auto;padding:20px;background:#1a110b;color:#fef3c7;border-radius:12px;">
           <h2 style="margin:0 0 12px;color:#fbbf24;">Password Reset OTP</h2>
           <p style="margin:0 0 12px;font-size:14px;">Hi <strong>@${safeUsername}</strong>, use the one-time code below to reset your password:</p>
           <div style="font-size:28px;font-weight:700;letter-spacing:6px;text-align:center;padding:14px;background:#0f0906;border:1px solid #f59e0b;border-radius:8px;color:#fde68a;margin:16px 0;">${safeOtp}</div>
           <p style="margin:0;font-size:12px;color:#d6c7b2;">This code expires in 10 minutes and can only be used once. If you did not request this, you can safely ignore this email.</p>
-        </div>`,
-      }),
-    });
+        </div>`;
 
-    if (!res.ok) {
-      console.error('OTP email delivery failed with status:', res.status);
+  if (resendApiKey) {
+    const fromAddress =
+      process.env.OTP_FROM_EMAIL?.trim() ||
+      'Gully Chhupan Chhupai 1995 <onboarding@resend.dev>';
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [params.toEmail],
+          subject,
+          text: textBody,
+          html: htmlBody,
+        }),
+      });
+
+      if (!res.ok) {
+        console.error('OTP email delivery (Resend) failed with status:', res.status);
+        return {
+          ok: false,
+          status: 502,
+          error: 'Could not send OTP email right now. Please try again in a moment.',
+        };
+      }
+      return { ok: true, channel: 'email' };
+    } catch (err) {
+      console.error('OTP email delivery (Resend) network error:', err);
       return {
         ok: false,
         status: 502,
-        error: 'Could not send OTP email right now. Please try again in a moment.',
+        error: 'Could not reach the email service right now. Please try again.',
       };
+    } finally {
+      clearTimeout(timeout);
     }
+  }
+
+  // SMTP delivery (e.g. Gmail App Password, Outlook, Brevo, SendGrid SMTP)
+  const smtpConfig = smtp!;
+  const fromAddress =
+    process.env.OTP_FROM_EMAIL?.trim() ||
+    `Gully Chhupan Chhupai 1995 <${smtpConfig.user}>`;
+  const transporter = nodemailer.createTransport({
+    host: smtpConfig.host,
+    port: smtpConfig.port,
+    secure: smtpConfig.secure,
+    auth: {
+      user: smtpConfig.user,
+      pass: smtpConfig.pass,
+    },
+    connectionTimeout: 8_000,
+    greetingTimeout: 8_000,
+    socketTimeout: 10_000,
+  });
+
+  try {
+    await transporter.sendMail({
+      from: fromAddress,
+      to: params.toEmail,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
     return { ok: true, channel: 'email' };
   } catch (err) {
-    console.error('OTP email delivery network error:', err);
+    console.error('OTP email delivery (SMTP) failed:', err);
     return {
       ok: false,
       status: 502,
-      error: 'Could not reach the email service right now. Please try again.',
+      error: 'Could not send OTP email right now. Check SMTP credentials and try again.',
     };
   } finally {
-    clearTimeout(timeout);
+    transporter.close();
   }
 }
 
@@ -1289,11 +1373,10 @@ export async function requestPasswordResetOtp(params: {
 }): Promise<
   | {
       ok: true;
-      delivery: 'email' | 'dev_preview';
+      delivery: 'email';
       expiresInSeconds: number;
       cooldownSeconds: number;
       message: string;
-      devPreviewOtp?: string;
     }
   | { ok: false; status: number; error: string; retryAfterSeconds?: number }
 > {
@@ -1315,6 +1398,16 @@ export async function requestPasswordResetOtp(params: {
     };
   }
 
+  // Fail closed before account lookup so missing email config never leaks account existence
+  if (!isOtpEmailDeliveryConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Email OTP delivery is not configured yet. Add RESEND_API_KEY (or SMTP_HOST, SMTP_USER, and SMTP_PASS) in Settings → Secrets to receive OTP emails in your inbox.',
+    };
+  }
+
   const now = Date.now();
   pruneExpiredOtpChallenges(now);
 
@@ -1332,7 +1425,7 @@ export async function requestPasswordResetOtp(params: {
   }
 
   const genericSentMessage =
-    'If your username and recovery email match an account, a 6-digit OTP has been sent.';
+    'If your username and recovery email match an account, a 6-digit OTP has been sent to your email inbox.';
 
   const emailRecoveryProofId = deriveEmailRecoveryProofId(
     normalized.usernameLower,
@@ -1405,18 +1498,6 @@ export async function requestPasswordResetOtp(params: {
     expiresAt: now + OTP_TTL_MS,
     attempts: 0,
   });
-
-  if (deliveryResult.channel === 'dev_preview') {
-    return {
-      ok: true,
-      delivery: 'dev_preview',
-      expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
-      cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
-      message:
-        'Preview mode (RESEND_API_KEY not set): use the 6-digit test OTP below to verify your reset.',
-      devPreviewOtp: otp,
-    };
-  }
 
   return {
     ok: true,

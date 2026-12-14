@@ -9,8 +9,10 @@ import {
   deriveEmailRecoveryProofId,
   deriveRecoveryProofId,
   hashPasswordResetOtp,
+  isOtpEmailDeliveryConfigured,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
+  requestPasswordResetOtp,
   resetCachedSessionKeyForTests,
   resetFirestoreAccountPassword,
   resolveSessionEncryptionKey,
@@ -305,6 +307,41 @@ describe('Session Key Management & Auth Token Security', () => {
       expect(noChallengeRes.status).toBe(401);
       expect(noChallengeRes.error).toMatch(/Invalid or expired OTP/i);
     }
+  });
+
+  it('fails closed with 503 and never exposes OTPs when no email provider is configured, and rejects loopback SMTP hosts', async () => {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_PORT;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+    process.env.NODE_ENV = 'development';
+
+    expect(isOtpEmailDeliveryConfigured()).toBe(false);
+
+    const res = await requestPasswordResetOtp({
+      username: 'raju_95',
+      recoveryEmail: 'player@example.com',
+    });
+    expect(res.ok).toBe(false);
+    expect('devPreviewOtp' in res).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(503);
+      expect(res.error).toMatch(/Email OTP delivery is not configured/i);
+    }
+
+    // Loopback/metadata SMTP hosts must be rejected
+    process.env.SMTP_HOST = '127.0.0.1';
+    process.env.SMTP_USER = 'sender@example.com';
+    process.env.SMTP_PASS = 'app-password-value';
+    expect(isOtpEmailDeliveryConfigured()).toBe(false);
+
+    process.env.SMTP_HOST = '169.254.169.254';
+    expect(isOtpEmailDeliveryConfigured()).toBe(false);
+
+    // Valid SMTP host is accepted
+    process.env.SMTP_HOST = 'smtp.gmail.com';
+    expect(isOtpEmailDeliveryConfigured()).toBe(true);
   });
 });
 

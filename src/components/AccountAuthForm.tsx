@@ -57,7 +57,6 @@ export function AccountAuthForm({
   const [resetBusy, setResetBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
-  const [devPreviewOtp, setDevPreviewOtp] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -79,7 +78,6 @@ export function AccountAuthForm({
     setRecoveryEmail('');
     setOtpCode('');
     setOtpNotice(null);
-    setDevPreviewOtp(null);
     setResendCooldown(0);
     setLocalError(null);
     setSuccessMessage(null);
@@ -115,7 +113,6 @@ export function AccountAuthForm({
       setPassword('');
       setConfirmPassword('');
       setOtpNotice(result.message);
-      setDevPreviewOtp(result.devPreviewOtp ?? null);
       setResendCooldown(result.cooldownSeconds);
     } catch (err) {
       setLocalError(
@@ -182,7 +179,6 @@ export function AccountAuthForm({
         setPassword('');
         setConfirmPassword('');
         setOtpNotice(null);
-        setDevPreviewOtp(null);
         setResendCooldown(0);
         setSuccessMessage(
           'Password reset successful! Sign in with your new password.',
@@ -397,16 +393,8 @@ export function AccountAuthForm({
         {mode === 'forgot' && otpStep === 'verify' && (
           <>
             {otpNotice && (
-              <div className="rounded-lg border border-amber-300/30 bg-amber-950/50 px-2.5 py-1.5 text-[10.5px] text-amber-100 leading-snug space-y-1">
-                <div>{otpNotice}</div>
-                {devPreviewOtp && (
-                  <div className="flex items-center justify-between gap-2 rounded bg-[#0f0906] border border-amber-400/40 px-2 py-1">
-                    <span className="text-[10px] text-amber-200/80">Your 6-Digit OTP:</span>
-                    <span className="font-mono text-sm font-bold tracking-[0.25em] text-amber-300 select-text">
-                      {devPreviewOtp}
-                    </span>
-                  </div>
-                )}
+              <div className="rounded-lg border border-amber-300/30 bg-amber-950/50 px-2.5 py-1.5 text-[10.5px] text-amber-100 leading-snug">
+                {otpNotice}
               </div>
             )}
 

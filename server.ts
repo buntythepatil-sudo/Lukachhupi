@@ -3088,7 +3088,6 @@ async function startServer(): Promise<void> {
         expiresInSeconds: result.expiresInSeconds,
         cooldownSeconds: result.cooldownSeconds,
         message: result.message,
-        ...(result.devPreviewOtp ? { devPreviewOtp: result.devPreviewOtp } : {}),
       });
     } catch (err) {
       console.error('Firestore account OTP request error:', err);
