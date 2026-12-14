@@ -401,7 +401,7 @@ export function AccountAuthForm({
                 <div>{otpNotice}</div>
                 {devPreviewOtp && (
                   <div className="flex items-center justify-between gap-2 rounded bg-[#0f0906] border border-amber-400/40 px-2 py-1">
-                    <span className="text-[10px] text-amber-200/80">Preview Test OTP:</span>
+                    <span className="text-[10px] text-amber-200/80">Your 6-Digit OTP:</span>
                     <span className="font-mono text-sm font-bold tracking-[0.25em] text-amber-300 select-text">
                       {devPreviewOtp}
                     </span>

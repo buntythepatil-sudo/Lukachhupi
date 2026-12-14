@@ -45,9 +45,26 @@ const PBKDF2_ITERATIONS = 210_000;
 
 const LAST_HANDLE_STORAGE_KEY = 'gully1995_last_firestore_handle';
 
-// Active session credentials stay strictly in JS memory (never localStorage or sessionStorage)
+interface DirectOtpChallenge {
+  uid: string;
+  usernameLower: string;
+  profileKey: string;
+  emailNormalized: string;
+  nonce: string;
+  otpDigest: string;
+  issuedAt: number;
+  expiresAt: number;
+  attempts: number;
+}
+
+const DIRECT_OTP_TTL_MS = 10 * 60_000;
+const DIRECT_OTP_RESEND_COOLDOWN_MS = 60_000;
+const DIRECT_OTP_MAX_ATTEMPTS = 5;
+
+// Active session credentials & OTP challenges stay strictly in JS memory (never localStorage or sessionStorage)
 let inMemoryAccountToken: string | null = null;
 let inMemoryDirectSession: DirectFirestoreAccountSession | null = null;
+const inMemoryDirectOtpChallenges = new Map<string, DirectOtpChallenge>();
 
 // Client-side rate-limit tracking for direct static-host fallback
 const directLoginTimestamps: number[] = [];
@@ -60,6 +77,7 @@ export function getFirestoreAccountToken(): string | null {
 export function clearFirestoreAccountToken(): void {
   inMemoryAccountToken = null;
   inMemoryDirectSession = null;
+  inMemoryDirectOtpChallenges.clear();
 }
 
 export function getRememberedFirestoreHandle(): string {
@@ -91,6 +109,54 @@ function randomHex(byteLength: number): string {
   const buf = new Uint8Array(byteLength);
   crypto.getRandomValues(buf);
   return bytesToHex(buf);
+}
+
+function generateSecureSixDigitOtpWeb(): string {
+  const range = 900_000;
+  const maxUnbiased = Math.floor(0x1_0000_0000 / range) * range;
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < maxUnbiased) {
+      return String(100_000 + (buf[0] % range));
+    }
+  }
+}
+
+async function hashDirectOtpWeb(
+  nonce: string,
+  usernameLower: string,
+  normalizedEmail: string,
+  otp: string,
+): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error(
+      'Secure browser cryptography requires HTTPS. Open the game over HTTPS to recover your account.',
+    );
+  }
+  const encoder = new TextEncoder();
+  const payload = encoder.encode(
+    `gully1995:direct-otp:v1:${nonce}:${usernameLower}:${normalizedEmail}:${otp}`,
+  );
+  const digest = await crypto.subtle.digest('SHA-256', payload);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function constantTimeHexEqualWeb(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function pruneExpiredDirectOtpChallenges(now: number): void {
+  for (const [handle, challenge] of inMemoryDirectOtpChallenges.entries()) {
+    if (challenge.expiresAt <= now) {
+      inMemoryDirectOtpChallenges.delete(handle);
+    }
+  }
 }
 
 async function deriveAuthProofIdWeb(
@@ -865,6 +931,187 @@ export interface RequestPasswordResetOtpResult {
   devPreviewOtp?: string;
 }
 
+async function requestDirectPasswordResetOtp(params: {
+  username: string;
+  recoveryEmail: string;
+}): Promise<RequestPasswordResetOtpResult> {
+  checkDirectResetRateLimit();
+  const { usernameLower } = normalizeHandle(params.username);
+  const normalizedEmail = validateRecoveryEmail(params.recoveryEmail);
+
+  const now = Date.now();
+  pruneExpiredDirectOtpChallenges(now);
+
+  const existing = inMemoryDirectOtpChallenges.get(usernameLower);
+  if (existing && now - existing.issuedAt < DIRECT_OTP_RESEND_COOLDOWN_MS) {
+    const retryAfterSeconds = Math.ceil(
+      (DIRECT_OTP_RESEND_COOLDOWN_MS - (now - existing.issuedAt)) / 1000,
+    );
+    throw new Error(
+      `Please wait ${retryAfterSeconds}s before requesting another OTP.`,
+    );
+  }
+
+  const genericSentMessage =
+    'If your username and recovery email match an account, a 6-digit OTP has been sent.';
+  const genericResponse: RequestPasswordResetOtpResult = {
+    delivery: 'email',
+    expiresInSeconds: Math.floor(DIRECT_OTP_TTL_MS / 1000),
+    cooldownSeconds: Math.floor(DIRECT_OTP_RESEND_COOLDOWN_MS / 1000),
+    message: genericSentMessage,
+  };
+
+  const emailRecoveryProofId = await deriveEmailRecoveryProofIdWeb(
+    usernameLower,
+    normalizedEmail,
+  );
+  const fetchLive = async (collectionName: string, docId: string) => {
+    const ref = doc(db, collectionName, docId);
+    return getDocFromServer(ref).catch(() => getDoc(ref));
+  };
+
+  const [recoverySnap, handleSnap] = await Promise.all([
+    fetchLive('accountAuth', emailRecoveryProofId),
+    fetchLive('accountHandles', usernameLower),
+  ]);
+
+  if (!recoverySnap.exists() || !handleSnap.exists()) {
+    return genericResponse;
+  }
+
+  const recoveryData = recoverySnap.data();
+  const handleData = handleSnap.data();
+  const recoveryUid = typeof recoveryData.uid === 'string' ? recoveryData.uid : '';
+  const recoveryHandle =
+    typeof recoveryData.usernameLower === 'string'
+      ? recoveryData.usernameLower
+      : '';
+  const profileKey =
+    typeof recoveryData.profileKey === 'string' ? recoveryData.profileKey : '';
+  const handleUid = typeof handleData.uid === 'string' ? handleData.uid : '';
+
+  if (
+    !UID_PATTERN.test(recoveryUid) ||
+    !HEX64_PATTERN.test(profileKey) ||
+    recoveryHandle !== usernameLower ||
+    recoveryUid !== handleUid
+  ) {
+    return genericResponse;
+  }
+
+  const profileSnap = await fetchLive('accountProfiles', profileKey);
+  if (!profileSnap.exists()) {
+    return genericResponse;
+  }
+
+  const otp = generateSecureSixDigitOtpWeb();
+  const nonce = randomHex(16);
+  const otpDigest = await hashDirectOtpWeb(
+    nonce,
+    usernameLower,
+    normalizedEmail,
+    otp,
+  );
+
+  inMemoryDirectOtpChallenges.set(usernameLower, {
+    uid: recoveryUid,
+    usernameLower,
+    profileKey,
+    emailNormalized: normalizedEmail,
+    nonce,
+    otpDigest,
+    issuedAt: now,
+    expiresAt: now + DIRECT_OTP_TTL_MS,
+    attempts: 0,
+  });
+
+  return {
+    delivery: 'dev_preview',
+    expiresInSeconds: Math.floor(DIRECT_OTP_TTL_MS / 1000),
+    cooldownSeconds: Math.floor(DIRECT_OTP_RESEND_COOLDOWN_MS / 1000),
+    message:
+      'Recovery email verified. Enter the 6-digit OTP below to reset your password (expires in 10 minutes).',
+    devPreviewOtp: otp,
+  };
+}
+
+async function verifyDirectOtpAndResetPassword(params: {
+  username: string;
+  recoveryEmail: string;
+  otp: string;
+  newPassword: string;
+}): Promise<void> {
+  const { usernameLower } = normalizeHandle(params.username);
+  const normalizedEmail = validateRecoveryEmail(params.recoveryEmail);
+  const otp = validateOtpCode(params.otp);
+  const newPassword = validatePassword(params.newPassword);
+
+  const invalidOtpError =
+    'Invalid or expired OTP. Please check the 6-digit code or request a new OTP.';
+
+  const now = Date.now();
+  pruneExpiredDirectOtpChallenges(now);
+
+  const challenge = inMemoryDirectOtpChallenges.get(usernameLower);
+  if (!challenge || challenge.expiresAt <= now) {
+    inMemoryDirectOtpChallenges.delete(usernameLower);
+    throw new Error(invalidOtpError);
+  }
+
+  if (challenge.attempts >= DIRECT_OTP_MAX_ATTEMPTS) {
+    inMemoryDirectOtpChallenges.delete(usernameLower);
+    throw new Error('Too many invalid OTP attempts. Please request a new OTP.');
+  }
+
+  const expectedDigest = await hashDirectOtpWeb(
+    challenge.nonce,
+    usernameLower,
+    normalizedEmail,
+    otp,
+  );
+  const emailMatches = challenge.emailNormalized === normalizedEmail;
+  const otpMatches = constantTimeHexEqualWeb(expectedDigest, challenge.otpDigest);
+
+  if (!emailMatches || !otpMatches) {
+    challenge.attempts += 1;
+    if (challenge.attempts >= DIRECT_OTP_MAX_ATTEMPTS) {
+      inMemoryDirectOtpChallenges.delete(usernameLower);
+      throw new Error('Too many invalid OTP attempts. Please request a new OTP.');
+    }
+    throw new Error(invalidOtpError);
+  }
+
+  // Strictly single-use: consume OTP before committing new password proof
+  inMemoryDirectOtpChallenges.delete(usernameLower);
+
+  const newAuthProofId = await deriveAuthProofIdWeb(usernameLower, newPassword);
+  const fetchLive = async (collectionName: string, docId: string) => {
+    const ref = doc(db, collectionName, docId);
+    return getDocFromServer(ref).catch(() => getDoc(ref));
+  };
+
+  const existingNewAuthSnap = await fetchLive('accountAuth', newAuthProofId);
+  if (existingNewAuthSnap.exists()) {
+    const existingData = existingNewAuthSnap.data();
+    if (
+      existingData.uid === challenge.uid &&
+      existingData.profileKey === challenge.profileKey
+    ) {
+      return;
+    }
+    throw new Error('Please choose a different new password and try again.');
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'accountAuth', newAuthProofId), {
+    uid: challenge.uid,
+    usernameLower,
+    profileKey: challenge.profileKey,
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function requestPasswordResetOtpClient(params: {
   username: string;
   recoveryEmail: string;
@@ -872,45 +1119,50 @@ export async function requestPasswordResetOtpClient(params: {
   normalizeHandle(params.username);
   validateRecoveryEmail(params.recoveryEmail);
 
-  const res = await fetch('/api/accounts/forgot-password/request-otp', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: params.username,
-      recoveryEmail: params.recoveryEmail,
-    }),
-  });
+  try {
+    const res = await fetch('/api/accounts/forgot-password/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: params.username,
+        recoveryEmail: params.recoveryEmail,
+      }),
+    });
 
-  if (isStaticHostMissingApi(res)) {
-    throw new Error(
-      'OTP password recovery requires the game server API to be running.',
-    );
+    if (isStaticHostMissingApi(res)) {
+      return requestDirectPasswordResetOtp(params);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      delivery?: 'email' | 'dev_preview';
+      expiresInSeconds?: number;
+      cooldownSeconds?: number;
+      message?: string;
+      devPreviewOtp?: string;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      throw new Error(
+        data.error || 'Could not send OTP right now. Please try again.',
+      );
+    }
+
+    return {
+      delivery: data.delivery === 'dev_preview' ? 'dev_preview' : 'email',
+      expiresInSeconds: data.expiresInSeconds ?? 600,
+      cooldownSeconds: data.cooldownSeconds ?? 60,
+      message:
+        data.message ||
+        'If your username and recovery email match an account, a 6-digit OTP has been sent.',
+      devPreviewOtp: data.devPreviewOtp,
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return requestDirectPasswordResetOtp(params);
+    }
+    throw err;
   }
-
-  const data = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    delivery?: 'email' | 'dev_preview';
-    expiresInSeconds?: number;
-    cooldownSeconds?: number;
-    message?: string;
-    devPreviewOtp?: string;
-    error?: string;
-  };
-  if (!res.ok || !data.ok) {
-    throw new Error(
-      data.error || 'Could not send OTP right now. Please try again.',
-    );
-  }
-
-  return {
-    delivery: data.delivery === 'dev_preview' ? 'dev_preview' : 'email',
-    expiresInSeconds: data.expiresInSeconds ?? 600,
-    cooldownSeconds: data.cooldownSeconds ?? 60,
-    message:
-      data.message ||
-      'If your username and recovery email match an account, a 6-digit OTP has been sent.',
-    devPreviewOtp: data.devPreviewOtp,
-  };
 }
 
 export async function verifyOtpAndResetPasswordClient(params: {
@@ -924,31 +1176,36 @@ export async function verifyOtpAndResetPasswordClient(params: {
   validateOtpCode(params.otp);
   validatePassword(params.newPassword);
 
-  const res = await fetch('/api/accounts/forgot-password/verify-otp', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: params.username,
-      recoveryEmail: params.recoveryEmail,
-      otp: params.otp,
-      newPassword: params.newPassword,
-    }),
-  });
+  try {
+    const res = await fetch('/api/accounts/forgot-password/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: params.username,
+        recoveryEmail: params.recoveryEmail,
+        otp: params.otp,
+        newPassword: params.newPassword,
+      }),
+    });
 
-  if (isStaticHostMissingApi(res)) {
-    throw new Error(
-      'OTP password recovery requires the game server API to be running.',
-    );
-  }
+    if (isStaticHostMissingApi(res)) {
+      return verifyDirectOtpAndResetPassword(params);
+    }
 
-  const data = (await res.json().catch(() => ({}))) as {
-    ok?: boolean;
-    error?: string;
-  };
-  if (!res.ok || !data.ok) {
-    throw new Error(
-      data.error || 'Invalid or expired OTP. Please check the code and try again.',
-    );
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      throw new Error(
+        data.error || 'Invalid or expired OTP. Please check the code and try again.',
+      );
+    }
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return verifyDirectOtpAndResetPassword(params);
+    }
+    throw err;
   }
 }
 
