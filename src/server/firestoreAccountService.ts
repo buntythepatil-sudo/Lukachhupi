@@ -13,7 +13,9 @@ const UID_PATTERN = /^fs_[a-f0-9]{24}$/;
 const HEX64_PATTERN = /^[a-f0-9]{64}$/;
 const TOTAL_LEVELS = 30;
 const MAX_STAT_VALUE = 1_000_000;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
+export const ACCOUNT_SESSION_COOKIE_NAME = 'gully_fsa_session';
 const TOKEN_PREFIX = 'fsa1.';
 
 interface FirebaseAppletConfig {
@@ -360,6 +362,79 @@ export function verifyFirestoreSessionToken(
   } catch {
     return null;
   }
+}
+
+export function parseCookieHeaderValue(
+  cookieHeader: string | undefined,
+  cookieName: string,
+): string | null {
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const rawPair of pairs) {
+    const eqIndex = rawPair.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = rawPair.slice(0, eqIndex).trim();
+    if (key !== cookieName) continue;
+    const rawVal = rawPair.slice(eqIndex + 1).trim();
+    if (!rawVal) return null;
+    try {
+      return decodeURIComponent(rawVal);
+    } catch {
+      return rawVal;
+    }
+  }
+  return null;
+}
+
+export function buildAccountSessionCookieHeader(
+  token: string,
+  isSecure: boolean,
+): string {
+  const safeValue = encodeURIComponent(token);
+  const base = `${ACCOUNT_SESSION_COOKIE_NAME}=${safeValue}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly`;
+  return isSecure
+    ? `${base}; Secure; SameSite=None; Partitioned`
+    : `${base}; SameSite=Lax`;
+}
+
+export function buildClearAccountSessionCookieHeader(isSecure: boolean): string {
+  const base = `${ACCOUNT_SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly`;
+  return isSecure
+    ? `${base}; Secure; SameSite=None; Partitioned`
+    : `${base}; SameSite=Lax`;
+}
+
+export function isTrustedCookieMutationRequest(params: {
+  origin?: string | undefined;
+  host?: string | undefined;
+  forwardedHost?: string | undefined;
+  requestedWith?: string | undefined;
+}): boolean {
+  if (
+    typeof params.requestedWith === 'string' &&
+    params.requestedWith.trim().length > 0
+  ) {
+    return true;
+  }
+  if (typeof params.origin !== 'string' || !params.origin.trim()) {
+    return false;
+  }
+  let originHost = '';
+  try {
+    originHost = new URL(params.origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!originHost) return false;
+  const expectedHosts = new Set<string>();
+  if (typeof params.forwardedHost === 'string' && params.forwardedHost.trim()) {
+    const firstForwarded = params.forwardedHost.split(',')[0].trim().toLowerCase();
+    if (firstForwarded) expectedHosts.add(firstForwarded);
+  }
+  if (typeof params.host === 'string' && params.host.trim()) {
+    expectedHosts.add(params.host.trim().toLowerCase());
+  }
+  return expectedHosts.has(originHost);
 }
 
 function clampInt(raw: unknown, min: number, max: number): number {

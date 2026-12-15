@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  ACCOUNT_SESSION_COOKIE_NAME,
+  buildAccountSessionCookieHeader,
+  buildClearAccountSessionCookieHeader,
   checkAuthRateLimit,
   clearPasswordResetOtpsForTests,
   deriveAuthProofId,
@@ -10,13 +13,16 @@ import {
   deriveRecoveryProofId,
   hashPasswordResetOtp,
   isOtpEmailDeliveryConfigured,
+  isTrustedCookieMutationRequest,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
+  parseCookieHeaderValue,
   requestPasswordResetOtp,
   resetCachedSessionKeyForTests,
   resetFirestoreAccountPassword,
   resolveSessionEncryptionKey,
   sanitizeAccountProfileFields,
+  SESSION_TTL_SECONDS,
   validateAccountPassword,
   validateAccountRecoveryEmail,
   validateAccountRecoverySecret,
@@ -183,6 +189,60 @@ describe('Session Key Management & Auth Token Security', () => {
     expect(verifyFirestoreSessionToken(tampered)).toBeNull();
     expect(verifyFirestoreSessionToken('invalid-prefix-token')).toBeNull();
     expect(verifyFirestoreSessionToken(null)).toBeNull();
+
+    // Persistent HttpOnly cookie headers & CSRF validation for cross-restart login
+    expect(SESSION_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
+    expect(verified!.exp - Date.now()).toBeGreaterThan(360 * 24 * 60 * 60 * 1000);
+
+    const secureCookie = buildAccountSessionCookieHeader(token, true);
+    expect(secureCookie).toContain(`${ACCOUNT_SESSION_COOKIE_NAME}=`);
+    expect(secureCookie).toContain(`Max-Age=${SESSION_TTL_SECONDS}`);
+    expect(secureCookie).toContain('HttpOnly');
+    expect(secureCookie).toContain('Secure');
+    expect(secureCookie).toContain('SameSite=None');
+    expect(secureCookie).toContain('Partitioned');
+
+    const localHttpCookie = buildAccountSessionCookieHeader(token, false);
+    expect(localHttpCookie).toContain('HttpOnly');
+    expect(localHttpCookie).toContain('SameSite=Lax');
+    expect(localHttpCookie).not.toContain('Secure');
+
+    const clearedCookie = buildClearAccountSessionCookieHeader(true);
+    expect(clearedCookie).toContain('Max-Age=0');
+    expect(clearedCookie).toContain('HttpOnly');
+
+    const extracted = parseCookieHeaderValue(
+      `theme=dark; ${ACCOUNT_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; other=1`,
+      ACCOUNT_SESSION_COOKIE_NAME,
+    );
+    expect(extracted).toBe(token);
+    expect(parseCookieHeaderValue('theme=dark', ACCOUNT_SESSION_COOKIE_NAME)).toBeNull();
+
+    expect(
+      isTrustedCookieMutationRequest({
+        origin: 'https://gully.example.com',
+        host: 'gully.example.com',
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedCookieMutationRequest({
+        origin: 'https://gully.example.com',
+        forwardedHost: 'gully.example.com, proxy.internal',
+        host: '127.0.0.1:3000',
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedCookieMutationRequest({
+        requestedWith: 'XMLHttpRequest',
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedCookieMutationRequest({
+        origin: 'https://evil.example.net',
+        host: 'gully.example.com',
+      }),
+    ).toBe(false);
+    expect(isTrustedCookieMutationRequest({})).toBe(false);
   });
 
   it('validates usernames, passwords, profile clamping across 30 levels, and auth rate limits', () => {

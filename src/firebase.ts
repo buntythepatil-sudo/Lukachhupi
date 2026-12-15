@@ -9,6 +9,7 @@ import {
   indexedDBLocalPersistence,
   initializeAuth,
   inMemoryPersistence,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   type Auth,
@@ -156,6 +157,18 @@ export interface GoogleSignInOutcome {
   errorMessage?: string | null;
 }
 
+async function ensurePersistentFirebaseAuth(): Promise<void> {
+  try {
+    await setPersistence(auth, indexedDBLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      // Keep existing resilient persistence fallback if storage is restricted
+    }
+  }
+}
+
 export async function signInWithGoogleRedirect(): Promise<GoogleSignInOutcome> {
   if (isEmbeddedInAppBrowser()) {
     return {
@@ -174,6 +187,7 @@ export async function signInWithGoogleRedirect(): Promise<GoogleSignInOutcome> {
     };
   }
   try {
+    await ensurePersistentFirebaseAuth();
     await signInWithRedirect(auth, googleProvider);
     return { ok: true, redirecting: true };
   } catch (err) {
@@ -198,6 +212,7 @@ export async function signInWithGoogleResilient(): Promise<GoogleSignInOutcome> 
 
   const startedAt = Date.now();
   try {
+    await ensurePersistentFirebaseAuth();
     await signInWithPopup(auth, googleProvider);
     return { ok: true };
   } catch (err) {

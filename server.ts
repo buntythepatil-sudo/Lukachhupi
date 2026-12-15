@@ -39,11 +39,17 @@ import {
   type VerifiedFirebaseUser,
 } from './src/server/firebaseTokenVerifier.ts';
 import {
+  ACCOUNT_SESSION_COOKIE_NAME,
+  buildAccountSessionCookieHeader,
+  buildClearAccountSessionCookieHeader,
   checkAuthRateLimit,
   deleteFirestoreAccount,
   fetchFirestoreAccountProfile,
+  isTrustedCookieMutationRequest,
   loginFirestoreAccount,
+  mintFirestoreSessionToken,
   normalizeAccountUsername,
+  parseCookieHeaderValue,
   recordVerifiedMatchOutcomeToFirestoreAccount,
   registerFirestoreAccount,
   requestPasswordResetOtp,
@@ -2946,6 +2952,56 @@ async function startServer(): Promise<void> {
 
   app.use(express.json({ limit: '16kb' }));
 
+  const isHttpsRequest = (req: express.Request): boolean => {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(req.secure || forwardedProto === 'https');
+  };
+
+  const extractAccountAuth = (
+    req: express.Request,
+  ): { token: string | null; viaCookie: boolean } => {
+    const bearer = extractBearerToken(req.headers.authorization);
+    if (bearer) {
+      return { token: bearer, viaCookie: false };
+    }
+    const cookieToken = parseCookieHeaderValue(
+      req.headers.cookie,
+      ACCOUNT_SESSION_COOKIE_NAME,
+    );
+    if (cookieToken) {
+      return { token: cookieToken, viaCookie: true };
+    }
+    return { token: null, viaCookie: false };
+  };
+
+  const enforceCookieMutationCsrf = (
+    req: express.Request,
+    res: express.Response,
+    viaCookie: boolean,
+  ): boolean => {
+    if (!viaCookie) return true;
+    const trusted = isTrustedCookieMutationRequest({
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      forwardedHost:
+        typeof req.headers['x-forwarded-host'] === 'string'
+          ? req.headers['x-forwarded-host']
+          : undefined,
+      requestedWith:
+        typeof req.headers['x-requested-with'] === 'string'
+          ? req.headers['x-requested-with']
+          : undefined,
+    });
+    if (!trusted) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return false;
+    }
+    return true;
+  };
+
   // Firestore Account Creation & Sign-In (works everywhere without third-party OAuth popups)
   app.post('/api/accounts/register', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -2977,6 +3033,10 @@ async function startServer(): Promise<void> {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      res.append(
+        'Set-Cookie',
+        buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
+      );
       res.status(201).json({
         account: result.account,
         profile: result.profile,
@@ -3024,6 +3084,10 @@ async function startServer(): Promise<void> {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      res.append(
+        'Set-Cookie',
+        buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
+      );
       res.json({
         account: result.account,
         profile: result.profile,
@@ -3188,20 +3252,57 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/accounts/logout', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { viaCookie } = extractAccountAuth(req);
+    if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
+      return;
+    }
+    res.append(
+      'Set-Cookie',
+      buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+    );
+    res.json({ ok: true });
+  });
+
   app.get('/api/accounts/me', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const bearer = extractBearerToken(req.headers.authorization);
-    const session = verifyFirestoreSessionToken(bearer);
+    const { token, viaCookie } = extractAccountAuth(req);
+    const session = verifyFirestoreSessionToken(token);
     if (!session) {
+      if (viaCookie) {
+        res.append(
+          'Set-Cookie',
+          buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+        );
+      }
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
     }
     try {
       const profile = await fetchFirestoreAccountProfile(session);
       if (!profile) {
+        if (viaCookie) {
+          res.append(
+            'Set-Cookie',
+            buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+          );
+        }
         res.status(404).json({ error: 'Account profile not found.' });
         return;
       }
+      // Refresh sliding session cookie and return an active token for JS memory
+      const refreshedToken = mintFirestoreSessionToken({
+        uid: session.uid,
+        username: profile.username,
+        usernameLower: session.usernameLower,
+        profileKey: session.profileKey,
+        authProofId: session.authProofId,
+      });
+      res.append(
+        'Set-Cookie',
+        buildAccountSessionCookieHeader(refreshedToken, isHttpsRequest(req)),
+      );
       res.json({
         account: {
           uid: session.uid,
@@ -3210,6 +3311,7 @@ async function startServer(): Promise<void> {
           avatarId: profile.avatarId,
         },
         profile,
+        token: refreshedToken,
       });
     } catch (err) {
       console.error('Firestore account fetch error:', err);
@@ -3219,8 +3321,11 @@ async function startServer(): Promise<void> {
 
   app.patch('/api/accounts/profile', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const bearer = extractBearerToken(req.headers.authorization);
-    const session = verifyFirestoreSessionToken(bearer);
+    const { token, viaCookie } = extractAccountAuth(req);
+    if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
+      return;
+    }
+    const session = verifyFirestoreSessionToken(token);
     if (!session) {
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
@@ -3277,8 +3382,11 @@ async function startServer(): Promise<void> {
       });
       return;
     }
-    const bearer = extractBearerToken(req.headers.authorization);
-    const session = verifyFirestoreSessionToken(bearer);
+    const { token, viaCookie } = extractAccountAuth(req);
+    if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
+      return;
+    }
+    const session = verifyFirestoreSessionToken(token);
     if (!session) {
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
@@ -3294,6 +3402,10 @@ async function startServer(): Promise<void> {
         return;
       }
       verifiedLeaderboardStore.removePlayer(session.uid);
+      res.append(
+        'Set-Cookie',
+        buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+      );
       res.json({ ok: true });
     } catch (err) {
       console.error('Firestore account deletion error:', err);
@@ -3309,8 +3421,8 @@ async function startServer(): Promise<void> {
         ? rawPeriod
         : 'all_time';
 
-    const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = bearer ? await verifyAnyAuthToken(bearer) : null;
+    const { token } = extractAccountAuth(req);
+    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
 
     const snapshot = verifiedLeaderboardStore.getLeaderboardSnapshot(
       period,

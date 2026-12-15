@@ -192,12 +192,13 @@ import {
   upsertDirectoryPresence,
 } from './game/friendsService';
 import {
-  clearFirestoreAccountToken,
   deleteFirestoreAccountClient,
   fetchFirestoreAccountProfileClient,
   FirestoreAccountSessionUser,
   loginWithFirestoreAccount,
+  logoutFirestoreAccountClient,
   registerWithFirestoreAccount,
+  restoreFirestoreAccountSessionClient,
   syncFirestoreAccountProfileClient,
 } from './game/firestoreAccountClient';
 import {
@@ -813,6 +814,17 @@ export default function App() {
       }
     });
 
+    // Automatically restore persistent Username/Password account session across browser restarts
+    void restoreFirestoreAccountSessionClient().then((restored) => {
+      if (!active || !restored || auth.currentUser) return;
+      firestoreAccountRef.current = restored.account;
+      setFirestoreAccount(restored.account);
+      applyResolvedProfile(restored.profile);
+      setSyncState('synced');
+      setSyncError(null);
+      setLeaderboardRefreshToken((n) => n + 1);
+    });
+
     const authUnsub = onAuthStateChanged(auth, (user) => {
       cleanupUserListeners();
       if (!active) return;
@@ -836,7 +848,7 @@ export default function App() {
 
       // If signing in with Google, clear any active standalone Firestore account session
       if (firestoreAccountRef.current) {
-        clearFirestoreAccountToken();
+        void logoutFirestoreAccountClient();
         firestoreAccountRef.current = null;
         setFirestoreAccount(null);
       }
@@ -1643,7 +1655,7 @@ export default function App() {
     setSyncError(null);
     try {
       if (firestoreAccountRef.current) {
-        clearFirestoreAccountToken();
+        await logoutFirestoreAccountClient();
         firestoreAccountRef.current = null;
         setFirestoreAccount(null);
         setSyncState('offline');

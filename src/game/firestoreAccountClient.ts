@@ -774,7 +774,11 @@ export async function registerWithFirestoreAccount(params: {
   try {
     const res = await fetch('/api/accounts/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({
         username: params.username,
         password: params.password,
@@ -824,7 +828,11 @@ export async function loginWithFirestoreAccount(params: {
   try {
     const res = await fetch('/api/accounts/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({
         username: params.username,
         password: params.password,
@@ -998,6 +1006,65 @@ export async function resetFirestoreAccountPasswordClient(params: {
   }
 }
 
+/**
+ * Restores an active Firestore account session on page load / browser reopen
+ * using the server-issued persistent HttpOnly cookie (never localStorage tokens).
+ */
+export async function restoreFirestoreAccountSessionClient(): Promise<{
+  account: FirestoreAccountSessionUser;
+  profile: PlayerStatsProfile;
+} | null> {
+  try {
+    const res = await fetch('/api/accounts/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!res.ok || isStaticHostMissingApi(res)) {
+      return null;
+    }
+    const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
+    if (!data.account || !data.profile) {
+      return null;
+    }
+    inMemoryDirectSession = null;
+    if (typeof data.token === 'string' && data.token.length > 0) {
+      inMemoryAccountToken = data.token;
+    }
+    return {
+      account: data.account,
+      profile: sanitizePlayerProfile({
+        ...data.profile,
+        identityCustomized: true,
+      }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Explicitly signs out the current Firestore account, clearing both in-memory
+ * credentials and the persistent HttpOnly session cookie on the server.
+ */
+export async function logoutFirestoreAccountClient(): Promise<void> {
+  clearFirestoreAccountToken();
+  try {
+    await fetch('/api/accounts/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+  } catch {
+    // Offline or static host — in-memory credentials are already cleared
+  }
+}
+
 export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsProfile> {
   if (inMemoryDirectSession) {
     const session = inMemoryDirectSession;
@@ -1023,9 +1090,11 @@ export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsP
   }
   const res = await fetch('/api/accounts/me', {
     method: 'GET',
+    credentials: 'same-origin',
     headers: {
       Authorization: `Bearer ${inMemoryAccountToken}`,
       Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
     },
   });
   const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
@@ -1034,6 +1103,9 @@ export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsP
       inMemoryAccountToken = null;
     }
     throw new Error(data.error || 'Could not sync your Firestore account.');
+  }
+  if (typeof data.token === 'string' && data.token.length > 0) {
+    inMemoryAccountToken = data.token;
   }
   return sanitizePlayerProfile({
     ...data.profile,
@@ -1067,9 +1139,11 @@ export async function syncFirestoreAccountProfileClient(
   }
   const res = await fetch('/api/accounts/profile', {
     method: 'PATCH',
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${inMemoryAccountToken}`,
+      'X-Requested-With': 'XMLHttpRequest',
     },
     body: JSON.stringify({
       username: profile.username,
@@ -1124,9 +1198,11 @@ export async function deleteFirestoreAccountClient(
   }
   const res = await fetch('/api/accounts/me', {
     method: 'DELETE',
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${inMemoryAccountToken}`,
+      'X-Requested-With': 'XMLHttpRequest',
     },
     body: JSON.stringify({ password }),
   });
