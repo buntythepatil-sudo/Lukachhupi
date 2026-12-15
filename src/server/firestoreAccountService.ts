@@ -1152,10 +1152,28 @@ export function hashPasswordResetOtp(
     .digest('hex');
 }
 
+function cleanEnvSecret(raw?: string): string {
+  if (!raw) return '';
+  let value = raw.trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+function isPlaceholderSecretValue(value: string): boolean {
+  return /^(REPLACE_WITH_|YOUR_.*_KEY$|YOUR_.*_PASSWORD$|MY_.*_KEY$|MY_.*_PASSWORD$|CHANGE_ME$)/i.test(
+    value,
+  );
+}
+
 function resolveConfiguredResendApiKey(): string | null {
-  const raw = process.env.RESEND_API_KEY?.trim() || '';
+  const raw = cleanEnvSecret(process.env.RESEND_API_KEY);
   if (!raw || raw.length < 10) return null;
-  if (/^(REPLACE_|YOUR_|MY_)/i.test(raw)) return null;
+  if (isPlaceholderSecretValue(raw)) return null;
   return raw;
 }
 
@@ -1168,14 +1186,29 @@ interface ConfiguredSmtpSettings {
 }
 
 function resolveConfiguredSmtpSettings(): ConfiguredSmtpSettings | null {
-  const host = process.env.SMTP_HOST?.trim() || '';
-  const user = process.env.SMTP_USER?.trim() || '';
-  const pass = process.env.SMTP_PASS?.trim() || '';
-  if (!host || !user || !pass) return null;
+  const user = cleanEnvSecret(
+    process.env.SMTP_USER || process.env.GMAIL_USER || process.env.EMAIL_USER,
+  );
+  const rawPass = cleanEnvSecret(
+    process.env.SMTP_PASS ||
+      process.env.SMTP_PASSWORD ||
+      process.env.GMAIL_APP_PASSWORD ||
+      process.env.EMAIL_PASS,
+  );
+  let host = cleanEnvSecret(process.env.SMTP_HOST)
+    .replace(/^(?:smtps?|https?):\/\//i, '')
+    .replace(/\/.*$/, '')
+    .trim();
+
+  if (!host && /@(?:gmail|googlemail)\.com$/i.test(user)) {
+    host = 'smtp.gmail.com';
+  }
+
+  if (!host || !user || !rawPass) return null;
   if (
-    /^(REPLACE_|YOUR_|MY_)/i.test(host) ||
-    /^(REPLACE_|YOUR_|MY_)/i.test(user) ||
-    /^(REPLACE_|YOUR_|MY_)/i.test(pass)
+    isPlaceholderSecretValue(host) ||
+    isPlaceholderSecretValue(user) ||
+    isPlaceholderSecretValue(rawPass)
   ) {
     return null;
   }
@@ -1189,9 +1222,14 @@ function resolveConfiguredSmtpSettings(): ConfiguredSmtpSettings | null {
   ) {
     return null;
   }
-  const rawPort = Number.parseInt(process.env.SMTP_PORT?.trim() || '465', 10);
+  // Google displays 16-character Gmail App Passwords with spaces (e.g. "abcd efgh ijkl mnop")
+  const pass =
+    lowerHost === 'smtp.gmail.com' ? rawPass.replace(/\s+/g, '') : rawPass;
+  if (!pass) return null;
+
+  const rawPort = Number.parseInt(cleanEnvSecret(process.env.SMTP_PORT) || '465', 10);
   const port = Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 465;
-  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secureEnv = cleanEnvSecret(process.env.SMTP_SECURE).toLowerCase();
   const secure =
     secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
   return { host, port, secure, user, pass };
@@ -1315,7 +1353,19 @@ async function sendPasswordResetOtpEmail(params: {
     });
     return { ok: true, channel: 'email' };
   } catch (err) {
-    console.error('OTP email delivery (SMTP) failed:', err);
+    const smtpErr = err as { code?: string; responseCode?: number } | null;
+    console.error('OTP email delivery (SMTP) failed:', {
+      code: smtpErr?.code,
+      responseCode: smtpErr?.responseCode,
+    });
+    if (smtpErr?.code === 'EAUTH' || smtpErr?.responseCode === 535) {
+      return {
+        ok: false,
+        status: 502,
+        error:
+          'SMTP login was rejected. Verify SMTP_USER is your full Gmail address and SMTP_PASS is your 16-character Google App Password.',
+      };
+    }
     return {
       ok: false,
       status: 502,

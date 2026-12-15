@@ -352,6 +352,16 @@ describe('Session Key Management & Auth Token Security', () => {
     // Valid SMTP host is accepted
     process.env.SMTP_HOST = 'smtp.gmail.com';
     expect(isOtpEmailDeliveryConfigured()).toBe(true);
+
+    // Accidental surrounding quotes and spaces in Gmail App Password are normalized cleanly
+    process.env.SMTP_HOST = '"smtp.gmail.com"';
+    process.env.SMTP_USER = '"my_player@gmail.com"';
+    process.env.SMTP_PASS = '"abcd efgh ijkl mnop"';
+    expect(isOtpEmailDeliveryConfigured()).toBe(true);
+
+    // Gmail addresses automatically default SMTP_HOST to smtp.gmail.com when omitted
+    delete process.env.SMTP_HOST;
+    expect(isOtpEmailDeliveryConfigured()).toBe(true);
   });
 });
 

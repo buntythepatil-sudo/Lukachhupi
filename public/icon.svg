@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#1b120b"/>
+  <circle cx="32" cy="32" r="25" fill="url(#sunGlow)" stroke="#e6a640" stroke-width="2"/>
+  <path d="M16 32c0-9 7-16 16-16s16 7 16 16c-4-2-8-3-16-3s-12 1-16 3z" fill="#2c190d"/>
+  <path d="M29 28h6v22h-6z" fill="#2c190d"/>
+  <path d="M11 42h14v12H11zM39 40h14v14H39z" fill="#b45a28" stroke="#2c190d" stroke-width="1.5"/>
+  <path d="M32 22v10" stroke="#2c190d" stroke-width="2" stroke-linecap="round"/>
+  <rect x="28.5" y="31" width="7" height="10" rx="3" fill="#ffcf5c" stroke="#2c190d" stroke-width="1.5"/>
+  <circle cx="32" cy="36" r="2" fill="#fff7d6"/>
+  <defs>
+    <radialGradient id="sunGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(32 34) rotate(90) scale(24)">
+      <stop stop-color="#ffb84d"/>
+      <stop offset="1" stop-color="#b8531b"/>
+    </radialGradient>
+  </defs>
+</svg>

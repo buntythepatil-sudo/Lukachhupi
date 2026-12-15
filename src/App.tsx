@@ -69,6 +69,10 @@ import { PlayerRanksPanel } from './components/PlayerRanksPanel';
 import { PrivacySafetyPanel } from './components/PrivacySafetyPanel';
 import { ProfileAvatar } from './components/ProfileAvatar';
 import {
+  OfflineIndicator,
+  PWAInstallButton,
+} from './components/PWAInstallButton';
+import {
   RankAndMissionsPanel,
   RankPanelTab,
 } from './components/RankAndMissionsPanel';
@@ -4246,6 +4250,7 @@ export default function App() {
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <PWAInstallButton variant="header" />
                       <button
                         type="button"
                         onClick={() => handleOpenRanksTab('missions')}
@@ -5890,9 +5895,12 @@ export default function App() {
                 </div>
               )}
 
-                  {/* SUB-SCREEN 4: Settings (Privacy & Safety, Sound, Graphics, Controls) */}
+                  {/* SUB-SCREEN 4: Settings (Install App, Privacy & Safety, Sound, Graphics, Controls) */}
                   {startScreen === 'settings' && (
                     <div className="mt-2.5 space-y-3 text-xs">
+                      {/* Download / Install App Card (Phone & PC) */}
+                      <PWAInstallButton variant="card" />
+
                       {/* Privacy & Safety Entry Card */}
                       <button
                         type="button"
@@ -7005,6 +7013,8 @@ export default function App() {
           {safetyNotice}
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
