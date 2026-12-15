@@ -66,6 +66,19 @@ export interface RpMilestoneReward {
   label: string;
 }
 
+export interface PointsHistoryEntry {
+  id: string;
+  timestamp: number;
+  delta: number;
+  pointsAfter: number;
+  rpGained: number;
+  role: 'seeker' | 'hider';
+  won: boolean;
+  levelId: number;
+  isOnline: boolean;
+  caughtCount: number;
+}
+
 export interface RankAndMissionsState {
   version: 1;
   seasonNumber: number;
@@ -80,6 +93,7 @@ export interface RankAndMissionsState {
   dailyMissions: DailyMissionItem[];
   playedLevelIdsToday: number[];
   totalMissionsCompleted: number;
+  recentPointsHistory: PointsHistoryEntry[];
   lastUpdatedAt: number;
 }
 
@@ -558,6 +572,7 @@ export function createInitialRankAndMissionsState(
     dailyMissions: generateDailyMissionsForDate(dateKey),
     playedLevelIdsToday: [],
     totalMissionsCompleted: 0,
+    recentPointsHistory: [],
     lastUpdatedAt: Date.now(),
   };
 }
@@ -685,6 +700,43 @@ export function sanitizeRankAndMissionsState(
         )
       : [];
 
+  const recentPointsHistory: PointsHistoryEntry[] = Array.isArray(
+    raw.recentPointsHistory,
+  )
+    ? raw.recentPointsHistory
+        .filter(
+          (entry): entry is PointsHistoryEntry =>
+            Boolean(entry) &&
+            typeof entry.id === 'string' &&
+            typeof entry.delta === 'number' &&
+            Number.isFinite(entry.delta) &&
+            typeof entry.pointsAfter === 'number' &&
+            Number.isFinite(entry.pointsAfter),
+        )
+        .slice(0, 12)
+        .map((entry) => ({
+          id: entry.id.slice(0, 48),
+          timestamp:
+            typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)
+              ? entry.timestamp
+              : Date.now(),
+          delta: Math.max(-100, Math.min(200, Math.round(entry.delta))),
+          pointsAfter: Math.max(
+            MIN_RANK_POINTS,
+            Math.min(20_000, Math.floor(entry.pointsAfter)),
+          ),
+          rpGained: Math.max(
+            0,
+            Math.min(500, Math.floor(entry.rpGained || 0)),
+          ),
+          role: entry.role === 'seeker' ? 'seeker' : 'hider',
+          won: Boolean(entry.won),
+          levelId: Math.max(1, Math.min(30, Math.floor(entry.levelId || 1))),
+          isOnline: Boolean(entry.isOnline),
+          caughtCount: Math.max(0, Math.min(20, Math.floor(entry.caughtCount || 0))),
+        }))
+    : [];
+
   return {
     version: 1,
     seasonNumber: CURRENT_SEASON_NUMBER,
@@ -699,6 +751,7 @@ export function sanitizeRankAndMissionsState(
     dailyMissions,
     playedLevelIdsToday,
     totalMissionsCompleted,
+    recentPointsHistory,
     lastUpdatedAt:
       typeof raw.lastUpdatedAt === 'number' && Number.isFinite(raw.lastUpdatedAt)
         ? raw.lastUpdatedAt
@@ -903,6 +956,19 @@ export function applyMatchToRankAndMissions(
     return updated;
   });
 
+  const historyEntry: PointsHistoryEntry = {
+    id: `m_${result.matchId}_${Date.now()}`,
+    timestamp: Date.now(),
+    delta: effectiveDelta,
+    pointsAfter: nextPoints,
+    rpGained,
+    role: result.playerRole,
+    won: result.playerWon,
+    levelId: Math.max(1, Math.min(30, Math.floor(result.levelId || 1))),
+    isOnline: Boolean(result.isOnline),
+    caughtCount: Math.max(0, Math.floor(result.caughtCount || 0)),
+  };
+
   const nextState: RankAndMissionsState = {
     ...fresh,
     rankPoints: nextPoints,
@@ -910,6 +976,10 @@ export function applyMatchToRankAndMissions(
     rpTotal: nextRpTotal,
     dailyMissions: updatedMissions,
     playedLevelIdsToday: playedLevelsArr,
+    recentPointsHistory: [historyEntry, ...(fresh.recentPointsHistory ?? [])].slice(
+      0,
+      12,
+    ),
     lastUpdatedAt: Date.now(),
   };
 

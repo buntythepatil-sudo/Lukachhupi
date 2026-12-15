@@ -3,15 +3,16 @@ import { PubgTierId, PUBG_TIERS } from '../game/rankAndMissions';
 interface RankEmblemProps {
   tierId: PubgTierId;
   division?: 'V' | 'IV' | 'III' | 'II' | 'I' | null;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
-const SIZE_MAP: Record<'xs' | 'sm' | 'md' | 'lg', string> = {
+const SIZE_MAP: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl', string> = {
   xs: 'w-5 h-5',
   sm: 'w-7 h-7',
   md: 'w-11 h-11',
   lg: 'w-16 h-16',
+  xl: 'w-24 h-24 sm:w-28 sm:h-28',
 };
 
 export function RankEmblem({
@@ -103,7 +104,7 @@ export function RankEmblem({
         )}
 
         {/* Division Roman numeral for larger emblems */}
-        {division && (size === 'md' || size === 'lg') && (
+        {division && (size === 'md' || size === 'lg' || size === 'xl') && (
           <text
             x="32"
             y="36"

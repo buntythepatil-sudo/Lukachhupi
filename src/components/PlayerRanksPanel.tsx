@@ -34,6 +34,7 @@ interface PlayerRanksPanelProps {
   syncError?: string | null;
   playerUsername: string;
   playerAvatarId: string;
+  playerPhotoUrl?: string | null;
   matchesWon: number;
   matchesPlayed: number;
   rankAndMissions: RankAndMissionsState;
@@ -61,6 +62,7 @@ export function PlayerRanksPanel({
   syncError,
   playerUsername,
   playerAvatarId,
+  playerPhotoUrl,
   matchesWon,
   matchesPlayed,
   rankAndMissions,
@@ -115,6 +117,13 @@ export function PlayerRanksPanel({
       >
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
+            <ProfileAvatar
+              avatarId={currentUserGlobal?.avatarId || playerAvatarId}
+              photoUrl={playerPhotoUrl}
+              alt={currentUserGlobal?.username || playerUsername}
+              sizeClass="w-10 h-10"
+              className="ring-1 ring-amber-300/45 shrink-0"
+            />
             <RankEmblem
               tierId={localRankInfo.tier.id}
               division={localRankInfo.division}
@@ -360,6 +369,8 @@ export function PlayerRanksPanel({
 
                         <ProfileAvatar
                           avatarId={entry.avatarId}
+                          photoUrl={isCurrent ? playerPhotoUrl : null}
+                          alt={entry.username}
                           sizeClass="w-8 h-8"
                           className="shrink-0"
                         />

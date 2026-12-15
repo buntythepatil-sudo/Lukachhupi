@@ -31,6 +31,7 @@ interface LeaderboardPanelProps {
   syncError?: string | null;
   playerUsername: string;
   playerAvatarId: string;
+  playerPhotoUrl?: string | null;
   refreshToken: number;
   onCreateFirestoreAccount: (
     username: string,
@@ -55,6 +56,7 @@ export function LeaderboardPanel({
   syncError,
   playerUsername,
   playerAvatarId,
+  playerPhotoUrl,
   refreshToken,
   onCreateFirestoreAccount,
   onSignInFirestoreAccount,
@@ -181,6 +183,8 @@ export function LeaderboardPanel({
 
               <ProfileAvatar
                 avatarId={currentUserRank?.avatarId || playerAvatarId}
+                photoUrl={playerPhotoUrl}
+                alt={currentUserRank?.username || playerUsername}
                 sizeClass="w-10 h-10"
                 className="ring-1 ring-amber-300/50 shrink-0"
               />
@@ -374,6 +378,8 @@ export function LeaderboardPanel({
 
                   <ProfileAvatar
                     avatarId={entry.avatarId}
+                    photoUrl={isCurrent ? playerPhotoUrl : null}
+                    alt={entry.username}
                     sizeClass={isGold ? 'w-12 h-12' : 'w-10 h-10'}
                     className={
                       isGold
@@ -456,6 +462,8 @@ export function LeaderboardPanel({
 
                         <ProfileAvatar
                           avatarId={entry.avatarId}
+                          photoUrl={isCurrent ? playerPhotoUrl : null}
+                          alt={entry.username}
                           sizeClass="w-8 h-8"
                           className="shrink-0"
                         />

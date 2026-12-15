@@ -42,6 +42,10 @@ import {
   parseInviteLinkTarget,
   toShareableAppUrl,
 } from '../inviteUrl';
+import {
+  isSafeProfilePhotoSrc,
+  validateProfilePhotoFile,
+} from '../profilePhotoService';
 import { buildWhatsAppInviteMessage } from '../../components/WhatsAppInviteButton';
 
 describe('Session Key Management & Auth Token Security', () => {
@@ -555,5 +559,65 @@ describe('Friends, Room Invites & Privacy Helpers', () => {
     expect(
       parseInviteLinkTarget('https://gullygame.example.com/'),
     ).toEqual({ openMultiplayer: false, roomCode: null });
+  });
+
+  it('validates custom profile picture sources and rejects SVG, HTML, javascript, http, and oversized files', () => {
+    expect(
+      isSafeProfilePhotoSrc('data:image/jpeg;base64,/9j/4AAQSkZJRg=='),
+    ).toBe(true);
+    expect(
+      isSafeProfilePhotoSrc('data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='),
+    ).toBe(true);
+    expect(
+      isSafeProfilePhotoSrc('data:image/webp;base64,UklGRh4AAABXRUJQ'),
+    ).toBe(true);
+    expect(
+      isSafeProfilePhotoSrc('https://lh3.googleusercontent.com/a/avatar123'),
+    ).toBe(true);
+
+    // Block dangerous or disallowed schemes & MIME types
+    expect(
+      isSafeProfilePhotoSrc('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='),
+    ).toBe(false);
+    expect(
+      isSafeProfilePhotoSrc('data:text/html;base64,PHNjcmlwdD4='),
+    ).toBe(false);
+    expect(isSafeProfilePhotoSrc('javascript:alert(1)')).toBe(false);
+    expect(isSafeProfilePhotoSrc('http://example.com/avatar.jpg')).toBe(false);
+    expect(
+      isSafeProfilePhotoSrc(`data:image/jpeg;base64,${'A'.repeat(120_000)}`),
+    ).toBe(false);
+
+    // File validation (must be strictly less than 2 MB)
+    expect(
+      validateProfilePhotoFile({
+        type: 'image/jpeg',
+        size: 1.5 * 1024 * 1024,
+      } as File),
+    ).toBeNull();
+    expect(
+      validateProfilePhotoFile({
+        type: 'image/svg+xml',
+        size: 1024,
+      } as File),
+    ).toMatch(/JPG, PNG, or WebP/i);
+    expect(
+      validateProfilePhotoFile({
+        type: 'image/png',
+        size: 0,
+      } as File),
+    ).toMatch(/empty/i);
+    expect(
+      validateProfilePhotoFile({
+        type: 'image/png',
+        size: 2 * 1024 * 1024,
+      } as File),
+    ).toMatch(/less than 2 MB/i);
+    expect(
+      validateProfilePhotoFile({
+        type: 'image/png',
+        size: 3 * 1024 * 1024,
+      } as File),
+    ).toMatch(/less than 2 MB/i);
   });
 });

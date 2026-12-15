@@ -16,6 +16,7 @@ import {
   MIN_RANK_POINTS,
   RankAndMissionsState,
   RP_MILESTONE_REWARDS,
+  sanitizeRankAndMissionsState,
   STARTING_RANK_POINTS,
 } from '../rankAndMissions';
 
@@ -233,5 +234,52 @@ describe('PUBG-Style Ranking System, RP Pass & Daily Missions', () => {
     expect(nextDay.bonusStars).toBe(4); // Keeps earned bonus stars!
     expect(nextDay.playedLevelIdsToday).toEqual([]);
     expect(nextDay.dailyMissions.every((m) => m.progress === 0 && !m.claimed)).toBe(true);
+  });
+
+  it('records recent match points activity (capped at 12 entries) and sanitizes persisted history safely', () => {
+    let state = createInitialRankAndMissionsState(null, '2026-12-06');
+    expect(state.recentPointsHistory).toEqual([]);
+
+    for (let i = 1; i <= 14; i++) {
+      const update = applyMatchToRankAndMissions(
+        state,
+        makeMatchResult({
+          matchId: i,
+          levelId: (i % 5) + 1,
+          playerRole: i % 2 === 0 ? 'hider' : 'seeker',
+          playerWon: i % 3 !== 0,
+          caughtCount: i % 2 === 0 ? 0 : 3,
+          isOnline: i % 4 === 0,
+        }),
+        i % 3 !== 0 ? 2 : 0,
+        '2026-12-06',
+      );
+      state = update.nextState;
+    }
+
+    // Keeps only the 12 most recent entries, newest first
+    expect(state.recentPointsHistory).toHaveLength(12);
+    expect(state.recentPointsHistory[0].levelId).toBe((14 % 5) + 1);
+    expect(state.recentPointsHistory[0].role).toBe('hider');
+    expect(state.recentPointsHistory[0].won).toBe(true);
+    expect(state.recentPointsHistory[0].pointsAfter).toBe(state.rankPoints);
+    expect(state.recentPointsHistory[11].levelId).toBe((3 % 5) + 1);
+    expect(state.recentPointsHistory[11].won).toBe(false);
+
+    // Sanitizer preserves valid history entries and strips malformed ones
+    const newestId = state.recentPointsHistory[0].id;
+    const sanitized = sanitizeRankAndMissionsState(
+      {
+        ...state,
+        recentPointsHistory: [
+          ...state.recentPointsHistory.slice(0, 2),
+          { bad: true } as unknown as (typeof state.recentPointsHistory)[number],
+        ],
+      },
+      null,
+      '2026-12-06',
+    );
+    expect(sanitized.recentPointsHistory).toHaveLength(2);
+    expect(sanitized.recentPointsHistory[0].id).toBe(newestId);
   });
 });

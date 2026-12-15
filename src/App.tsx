@@ -85,6 +85,11 @@ import {
   WhatsAppRoomInvitePanel,
 } from './components/WhatsAppInviteButton';
 import {
+  clearCustomProfilePhoto,
+  loadCustomProfilePhoto,
+  saveCustomProfilePhoto,
+} from './game/profilePhotoService';
+import {
   applyMatchToRankAndMissions,
   claimDailyMissionReward,
   claimRpMilestoneReward,
@@ -415,7 +420,7 @@ export default function App() {
     | 'ranks'
     | 'player_ranks'
   >(() => (initialInviteTarget.openMultiplayer ? 'online' : 'menu'));
-  const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('missions');
+  const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('points');
   const [privacyReturnScreen, setPrivacyReturnScreen] = useState<
     'menu' | 'settings' | 'friends'
   >('settings');
@@ -427,6 +432,9 @@ export default function App() {
   const [playerProfile, setPlayerProfile] =
     useState<PlayerStatsProfile>(INITIAL_PROFILE);
   const profileRef = useRef<PlayerStatsProfile>(INITIAL_PROFILE);
+  const [customProfilePhoto, setCustomProfilePhoto] = useState<string | null>(
+    () => loadCustomProfilePhoto('guest'),
+  );
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firestoreAccount, setFirestoreAccount] =
     useState<FirestoreAccountSessionUser | null>(null);
@@ -1031,7 +1039,7 @@ export default function App() {
     [],
   );
 
-  // Keep PUBG Rank, RP Pass & Daily Missions loaded per active account scope and refreshed on date rollover
+  // Keep PUBG Rank, RP Pass, Daily Missions & custom profile photo loaded per active account scope
   useEffect(() => {
     const loaded = ensureDailyMissionsFresh(
       loadRankAndMissionsState(activeProgressionScope, profileRef.current),
@@ -1039,7 +1047,26 @@ export default function App() {
     rankAndMissionsRef.current = loaded;
     setRankAndMissions(loaded);
     saveRankAndMissionsState(loaded, activeProgressionScope);
+    setCustomProfilePhoto(loadCustomProfilePhoto(activeProgressionScope));
   }, [activeProgressionScope]);
+
+  const handleUpdateProfilePhoto = useCallback(
+    (photoUrl: string | null) => {
+      engineRef.current?.playUiClick();
+      if (photoUrl) {
+        try {
+          const saved = saveCustomProfilePhoto(activeProgressionScope, photoUrl);
+          setCustomProfilePhoto(saved);
+        } catch {
+          // Storage quota or invalid photo format handled inside Profile panel
+        }
+      } else {
+        clearCustomProfilePhoto(activeProgressionScope);
+        setCustomProfilePhoto(null);
+      }
+    },
+    [activeProgressionScope],
+  );
 
   const handleClaimDailyMission = useCallback(
     (missionId: string) => {
@@ -1739,9 +1766,12 @@ export default function App() {
 
   const handleDeleteFirestoreAccount = async (password: string) => {
     if (!firestoreAccountRef.current) return;
+    const deletedUid = firestoreAccountRef.current.uid;
     setAuthBusy(true);
     try {
       await deleteFirestoreAccountClient(password);
+      clearCustomProfilePhoto(deletedUid);
+      setCustomProfilePhoto(null);
       firestoreAccountRef.current = null;
       setFirestoreAccount(null);
       setLeaderboardRefreshToken((n) => n + 1);
@@ -1762,10 +1792,13 @@ export default function App() {
   const handleDeleteAccount = async () => {
     const user = auth.currentUser;
     if (!user) return;
+    const deletedUid = user.uid;
     setAuthBusy(true);
     try {
       await removeLeaderboardAccountData();
       await deleteUserAccountAndData(user);
+      clearCustomProfilePhoto(deletedUid);
+      setCustomProfilePhoto(null);
       setLeaderboardRefreshToken((n) => n + 1);
       const freshProfile = createDefaultPlayerProfile();
       const freshPrivacy = createDefaultPrivacySettings();
@@ -4246,9 +4279,18 @@ export default function App() {
         const totalCombinedStars =
           getTotalEarnedStars(playerProfile) + rankAndMissions.bonusStars;
 
+        const startContainerWidthClass =
+          startScreen === 'ranks'
+            ? 'max-w-[780px]'
+            : startScreen === 'profile'
+              ? 'max-w-[520px]'
+              : 'max-w-[430px]';
+
         return (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden">
-          <div className="relative flex h-full w-full max-w-[430px] flex-col justify-between px-3 pt-3 pb-3 sm:px-4 sm:pt-4 sm:pb-4">
+          <div
+            className={`relative flex h-full w-full ${startContainerWidthClass} flex-col justify-between px-3 pt-3 pb-3 sm:px-4 sm:pt-4 sm:pb-4 transition-[max-width] duration-200`}
+          >
             {/* MAIN MENU SCREEN */}
             {startScreen === 'menu' ? (
               <>
@@ -4263,6 +4305,8 @@ export default function App() {
                     >
                       <ProfileAvatar
                         avatarId={playerProfile.avatarId}
+                        photoUrl={customProfilePhoto}
+                        alt={playerProfile.username}
                         sizeClass="w-7 h-7"
                       />
                       <div className="min-w-0 leading-tight">
@@ -4454,6 +4498,52 @@ export default function App() {
                     )}
                   </button>
 
+                  {/* Dedicated Big Points Banner -> Opens Full Points & Rank Screen */}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenRanksTab('points')}
+                    className={`mt-2 w-full flex items-center justify-between gap-2.5 min-h-[48px] rounded-xl border px-3 py-1.5 text-left transition-all cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-amber-300 ${currentRankInfo.tier.borderClass} bg-gradient-to-r from-[#2b1a0f]/95 via-[#22150d]/95 to-[#18100a]/95 shadow-md`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <RankEmblem
+                        tierId={currentRankInfo.tier.id}
+                        division={currentRankInfo.division}
+                        size="sm"
+                      />
+                      <div className="min-w-0 leading-tight">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-mono text-lg sm:text-xl font-black tracking-tight text-amber-50 tabular-nums">
+                            {currentRankInfo.points.toLocaleString()}
+                          </span>
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                            PTS
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-amber-100/75 truncate">
+                          <span className={currentRankInfo.tier.textClass}>
+                            {currentRankInfo.label}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-sky-300 tabular-nums">
+                            RP {currentRpInfo.level}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      {claimableCounts.total > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[20px] h-[20px] rounded-full bg-amber-400 px-1.5 font-mono text-[10px] font-black text-[#1c1108]">
+                          {claimableCounts.total}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-0.5 rounded-lg bg-amber-400/15 border border-amber-300/35 px-2 py-1 text-[11px] font-extrabold text-amber-200 whitespace-nowrap">
+                        <span>POINTS</span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </span>
+                    </div>
+                  </button>
+
                   {/* 2x2 Menu Navigation Grid: MULTIPLAYER, LEVELS, CHARACTER, FRIENDS */}
                   <div className="mt-2 grid grid-cols-2 gap-1.5 sm:gap-2">
                     <button
@@ -4599,7 +4689,7 @@ export default function App() {
                     {startScreen === 'friends' && 'Friends'}
                     {startScreen === 'privacy' && 'Privacy & Safety'}
                     {startScreen === 'leaderboard' && 'Global Leaderboard'}
-                    {startScreen === 'ranks' && 'Rank, RP & Missions'}
+                    {startScreen === 'ranks' && 'Points & Rank'}
                     {startScreen === 'player_ranks' && 'Player Ranks'}
                   </h2>
 
@@ -4628,13 +4718,15 @@ export default function App() {
                   {startScreen === 'profile' && (
                     <PlayerProfilePanel
                       profile={playerProfile}
+                      customPhotoUrl={customProfilePhoto}
+                      onUpdateProfilePhoto={handleUpdateProfilePhoto}
                       firebaseUser={firebaseUser}
                       firestoreAccount={firestoreAccount}
                       syncState={syncState}
                       syncError={syncError}
                       authBusy={authBusy}
                       rankAndMissions={rankAndMissions}
-                      onOpenRankAndMissions={() => handleOpenRanksTab('rank')}
+                      onOpenRankAndMissions={() => handleOpenRanksTab('points')}
                       onUpdateIdentity={handleUpdateProfileIdentity}
                       onCreateFirestoreAccount={handleCreateFirestoreAccount}
                       onSignInFirestoreAccount={handleSignInFirestoreAccount}
@@ -4649,17 +4741,22 @@ export default function App() {
                     />
                   )}
 
-                  {/* SUB-SCREEN 0E: PUBG-Style Rank Tiers, RP Pass & Daily Missions */}
+                  {/* SUB-SCREEN 0E: Spacious Points Showcase, Rank Tiers, RP Pass & Daily Missions */}
                   {startScreen === 'ranks' && (
                     <RankAndMissionsPanel
                       state={rankAndMissions}
                       initialTab={rankPanelTab}
+                      playerUsername={playerProfile.username}
+                      playerAvatarId={playerProfile.avatarId}
+                      playerPhotoUrl={customProfilePhoto}
+                      currentWinStreak={playerProfile.currentWinStreak}
                       matchesWon={playerProfile.matchesWon}
                       matchesPlayed={playerProfile.matchesPlayed}
                       totalStars={totalCombinedStars}
                       onClaimMission={handleClaimDailyMission}
                       onClaimRpReward={handleClaimRpReward}
                       onEquipTitle={handleEquipRpTitle}
+                      onPlayNow={() => handleOpenStartSection('menu')}
                     />
                   )}
 
@@ -4672,6 +4769,7 @@ export default function App() {
                       syncError={syncError}
                       playerUsername={playerProfile.username}
                       playerAvatarId={playerProfile.avatarId}
+                      playerPhotoUrl={customProfilePhoto}
                       matchesWon={playerProfile.matchesWon}
                       matchesPlayed={playerProfile.matchesPlayed}
                       rankAndMissions={rankAndMissions}
@@ -4766,6 +4864,7 @@ export default function App() {
                       syncError={syncError}
                       playerUsername={playerProfile.username}
                       playerAvatarId={playerProfile.avatarId}
+                      playerPhotoUrl={customProfilePhoto}
                       refreshToken={leaderboardRefreshToken}
                       onCreateFirestoreAccount={handleCreateFirestoreAccount}
                       onSignInFirestoreAccount={handleSignInFirestoreAccount}

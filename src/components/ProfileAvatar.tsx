@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { getPresetById } from '../game/characterPresets';
+import { isSafeProfilePhotoSrc } from '../game/profilePhotoService';
 
 export interface ProfileAvatarOption {
   id: string;
@@ -32,15 +34,25 @@ export function getProfileAvatarOption(avatarId: string): ProfileAvatarOption {
 
 interface ProfileAvatarProps {
   avatarId: string;
+  photoUrl?: string | null;
+  alt?: string;
   sizeClass?: string;
   className?: string;
 }
 
 export function ProfileAvatar({
   avatarId,
+  photoUrl,
+  alt = 'Player profile picture',
   sizeClass = 'w-10 h-10',
   className = '',
 }: ProfileAvatarProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photoUrl]);
+
   if (avatarId === 'private') {
     return (
       <span
@@ -63,6 +75,22 @@ export function ProfileAvatar({
             fill="none"
           />
         </svg>
+      </span>
+    );
+  }
+
+  if (photoUrl && !imgFailed && isSafeProfilePhotoSrc(photoUrl)) {
+    return (
+      <span
+        className={`relative inline-flex items-center justify-center overflow-hidden rounded-full border border-amber-200/45 bg-[#231710] shrink-0 ${sizeClass} ${className}`}
+      >
+        <img
+          src={photoUrl}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
       </span>
     );
   }
