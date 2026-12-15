@@ -31,7 +31,9 @@ export function sanitizeWhatsAppPhone(raw?: string | null): string {
  */
 export function buildWhatsAppInviteMessage(options: WhatsAppInviteOptions): string {
   const cleanCode = normalizeInviteRoomCode(options.roomCode);
-  const inviteLink = buildRoomInviteUrl(cleanCode, options.baseUrl);
+  const inviteLink = buildRoomInviteUrl(cleanCode, options.baseUrl, {
+    openMultiplayerWhenNoRoom: true,
+  });
 
   const cleanHost = options.hostName?.trim();
   const cleanPin = options.roomPin?.trim();

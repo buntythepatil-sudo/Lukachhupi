@@ -39,6 +39,7 @@ import {
   buildRoomInviteUrl,
   isAiStudioSharedPreviewHost,
   isPrivateAiStudioDevHost,
+  parseInviteLinkTarget,
   toShareableAppUrl,
 } from '../inviteUrl';
 import { buildWhatsAppInviteMessage } from '../../components/WhatsAppInviteButton';
@@ -520,5 +521,39 @@ describe('Friends, Room Invites & Privacy Helpers', () => {
       'https://ais-pre-abc123-635366119837.asia-southeast1.run.app/?room=K7M9P2',
     );
     expect(waMessage).not.toContain('ais-dev-');
+
+    // General invite links (without a room code yet) still direct invitees straight to Multiplayer
+    const generalWaMessage = buildWhatsAppInviteMessage({
+      baseUrl: 'https://gullygame.example.com/',
+    });
+    expect(generalWaMessage).toContain(
+      'https://gullygame.example.com/?screen=online',
+    );
+  });
+
+  it('parses room and multiplayer invite targets from both query strings and hashes', () => {
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/?room=k7m-9p2'),
+    ).toEqual({ openMultiplayer: true, roomCode: 'K7M9P2' });
+
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/?join=ab12cd'),
+    ).toEqual({ openMultiplayer: true, roomCode: 'AB12CD' });
+
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/#room=xy98zt'),
+    ).toEqual({ openMultiplayer: true, roomCode: 'XY98ZT' });
+
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/?screen=online'),
+    ).toEqual({ openMultiplayer: true, roomCode: null });
+
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/#multiplayer'),
+    ).toEqual({ openMultiplayer: true, roomCode: null });
+
+    expect(
+      parseInviteLinkTarget('https://gullygame.example.com/'),
+    ).toEqual({ openMultiplayer: false, roomCode: null });
   });
 });

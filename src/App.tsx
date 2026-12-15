@@ -111,6 +111,7 @@ import {
   getShareableAppBaseUrl,
   isAiStudioSharedPreviewHost,
   isPrivateAiStudioDevHost,
+  parseInviteLinkTarget,
 } from './game/inviteUrl';
 import {
   CAMERA_MAX_SENSITIVITY,
@@ -400,6 +401,7 @@ export default function App() {
   const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [showOnlineRoster, setShowOnlineRoster] = useState(true);
   const [showSpectatorPicker, setShowSpectatorPicker] = useState(false);
+  const [initialInviteTarget] = useState(() => parseInviteLinkTarget());
   const [startScreen, setStartScreen] = useState<
     | 'menu'
     | 'levels'
@@ -412,7 +414,7 @@ export default function App() {
     | 'leaderboard'
     | 'ranks'
     | 'player_ranks'
-  >('menu');
+  >(() => (initialInviteTarget.openMultiplayer ? 'online' : 'menu'));
   const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('missions');
   const [privacyReturnScreen, setPrivacyReturnScreen] = useState<
     'menu' | 'settings' | 'friends'
@@ -499,8 +501,12 @@ export default function App() {
   const [liveStatusMap, setLiveStatusMap] = useState<
     Record<string, PlayerLiveStatus>
   >({});
-  const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState(
+    () => initialInviteTarget.roomCode ?? '',
+  );
+  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(
+    () => initialInviteTarget.roomCode,
+  );
   const [createRoomPin, setCreateRoomPin] = useState('');
   const [joinRoomPin, setJoinRoomPin] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -567,31 +573,51 @@ export default function App() {
     }
   }, [chatMessages, showChatDrawer]);
 
-  // Detect optional ?room=XXXXXX invite link on mount
+  // Keep invite URL navigation in sync if the URL query/hash changes while open
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const inviteCode = params.get('room');
-    if (inviteCode) {
-      const cleaned = inviteCode
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 6);
-      if (cleaned.length >= 4) {
-        setJoinCodeInput(cleaned);
-        setInvitedRoomCode(cleaned);
-        setStartScreen('online');
+    const syncInviteFromLocation = () => {
+      const target = parseInviteLinkTarget();
+      if (!target.openMultiplayer) return;
+      if (target.roomCode) {
+        setJoinCodeInput(target.roomCode);
+        setInvitedRoomCode(target.roomCode);
       }
-    }
+      setStartScreen('online');
+    };
+
+    window.addEventListener('popstate', syncInviteFromLocation);
+    window.addEventListener('hashchange', syncInviteFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncInviteFromLocation);
+      window.removeEventListener('hashchange', syncInviteFromLocation);
+    };
   }, []);
 
-  // Clear the incoming ?room= invite banner once the player enters a room
+  // Clear incoming invite URL params once the player enters a room
   useEffect(() => {
     if (!onlineRoom) return;
     setInvitedRoomCode(null);
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.has('room')) {
-        url.searchParams.delete('room');
+      let mutated = false;
+      for (const param of ['room', 'join', 'code', 'screen', 'mode', 'invite']) {
+        if (url.searchParams.has(param)) {
+          url.searchParams.delete(param);
+          mutated = true;
+        }
+      }
+      const rawHash = url.hash.replace(/^#\/?/, '').toLowerCase();
+      if (
+        rawHash === 'online' ||
+        rawHash === 'multiplayer' ||
+        rawHash.startsWith('room=') ||
+        rawHash.startsWith('join=') ||
+        rawHash.startsWith('code=')
+      ) {
+        url.hash = '';
+        mutated = true;
+      }
+      if (mutated) {
         window.history.replaceState({}, '', url.toString());
       }
     } catch {
@@ -1224,6 +1250,9 @@ export default function App() {
       setSelectedLevelId(snapshot.currentLevelId);
     });
     engineRef.current = engine;
+    engine.setStartShowcaseMode(
+      initialInviteTarget.openMultiplayer ? 'panel' : 'menu',
+    );
 
     const mpClient = new MultiplayerClient({
       onStatusChange: (status) => {
@@ -2224,8 +2253,25 @@ export default function App() {
     setInvitedRoomCode(null);
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.has('room')) {
-        url.searchParams.delete('room');
+      let mutated = false;
+      for (const param of ['room', 'join', 'code', 'screen', 'mode', 'invite']) {
+        if (url.searchParams.has(param)) {
+          url.searchParams.delete(param);
+          mutated = true;
+        }
+      }
+      const rawHash = url.hash.replace(/^#\/?/, '').toLowerCase();
+      if (
+        rawHash === 'online' ||
+        rawHash === 'multiplayer' ||
+        rawHash.startsWith('room=') ||
+        rawHash.startsWith('join=') ||
+        rawHash.startsWith('code=')
+      ) {
+        url.hash = '';
+        mutated = true;
+      }
+      if (mutated) {
         window.history.replaceState({}, '', url.toString());
       }
     } catch {
@@ -5137,7 +5183,9 @@ export default function App() {
                         </p>
                       </div>
                       <a
-                        href={getShareableAppBaseUrl()}
+                        href={buildRoomInviteUrl(null, undefined, {
+                          openMultiplayerWhenNoRoom: true,
+                        })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-3.5 py-1.5 text-xs font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-200"
@@ -5162,7 +5210,7 @@ export default function App() {
                                   You&apos;re Invited to Room {invitedRoomCode}!
                                 </div>
                                 <p className="text-[10px] text-emerald-200/80 leading-snug">
-                                  Tap below to jump straight into your friend&apos;s room (enter PIN below if locked).
+                                  Tap below to jump straight into your friend&apos;s room.
                                 </p>
                               </div>
                             </div>
@@ -5175,6 +5223,24 @@ export default function App() {
                               <X className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
+                          <input
+                            id="invited-room-pin-input"
+                            type="password"
+                            inputMode="text"
+                            value={joinRoomPin}
+                            onChange={(e) =>
+                              setJoinRoomPin(
+                                e.target.value
+                                  .replace(/[^A-Za-z0-9]/g, '')
+                                  .slice(0, 12),
+                              )
+                            }
+                            placeholder="Optional Room PIN (only if host set one)"
+                            maxLength={12}
+                            autoComplete="off"
+                            aria-label="Optional room PIN for invited room"
+                            className="w-full min-h-[34px] rounded-lg border border-emerald-300/25 bg-[#0e2217] px-2.5 py-1 text-[11px] text-emerald-50 placeholder:text-emerald-200/45 focus:border-emerald-300 focus:outline-none select-text"
+                          />
                           <button
                             type="button"
                             onClick={() => handleJoinRoom(undefined, invitedRoomCode)}

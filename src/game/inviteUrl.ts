@@ -69,26 +69,112 @@ export function getShareableAppBaseUrl(customBaseUrl?: string): string {
   }
 }
 
+export interface BuildRoomInviteUrlOptions {
+  /** When no roomCode is provided, append ?screen=online so invitees land directly in Multiplayer */
+  openMultiplayerWhenNoRoom?: boolean;
+}
+
 export function buildRoomInviteUrl(
   roomCode?: string | null,
   customBaseUrl?: string,
+  options?: BuildRoomInviteUrlOptions,
 ): string {
   const cleanCode = normalizeInviteRoomCode(roomCode);
   const baseUrl = getShareableAppBaseUrl(customBaseUrl);
+  const openMultiplayer = Boolean(options?.openMultiplayerWhenNoRoom);
 
   if (!baseUrl) {
-    return cleanCode ? `?room=${cleanCode}` : '';
+    if (cleanCode) return `?room=${cleanCode}`;
+    return openMultiplayer ? '?screen=online' : '';
   }
 
   try {
     const parsed = new URL(baseUrl);
     if (cleanCode) {
       parsed.searchParams.set('room', cleanCode);
+      parsed.searchParams.delete('screen');
     } else {
       parsed.searchParams.delete('room');
+      if (openMultiplayer) {
+        parsed.searchParams.set('screen', 'online');
+      }
     }
     return parsed.toString();
   } catch {
-    return cleanCode ? `${baseUrl}?room=${cleanCode}` : baseUrl;
+    if (cleanCode) return `${baseUrl}?room=${cleanCode}`;
+    return openMultiplayer ? `${baseUrl}?screen=online` : baseUrl;
   }
+}
+
+export interface ParsedInviteLinkTarget {
+  openMultiplayer: boolean;
+  roomCode: string | null;
+}
+
+/**
+ * Parses room or multiplayer invite parameters from either the URL query string
+ * (`?room=CODE`, `?join=CODE`, `?screen=online`, `?mode=online`, `?invite=1`)
+ * or URL hash (`#room=CODE`, `#online`, `#multiplayer`).
+ */
+export function parseInviteLinkTarget(
+  rawHref?: string,
+): ParsedInviteLinkTarget {
+  const href =
+    rawHref ?? (typeof window !== 'undefined' ? window.location.href : '');
+  if (!href) {
+    return { openMultiplayer: false, roomCode: null };
+  }
+
+  try {
+    const parsed = new URL(href, 'http://localhost');
+    const searchParams = parsed.searchParams;
+    const rawHash = parsed.hash.replace(/^#\/?/, '').replace(/^\?/, '');
+    const hashParams = new URLSearchParams(rawHash);
+
+    const rawRoom =
+      searchParams.get('room') ??
+      searchParams.get('join') ??
+      searchParams.get('code') ??
+      hashParams.get('room') ??
+      hashParams.get('join') ??
+      hashParams.get('code');
+
+    const cleanedCode = normalizeInviteRoomCode(rawRoom);
+    if (cleanedCode.length >= 4) {
+      return { openMultiplayer: true, roomCode: cleanedCode };
+    }
+
+    const screenParam = (
+      searchParams.get('screen') ??
+      searchParams.get('mode') ??
+      hashParams.get('screen') ??
+      hashParams.get('mode') ??
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const inviteParam = (
+      searchParams.get('invite') ??
+      hashParams.get('invite') ??
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const hashLower = rawHash.trim().toLowerCase();
+
+    if (
+      screenParam === 'online' ||
+      screenParam === 'multiplayer' ||
+      inviteParam === '1' ||
+      inviteParam === 'true' ||
+      hashLower === 'online' ||
+      hashLower === 'multiplayer'
+    ) {
+      return { openMultiplayer: true, roomCode: null };
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+
+  return { openMultiplayer: false, roomCode: null };
 }
