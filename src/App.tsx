@@ -31,6 +31,7 @@ import {
   Hand,
   Handshake,
   Link2,
+  Loader2,
   Lock,
   LogOut,
   MapPin,
@@ -516,6 +517,10 @@ export default function App() {
   const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(
     () => initialInviteTarget.roomCode,
   );
+  const [autoJoiningRoomCode, setAutoJoiningRoomCode] = useState<string | null>(
+    () => initialInviteTarget.roomCode,
+  );
+  const autoJoinedRoomCodeRef = useRef<string | null>(null);
   const [createRoomPin, setCreateRoomPin] = useState('');
   const [joinRoomPin, setJoinRoomPin] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -590,6 +595,9 @@ export default function App() {
       if (target.roomCode) {
         setJoinCodeInput(target.roomCode);
         setInvitedRoomCode(target.roomCode);
+        if (autoJoinedRoomCodeRef.current !== target.roomCode) {
+          setAutoJoiningRoomCode(target.roomCode);
+        }
       }
       setStartScreen('online');
     };
@@ -606,6 +614,7 @@ export default function App() {
   useEffect(() => {
     if (!onlineRoom) return;
     setInvitedRoomCode(null);
+    setAutoJoiningRoomCode(null);
     try {
       const url = new URL(window.location.href);
       let mutated = false;
@@ -1309,6 +1318,8 @@ export default function App() {
         localOnlinePlayerIdRef.current = playerId;
 
         if (room && playerId) {
+          setAutoJoiningRoomCode(null);
+          setInvitedRoomCode(null);
           const nextMap: Record<string, PlayerLiveStatus> = {};
           for (const p of room.players) {
             nextMap[p.id] = p.liveStatus;
@@ -1408,6 +1419,7 @@ export default function App() {
         pushSafetyNotice(message);
       },
       onError: (message) => {
+        setAutoJoiningRoomCode(null);
         setRoomError(message);
       },
     });
@@ -1428,10 +1440,46 @@ export default function App() {
       engine.setOnlineCallbacks(null, null, null, null, null);
       mpClient.dispose();
       mpClientRef.current = null;
+      autoJoinedRoomCodeRef.current = null;
       engine.dispose();
       engineRef.current = null;
     };
   }, [pushSafetyNotice]);
+
+  const customizationRef = useRef(customization);
+  customizationRef.current = customization;
+  const joinRoomPinRef = useRef(joinRoomPin);
+  joinRoomPinRef.current = joinRoomPin;
+
+  // Auto-join invited room directly when opening an invite link (?room=CODE / #room=CODE)
+  useEffect(() => {
+    if (!invitedRoomCode || onlineRoom) return;
+    if (autoJoinedRoomCodeRef.current === invitedRoomCode) return;
+    const mpClient = mpClientRef.current;
+    if (!mpClient) return;
+
+    autoJoinedRoomCodeRef.current = invitedRoomCode;
+    setAutoJoiningRoomCode(invitedRoomCode);
+    setRoomError(null);
+    setStartScreen('online');
+
+    const targetCode = invitedRoomCode;
+    void getVerifiedAuthToken().then((authToken) => {
+      if (
+        !mpClientRef.current ||
+        autoJoinedRoomCodeRef.current !== targetCode
+      ) {
+        return;
+      }
+      mpClientRef.current.joinRoom(
+        targetCode,
+        customizationRef.current,
+        authToken,
+        profileRef.current.avatarId,
+        joinRoomPinRef.current.trim() || undefined,
+      );
+    });
+  }, [invitedRoomCode, onlineRoom]);
 
   // Keep the live 3D character showcase on the start screen synchronized with every edit
   useEffect(() => {
@@ -2296,6 +2344,7 @@ export default function App() {
 
   const handleDismissInvitedRoom = () => {
     setInvitedRoomCode(null);
+    setAutoJoiningRoomCode(null);
     try {
       const url = new URL(window.location.href);
       let mutated = false;
@@ -4294,9 +4343,11 @@ export default function App() {
         const startContainerWidthClass =
           startScreen === 'ranks'
             ? 'max-w-[780px]'
-            : startScreen === 'profile'
-              ? 'max-w-[520px]'
-              : 'max-w-[430px]';
+            : startScreen === 'player_ranks' || startScreen === 'leaderboard'
+              ? 'max-w-[580px]'
+              : startScreen === 'profile'
+                ? 'max-w-[520px]'
+                : 'max-w-[430px]';
 
         return (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden">
@@ -5314,14 +5365,22 @@ export default function App() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#1b9c4b] text-white shrink-0">
-                                <WhatsAppLogoIcon className="w-4 h-4" />
+                                {autoJoiningRoomCode === invitedRoomCode ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                                ) : (
+                                  <WhatsAppLogoIcon className="w-4 h-4" />
+                                )}
                               </span>
                               <div className="min-w-0">
                                 <div className="text-[11px] sm:text-xs font-bold text-emerald-100">
-                                  You&apos;re Invited to Room {invitedRoomCode}!
+                                  {autoJoiningRoomCode === invitedRoomCode
+                                    ? `Joining Room ${invitedRoomCode}...`
+                                    : `You're Invited to Room ${invitedRoomCode}!`}
                                 </div>
                                 <p className="text-[10px] text-emerald-200/80 leading-snug">
-                                  Tap below to jump straight into your friend&apos;s room.
+                                  {autoJoiningRoomCode === invitedRoomCode
+                                    ? 'Connecting you straight into your friend’s room...'
+                                    : 'Enter the PIN if required or tap below to retry joining.'}
                                 </p>
                               </div>
                             </div>
@@ -5334,32 +5393,39 @@ export default function App() {
                               <X className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
-                          <input
-                            id="invited-room-pin-input"
-                            type="password"
-                            inputMode="text"
-                            value={joinRoomPin}
-                            onChange={(e) =>
-                              setJoinRoomPin(
-                                e.target.value
-                                  .replace(/[^A-Za-z0-9]/g, '')
-                                  .slice(0, 12),
-                              )
-                            }
-                            placeholder="Optional Room PIN (only if host set one)"
-                            maxLength={12}
-                            autoComplete="off"
-                            aria-label="Optional room PIN for invited room"
-                            className="w-full min-h-[34px] rounded-lg border border-emerald-300/25 bg-[#0e2217] px-2.5 py-1 text-[11px] text-emerald-50 placeholder:text-emerald-200/45 focus:border-emerald-300 focus:outline-none select-text"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleJoinRoom(undefined, invitedRoomCode)}
-                            className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#1b9c4b] hover:bg-[#22b358] active:scale-[0.98] px-3 py-1.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-300"
-                          >
-                            <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>Join Room {invitedRoomCode} Now</span>
-                          </button>
+                          {autoJoiningRoomCode !== invitedRoomCode && (
+                            <>
+                              <input
+                                id="invited-room-pin-input"
+                                type="password"
+                                inputMode="text"
+                                value={joinRoomPin}
+                                onChange={(e) =>
+                                  setJoinRoomPin(
+                                    e.target.value
+                                      .replace(/[^A-Za-z0-9]/g, '')
+                                      .slice(0, 12),
+                                  )
+                                }
+                                placeholder="Optional Room PIN (only if host set one)"
+                                maxLength={12}
+                                autoComplete="off"
+                                aria-label="Optional room PIN for invited room"
+                                className="w-full min-h-[34px] rounded-lg border border-emerald-300/25 bg-[#0e2217] px-2.5 py-1 text-[11px] text-emerald-50 placeholder:text-emerald-200/45 focus:border-emerald-300 focus:outline-none select-text"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAutoJoiningRoomCode(invitedRoomCode);
+                                  handleJoinRoom(undefined, invitedRoomCode);
+                                }}
+                                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#1b9c4b] hover:bg-[#22b358] active:scale-[0.98] px-3 py-1.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-300"
+                              >
+                                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span>Join Room {invitedRoomCode} Now</span>
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
 
