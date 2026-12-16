@@ -42,19 +42,30 @@ import {
   ACCOUNT_SESSION_COOKIE_NAME,
   buildAccountSessionCookieHeader,
   buildClearAccountSessionCookieHeader,
+  buildClearPersistentSessionIdCookieHeader,
+  buildPersistentSessionIdCookieHeader,
   checkAuthRateLimit,
   deleteFirestoreAccount,
+  extractSessionIdFromToken,
   fetchFirestoreAccountProfile,
+  fetchGoogleUserProfileWithToken,
   isTrustedCookieMutationRequest,
+  listAllAccountHandlesFromFirestore,
+  listAllRegisteredRanksFromFirestore,
   loginFirestoreAccount,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
   parseCookieHeaderValue,
+  PERSISTENT_SESSION_COOKIE_NAME,
   recordVerifiedMatchOutcomeToFirestoreAccount,
   registerFirestoreAccount,
   requestPasswordResetOtp,
   resetFirestoreAccountPassword,
+  resolveFirestoreSessionFromCredentials,
+  revokeFirestorePersistentSession,
   saveFirestoreAccountProfile,
+  touchFirestorePersistentSession,
+  upsertGoogleRegisteredRankWithToken,
   validateAccountRecoveryEmail,
   validateSessionKeyConfiguration,
   verifyFirestoreSessionToken,
@@ -828,17 +839,40 @@ function sanitizeAvatarId(raw: unknown, fallback = 'raju'): string {
 
 async function verifyAnyAuthToken(
   rawToken: string | null | undefined,
+  rawSessionId?: string | null | undefined,
 ): Promise<VerifiedFirebaseUser | null> {
-  if (!rawToken || typeof rawToken !== 'string') return null;
-  const fsSession = verifyFirestoreSessionToken(rawToken);
-  if (fsSession) {
-    return {
-      uid: fsSession.uid,
-      email: null,
-      name: fsSession.username,
-      emailVerified: true,
-    };
+  if (typeof rawToken === 'string' && rawToken.trim()) {
+    const fsSession = verifyFirestoreSessionToken(rawToken);
+    if (fsSession) {
+      return {
+        uid: fsSession.uid,
+        email: null,
+        name: fsSession.username,
+        emailVerified: true,
+      };
+    }
   }
+  const sid =
+    extractSessionIdFromToken(rawSessionId) ??
+    extractSessionIdFromToken(rawToken);
+  if (sid) {
+    const resolved = await resolveFirestoreSessionFromCredentials({
+      token: rawToken,
+      sessionId: sid,
+    });
+    if (resolved.session) {
+      return {
+        uid: resolved.session.uid,
+        email: null,
+        name: resolved.session.username,
+        emailVerified: true,
+      };
+    }
+    if (extractSessionIdFromToken(rawToken)) {
+      return null;
+    }
+  }
+  if (!rawToken || typeof rawToken !== 'string') return null;
   return verifyFirebaseIdToken(rawToken);
 }
 
@@ -867,6 +901,25 @@ function attachVerifiedAuthAsync(
       uid: fsSession.uid,
       username: fsSession.username || player.name,
       avatarId: player.avatarId,
+    });
+    return;
+  }
+  const sid = extractSessionIdFromToken(rawAuthToken);
+  if (sid) {
+    void resolveFirestoreSessionFromCredentials({ sessionId: sid }).then((resolved) => {
+      if (!resolved.session) return;
+      player.authUid = resolved.session.uid;
+      player.fsSession = resolved.session;
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: resolved.session.uid,
+        username: resolved.profile?.username || resolved.session.username || player.name,
+        avatarId: resolved.profile?.avatarId || player.avatarId,
+        seededWins: resolved.profile?.matchesWon,
+        seededPlayed: resolved.profile?.matchesPlayed,
+        seededCompletedLevels: resolved.profile?.completedLevels,
+        seededRankPoints: resolved.profile?.rankPoints,
+        seededPeakRankPoints: resolved.profile?.peakRankPoints,
+      });
     });
     return;
   }
@@ -1208,15 +1261,27 @@ export function createMultiplayerHub(
       for (const p of room.players.values()) {
         if (!p.fsSession || p.joinedAsSpectator) continue;
         const playerWon = p.role === winningRole;
-        void recordVerifiedMatchOutcomeToFirestoreAccount(p.fsSession, {
-          levelId: room.levelId,
-          playerRole: p.role,
-          playerWon,
-          playerCaught: p.caught,
-          timeRemaining: room.timeRemaining,
-          remainingHiders,
-          totalHiders: Math.max(1, totalHiders),
-        }).catch(() => {});
+        const latestRec = p.authUid
+          ? verifiedLeaderboardStore.getPointsLeaderboardSnapshot(p.authUid).currentUser
+          : null;
+        void recordVerifiedMatchOutcomeToFirestoreAccount(
+          p.fsSession,
+          {
+            levelId: room.levelId,
+            playerRole: p.role,
+            playerWon,
+            playerCaught: p.caught,
+            timeRemaining: room.timeRemaining,
+            remainingHiders,
+            totalHiders: Math.max(1, totalHiders),
+          },
+          latestRec
+            ? {
+                rankPoints: latestRec.rankPoints,
+                peakRankPoints: latestRec.peakRankPoints,
+              }
+            : undefined,
+        ).catch(() => {});
       }
     }
     room.activeMatchId = null;
@@ -2992,19 +3057,69 @@ async function startServer(): Promise<void> {
 
   const extractAccountAuth = (
     req: express.Request,
-  ): { token: string | null; viaCookie: boolean } => {
+  ): { token: string | null; sessionId: string | null; viaCookie: boolean } => {
     const bearer = extractBearerToken(req.headers.authorization);
-    if (bearer) {
-      return { token: bearer, viaCookie: false };
-    }
+    const headerSessionRaw =
+      typeof req.headers['x-gully-session'] === 'string'
+        ? req.headers['x-gully-session']
+        : null;
+    const headerSessionId = extractSessionIdFromToken(headerSessionRaw);
     const cookieToken = parseCookieHeaderValue(
       req.headers.cookie,
       ACCOUNT_SESSION_COOKIE_NAME,
     );
-    if (cookieToken) {
-      return { token: cookieToken, viaCookie: true };
+    const cookieSidRaw = parseCookieHeaderValue(
+      req.headers.cookie,
+      PERSISTENT_SESSION_COOKIE_NAME,
+    );
+    const cookieSid = extractSessionIdFromToken(cookieSidRaw);
+
+    const token = bearer ?? cookieToken ?? null;
+    const sessionId =
+      headerSessionId ??
+      extractSessionIdFromToken(bearer) ??
+      cookieSid ??
+      null;
+    const viaCookie = !bearer && !headerSessionId && Boolean(cookieToken || cookieSid);
+    return { token, sessionId, viaCookie };
+  };
+
+  let lastFirestoreHydrationAt = 0;
+  let activeHydrationPromise: Promise<void> | null = null;
+  const HYDRATION_STALE_MS = 30_000;
+
+  const ensureRegisteredPlayersHydrated = async (force = false): Promise<void> => {
+    const now = Date.now();
+    if (!force && now - lastFirestoreHydrationAt < HYDRATION_STALE_MS) {
+      return;
     }
-    return { token: null, viaCookie: false };
+    if (activeHydrationPromise) {
+      return activeHydrationPromise;
+    }
+    activeHydrationPromise = (async () => {
+      try {
+        const [handlesRes, ranksRes] = await Promise.allSettled([
+          listAllAccountHandlesFromFirestore(),
+          listAllRegisteredRanksFromFirestore(),
+        ]);
+        const handles = handlesRes.status === 'fulfilled' ? handlesRes.value : [];
+        const registeredRanks = ranksRes.status === 'fulfilled' ? ranksRes.value : [];
+        if (handles.length > 0 || registeredRanks.length > 0) {
+          verifiedLeaderboardStore.hydrateFromFirestoreSnapshot({
+            handles,
+            registeredRanks,
+          });
+        }
+        if (handlesRes.status === 'fulfilled' || ranksRes.status === 'fulfilled') {
+          lastFirestoreHydrationAt = Date.now();
+        }
+      } catch (err) {
+        console.warn('Registered players hydration warning:', err);
+      } finally {
+        activeHydrationPromise = null;
+      }
+    })();
+    return activeHydrationPromise;
   };
 
   const enforceCookieMutationCsrf = (
@@ -3070,15 +3185,23 @@ async function startServer(): Promise<void> {
         seededWins: result.profile.matchesWon,
         seededPlayed: result.profile.matchesPlayed,
         seededCompletedLevels: result.profile.completedLevels,
+        seededRankPoints: result.profile.rankPoints,
+        seededPeakRankPoints: result.profile.peakRankPoints,
       });
+      const secureReq = isHttpsRequest(req);
       res.append(
         'Set-Cookie',
-        buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
+        buildAccountSessionCookieHeader(result.token, secureReq),
+      );
+      res.append(
+        'Set-Cookie',
+        buildPersistentSessionIdCookieHeader(result.sessionId, secureReq),
       );
       res.status(201).json({
         account: result.account,
         profile: result.profile,
         token: result.token,
+        sessionId: result.sessionId,
       });
     } catch (err) {
       console.error('Firestore account registration error:', err);
@@ -3129,15 +3252,23 @@ async function startServer(): Promise<void> {
         seededWins: result.profile.matchesWon,
         seededPlayed: result.profile.matchesPlayed,
         seededCompletedLevels: result.profile.completedLevels,
+        seededRankPoints: result.profile.rankPoints,
+        seededPeakRankPoints: result.profile.peakRankPoints,
       });
+      const secureReq = isHttpsRequest(req);
       res.append(
         'Set-Cookie',
-        buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
+        buildAccountSessionCookieHeader(result.token, secureReq),
+      );
+      res.append(
+        'Set-Cookie',
+        buildPersistentSessionIdCookieHeader(result.sessionId, secureReq),
       );
       res.json({
         account: result.account,
         profile: result.profile,
         token: result.token,
+        sessionId: result.sessionId,
       });
     } catch (err) {
       console.error('Firestore account login error:', err);
@@ -3298,40 +3429,70 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/accounts/logout', (req, res) => {
+  app.post('/api/accounts/logout', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { viaCookie } = extractAccountAuth(req);
+    const { token, sessionId, viaCookie } = extractAccountAuth(req);
     if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
       return;
     }
+    const tokenSession = verifyFirestoreSessionToken(token);
+    const sidToRevoke = sessionId ?? tokenSession?.sessionId ?? null;
+    if (sidToRevoke) {
+      await revokeFirestorePersistentSession(sidToRevoke);
+    }
+    const secureReq = isHttpsRequest(req);
     res.append(
       'Set-Cookie',
-      buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+      buildClearAccountSessionCookieHeader(secureReq),
+    );
+    res.append(
+      'Set-Cookie',
+      buildClearPersistentSessionIdCookieHeader(secureReq),
     );
     res.json({ ok: true });
   });
 
   app.get('/api/accounts/me', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { token, viaCookie } = extractAccountAuth(req);
-    const session = verifyFirestoreSessionToken(token);
+    const { token, sessionId, viaCookie } = extractAccountAuth(req);
+    const resolved = await resolveFirestoreSessionFromCredentials({
+      token,
+      sessionId,
+    });
+    if (resolved.retryableError) {
+      res.status(503).json({
+        error: 'Temporarily unable to reach account store. Staying signed in.',
+      });
+      return;
+    }
+    const session = resolved.session;
     if (!session) {
+      const secureReq = isHttpsRequest(req);
       if (viaCookie) {
         res.append(
           'Set-Cookie',
-          buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+          buildClearAccountSessionCookieHeader(secureReq),
+        );
+        res.append(
+          'Set-Cookie',
+          buildClearPersistentSessionIdCookieHeader(secureReq),
         );
       }
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
     }
     try {
-      const profile = await fetchFirestoreAccountProfile(session);
+      const profile = resolved.profile ?? (await fetchFirestoreAccountProfile(session));
       if (!profile) {
+        const secureReq = isHttpsRequest(req);
         if (viaCookie) {
           res.append(
             'Set-Cookie',
-            buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+            buildClearAccountSessionCookieHeader(secureReq),
+          );
+          res.append(
+            'Set-Cookie',
+            buildClearPersistentSessionIdCookieHeader(secureReq),
           );
         }
         res.status(404).json({ error: 'Account profile not found.' });
@@ -3344,19 +3505,33 @@ async function startServer(): Promise<void> {
         seededWins: profile.matchesWon,
         seededPlayed: profile.matchesPlayed,
         seededCompletedLevels: profile.completedLevels,
+        seededRankPoints: profile.rankPoints,
+        seededPeakRankPoints: profile.peakRankPoints,
       });
-      // Refresh sliding session cookie and return an active token for JS memory
+      // Refresh sliding session cookies/token and extend Firestore session expiration
+      const activeSessionId = session.sessionId ?? sessionId ?? undefined;
+      if (activeSessionId) {
+        void touchFirestorePersistentSession(activeSessionId);
+      }
       const refreshedToken = mintFirestoreSessionToken({
         uid: session.uid,
         username: profile.username,
         usernameLower: session.usernameLower,
         profileKey: session.profileKey,
         authProofId: session.authProofId,
+        sessionId: activeSessionId,
       });
+      const secureReq = isHttpsRequest(req);
       res.append(
         'Set-Cookie',
-        buildAccountSessionCookieHeader(refreshedToken, isHttpsRequest(req)),
+        buildAccountSessionCookieHeader(refreshedToken, secureReq),
       );
+      if (activeSessionId) {
+        res.append(
+          'Set-Cookie',
+          buildPersistentSessionIdCookieHeader(activeSessionId, secureReq),
+        );
+      }
       res.json({
         account: {
           uid: session.uid,
@@ -3366,20 +3541,29 @@ async function startServer(): Promise<void> {
         },
         profile,
         token: refreshedToken,
+        sessionId: activeSessionId,
       });
     } catch (err) {
       console.error('Firestore account fetch error:', err);
-      res.status(500).json({ error: 'Could not load your Firestore profile.' });
+      res.status(503).json({ error: 'Could not load your Firestore profile right now.' });
     }
   });
 
   app.patch('/api/accounts/profile', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { token, viaCookie } = extractAccountAuth(req);
+    const { token, sessionId, viaCookie } = extractAccountAuth(req);
     if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
       return;
     }
-    const session = verifyFirestoreSessionToken(token);
+    const resolved = await resolveFirestoreSessionFromCredentials({
+      token,
+      sessionId,
+    });
+    if (resolved.retryableError) {
+      res.status(503).json({ error: 'Account service temporarily unavailable.' });
+      return;
+    }
+    const session = resolved.session;
     if (!session) {
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
@@ -3414,6 +3598,8 @@ async function startServer(): Promise<void> {
         seededWins: updated.matchesWon,
         seededPlayed: updated.matchesPlayed,
         seededCompletedLevels: updated.completedLevels,
+        seededRankPoints: updated.rankPoints,
+        seededPeakRankPoints: updated.peakRankPoints,
       });
       res.json({
         account: {
@@ -3439,11 +3625,15 @@ async function startServer(): Promise<void> {
       });
       return;
     }
-    const { token, viaCookie } = extractAccountAuth(req);
+    const { token, sessionId, viaCookie } = extractAccountAuth(req);
     if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
       return;
     }
-    const session = verifyFirestoreSessionToken(token);
+    const resolved = await resolveFirestoreSessionFromCredentials({
+      token,
+      sessionId,
+    });
+    const session = resolved.session;
     if (!session) {
       res.status(401).json({ error: 'Account session expired. Please sign in again.' });
       return;
@@ -3459,9 +3649,14 @@ async function startServer(): Promise<void> {
         return;
       }
       verifiedLeaderboardStore.removePlayer(session.uid);
+      const secureReq = isHttpsRequest(req);
       res.append(
         'Set-Cookie',
-        buildClearAccountSessionCookieHeader(isHttpsRequest(req)),
+        buildClearAccountSessionCookieHeader(secureReq),
+      );
+      res.append(
+        'Set-Cookie',
+        buildClearPersistentSessionIdCookieHeader(secureReq),
       );
       res.json({ ok: true });
     } catch (err) {
@@ -3478,8 +3673,9 @@ async function startServer(): Promise<void> {
         ? rawPeriod
         : 'all_time';
 
-    const { token } = extractAccountAuth(req);
-    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser =
+      token || sessionId ? await verifyAnyAuthToken(token, sessionId) : null;
 
     const snapshot = verifiedLeaderboardStore.getLeaderboardSnapshot(
       period,
@@ -3489,10 +3685,16 @@ async function startServer(): Promise<void> {
     res.json(snapshot);
   });
 
-  // Signed Players Ranks (Top 100 signed-in players ordered strictly by server rankPoints)
+  // Registered Players Ranks (All registered players ordered strictly by server rankPoints)
   app.get('/api/ranks', async (req, res) => {
-    const { token } = extractAccountAuth(req);
-    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
+    await Promise.race([
+      ensureRegisteredPlayersHydrated(false),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser =
+      token || sessionId ? await verifyAnyAuthToken(token, sessionId) : null;
 
     const snapshot = verifiedLeaderboardStore.getPointsLeaderboardSnapshot(
       verifiedUser?.uid ?? null,
@@ -3501,14 +3703,15 @@ async function startServer(): Promise<void> {
     res.json(snapshot);
   });
 
-  // Registers or syncs an authenticated player's identity in the signed-player rank table
+  // Registers or syncs an authenticated player's identity in the registered-player rank table
   app.post('/api/ranks/sync', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { token, viaCookie } = extractAccountAuth(req);
+    const { token, sessionId, viaCookie } = extractAccountAuth(req);
     if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
       return;
     }
-    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
+    const verifiedUser =
+      token || sessionId ? await verifyAnyAuthToken(token, sessionId) : null;
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -3521,29 +3724,92 @@ async function startServer(): Promise<void> {
     let seededWins: number | undefined;
     let seededPlayed: number | undefined;
     let seededCompletedLevels: number[] | undefined;
+    let seededRankPoints: number | undefined;
+    let seededPeakRankPoints: number | undefined;
     let fallbackName = verifiedUser.name ?? 'Village Kid';
     let fallbackAvatar: unknown = body.avatarId;
 
-    const fsSession = token ? verifyFirestoreSessionToken(token) : null;
-    if (fsSession) {
-      const fsProfile = await fetchFirestoreAccountProfile(fsSession).catch(() => null);
+    const resolvedFs = await resolveFirestoreSessionFromCredentials({
+      token,
+      sessionId,
+    });
+    if (resolvedFs.session) {
+      const fsProfile =
+        resolvedFs.profile ??
+        (await fetchFirestoreAccountProfile(resolvedFs.session).catch(() => null));
       if (fsProfile) {
         seededWins = fsProfile.matchesWon;
         seededPlayed = fsProfile.matchesPlayed;
         seededCompletedLevels = fsProfile.completedLevels;
+        seededRankPoints = fsProfile.rankPoints;
+        seededPeakRankPoints = fsProfile.peakRankPoints;
         fallbackName = fsProfile.username;
         fallbackAvatar = fsProfile.avatarId;
       }
+    } else if (token) {
+      // Google Sign-In Firebase ID token: hydrate from /users/{uid} and persist to /registeredRanks/{uid}
+      const googleProfile = await fetchGoogleUserProfileWithToken(
+        verifiedUser.uid,
+        token,
+      );
+      if (googleProfile) {
+        seededWins = googleProfile.wins;
+        seededPlayed = googleProfile.matchesPlayed;
+        seededCompletedLevels = googleProfile.completedLevels;
+        fallbackName =
+          typeof body.username === 'string' && body.username.trim()
+            ? body.username.trim()
+            : googleProfile.username;
+        fallbackAvatar =
+          typeof body.avatarId === 'string' && body.avatarId.trim()
+            ? body.avatarId.trim()
+            : googleProfile.avatarId;
+      }
     }
 
-    const record = verifiedLeaderboardStore.ensureSignedPlayer({
+    let record = verifiedLeaderboardStore.ensureSignedPlayer({
       uid: verifiedUser.uid,
       username: body.username ?? fallbackName,
       avatarId: fallbackAvatar,
       seededWins,
       seededPlayed,
       seededCompletedLevels,
+      seededRankPoints,
+      seededPeakRankPoints,
     });
+
+    if (!resolvedFs.session && token) {
+      const remoteRank = await upsertGoogleRegisteredRankWithToken(
+        {
+          uid: record.uid,
+          username: record.username,
+          avatarId: record.avatarId,
+          rankPoints: record.rankPoints,
+          peakRankPoints: record.peakRankPoints,
+          wins: record.allTimeWins,
+          matchesPlayed: record.matchesPlayed,
+          completedLevelsCount: Math.max(
+            record.completedLevels.length,
+            record.completedLevelsCountHint ?? 0,
+          ),
+          mode: 'sync',
+        },
+        token,
+      );
+      if (remoteRank) {
+        record = verifiedLeaderboardStore.ensureSignedPlayer({
+          uid: remoteRank.uid,
+          username: remoteRank.username,
+          avatarId: remoteRank.avatarId,
+          seededWins: remoteRank.wins,
+          seededPlayed: remoteRank.matchesPlayed,
+          seededCompletedLevelsCount: remoteRank.completedLevelsCount,
+          seededRankPoints: remoteRank.rankPoints,
+          seededPeakRankPoints: remoteRank.peakRankPoints,
+          seededUpdatedAt: remoteRank.updatedAtMs,
+        });
+      }
+    }
 
     res.json({
       ok: true,
@@ -3563,8 +3829,8 @@ async function startServer(): Promise<void> {
       res.status(429).json({ error: 'Too many match start requests. Please wait a moment.' });
       return;
     }
-    const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyAnyAuthToken(bearer);
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser = await verifyAnyAuthToken(token, sessionId);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required to record ranked matches.' });
       return;
@@ -3597,8 +3863,8 @@ async function startServer(): Promise<void> {
       res.status(429).json({ error: 'Too many match submissions. Please wait a moment.' });
       return;
     }
-    const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyAnyAuthToken(bearer);
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser = await verifyAnyAuthToken(token, sessionId);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -3627,7 +3893,11 @@ async function startServer(): Promise<void> {
     }
 
     // Authoritatively update Firestore account progression when authenticated via Firestore account session
-    const fsSession = verifyFirestoreSessionToken(bearer);
+    const resolvedFs = await resolveFirestoreSessionFromCredentials({
+      token,
+      sessionId,
+    });
+    const fsSession = resolvedFs.session;
     let updatedProfile = undefined;
     if (fsSession && result.levelId && result.playerRole) {
       const safeRemaining =
@@ -3643,15 +3913,45 @@ async function startServer(): Promise<void> {
           ? Math.max(0, Math.min(MATCH_DURATION_SECONDS, body.timeRemaining))
           : 0;
       updatedProfile =
-        (await recordVerifiedMatchOutcomeToFirestoreAccount(fsSession, {
-          levelId: result.levelId,
-          playerRole: result.playerRole,
-          playerWon: body.outcome === 'win',
-          playerCaught: Boolean(body.playerCaught),
-          timeRemaining: safeTimeRemaining,
-          remainingHiders: safeRemaining,
-          totalHiders: safeTotalHiders,
-        }).catch(() => null)) ?? undefined;
+        (await recordVerifiedMatchOutcomeToFirestoreAccount(
+          fsSession,
+          {
+            levelId: result.levelId,
+            playerRole: result.playerRole,
+            playerWon: body.outcome === 'win',
+            playerCaught: Boolean(body.playerCaught),
+            timeRemaining: safeTimeRemaining,
+            remainingHiders: safeRemaining,
+            totalHiders: safeTotalHiders,
+          },
+          typeof result.rankPoints === 'number' &&
+          typeof result.peakRankPoints === 'number'
+            ? {
+                rankPoints: result.rankPoints,
+                peakRankPoints: result.peakRankPoints,
+              }
+            : undefined,
+        ).catch(() => null)) ?? undefined;
+    } else if (!fsSession && token && typeof result.rankPoints === 'number') {
+      const currentSnapshot = verifiedLeaderboardStore.getPointsLeaderboardSnapshot(
+        verifiedUser.uid,
+      ).currentUser;
+      if (currentSnapshot) {
+        await upsertGoogleRegisteredRankWithToken(
+          {
+            uid: currentSnapshot.uid,
+            username: currentSnapshot.username,
+            avatarId: currentSnapshot.avatarId,
+            rankPoints: currentSnapshot.rankPoints,
+            peakRankPoints: currentSnapshot.peakRankPoints,
+            wins: currentSnapshot.wins,
+            matchesPlayed: currentSnapshot.matchesPlayed,
+            completedLevelsCount: currentSnapshot.completedLevelsCount,
+            mode: 'match',
+          },
+          token,
+        ).catch(() => null);
+      }
     }
 
     res.json({
@@ -3662,8 +3962,8 @@ async function startServer(): Promise<void> {
 
   // Update only display username & village avatar on existing verified leaderboard records
   app.post('/api/leaderboard/identity', async (req, res) => {
-    const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyAnyAuthToken(bearer);
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser = await verifyAnyAuthToken(token, sessionId);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -3683,8 +3983,8 @@ async function startServer(): Promise<void> {
 
   // Remove player's leaderboard records upon verified account deletion
   app.delete('/api/leaderboard/me', async (req, res) => {
-    const bearer = extractBearerToken(req.headers.authorization);
-    const verifiedUser = await verifyAnyAuthToken(bearer);
+    const { token, sessionId } = extractAccountAuth(req);
+    const verifiedUser = await verifyAnyAuthToken(token, sessionId);
     if (!verifiedUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -3741,6 +4041,8 @@ async function startServer(): Promise<void> {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Gully Chhupan Chhupai 1995 server listening on http://0.0.0.0:${PORT}`);
+    // Trigger background Firestore hydration after bind so all registered players are ranked immediately
+    void ensureRegisteredPlayersHydrated(true);
   });
 }
 

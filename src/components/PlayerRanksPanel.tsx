@@ -109,7 +109,7 @@ export function PlayerRanksPanel({
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not load signed player rankings right now.',
+          : 'Could not load registered player rankings right now.',
       );
     } finally {
       setLoading(false);
@@ -207,8 +207,10 @@ export function PlayerRanksPanel({
                   ? 'Synced'
                   : 'Sign In'}
             </div>
-            <div className="mt-0.5 text-[10.5px] font-medium text-amber-100/60">
-              Points Rank
+            <div className="mt-0.5 text-[10.5px] font-medium text-amber-100/60 tabular-nums truncate">
+              {currentUid && currentUserGlobal?.rank && snapshot?.totalPlayers
+                ? `of ${snapshot.totalPlayers} Registered`
+                : 'Global Rank'}
             </div>
           </div>
 
@@ -283,11 +285,11 @@ export function PlayerRanksPanel({
           <div className="flex items-center justify-between gap-2.5 rounded-xl border border-amber-200/15 bg-[#120b07]/90 px-3.5 py-2.5">
             <div className="min-w-0">
               <div className="text-xs font-bold text-amber-100 truncate">
-                Signed Players · Ranked by Points
+                All Registered Players · Ranked by Points
               </div>
               <div className="mt-0.5 text-[11px] text-amber-100/60 tabular-nums">
                 {snapshot
-                  ? `${snapshot.totalPlayers} ${snapshot.totalPlayers === 1 ? 'signed player' : 'signed players'} · Season 1`
+                  ? `${snapshot.totalPlayers} ${snapshot.totalPlayers === 1 ? 'registered player' : 'registered players'} · Season 1`
                   : 'Season 1 competitive standing'}
               </div>
             </div>
@@ -296,7 +298,7 @@ export function PlayerRanksPanel({
               type="button"
               onClick={() => void loadRankList()}
               disabled={loading}
-              aria-label="Refresh signed player ranks"
+              aria-label="Refresh registered player ranks"
               className="inline-flex items-center justify-center w-[42px] h-[42px] rounded-xl border border-amber-100/18 bg-[#160e0a] hover:bg-[#2a1c13] text-amber-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-2 focus-visible:outline-amber-300"
             >
               <RefreshCw
@@ -315,7 +317,7 @@ export function PlayerRanksPanel({
                     Sign in to join the player ranks
                   </div>
                   <p className="mt-0.5 text-[11px] text-amber-100/65 leading-relaxed">
-                    Ranks track Season Points across signed-in players from Bronze III up to Conqueror.
+                    Ranks track Season Points across all registered players from Bronze III up to Conqueror.
                   </p>
                 </div>
                 <button
@@ -353,7 +355,7 @@ export function PlayerRanksPanel({
                 aria-hidden="true"
               />
               <span className="text-xs font-semibold">
-                Loading signed player ranks...
+                Loading registered player ranks...
               </span>
             </div>
           )}
@@ -380,7 +382,7 @@ export function PlayerRanksPanel({
                 <Trophy className="w-6 h-6" aria-hidden="true" />
               </div>
               <div className="text-sm font-extrabold text-amber-50">
-                No signed players ranked yet
+                No registered players ranked yet
               </div>
               <p className="mt-1.5 mx-auto max-w-[260px] text-xs text-amber-100/65 leading-relaxed">
                 Sign in to register your profile and start earning competitive rank points in solo and online matches.
@@ -388,12 +390,12 @@ export function PlayerRanksPanel({
             </div>
           )}
 
-          {/* Complete Ranked Signed Player List (#1 through #100) */}
+          {/* Complete Ranked Player List (all registered players) */}
           {!error && entries.length > 0 && (
             <div className="rounded-2xl border border-amber-100/15 bg-[#150e0a]/92 overflow-hidden">
               <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-amber-100/10 text-[11px] font-semibold text-amber-200/80">
                 <span>
-                  Player Standings · Top {entries.length}
+                  All Registered Players · {entries.length}
                 </span>
                 <span>Points</span>
               </div>

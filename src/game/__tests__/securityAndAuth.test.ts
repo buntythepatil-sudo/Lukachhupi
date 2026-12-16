@@ -6,22 +6,27 @@ import {
   ACCOUNT_SESSION_COOKIE_NAME,
   buildAccountSessionCookieHeader,
   buildClearAccountSessionCookieHeader,
+  buildClearPersistentSessionIdCookieHeader,
+  buildPersistentSessionIdCookieHeader,
   checkAuthRateLimit,
   clearPasswordResetOtpsForTests,
   deriveAuthProofId,
   deriveEmailRecoveryProofId,
   deriveRecoveryProofId,
+  extractSessionIdFromToken,
   hashPasswordResetOtp,
   isOtpEmailDeliveryConfigured,
   isTrustedCookieMutationRequest,
   mintFirestoreSessionToken,
   normalizeAccountUsername,
   parseCookieHeaderValue,
+  PERSISTENT_SESSION_COOKIE_NAME,
   requestPasswordResetOtp,
   resetCachedSessionKeyForTests,
   resetFirestoreAccountPassword,
   resolveSessionEncryptionKey,
   sanitizeAccountProfileFields,
+  SESSION_ID_TOKEN_PREFIX,
   SESSION_TTL_SECONDS,
   validateAccountPassword,
   validateAccountRecoveryEmail,
@@ -771,5 +776,130 @@ describe('Friends, Room Invites & Privacy Helpers', () => {
         size: 3 * 1024 * 1024,
       } as File),
     ).toMatch(/less than 2 MB/i);
+  });
+});
+
+describe('Persistent Capability Sessions & Full Registered Player Ranks', () => {
+  it('supports long-lived persistent capability session IDs, tokens, and cookies across restarts', () => {
+    expect(SESSION_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
+    expect(PERSISTENT_SESSION_COOKIE_NAME).toBe('gully_fsa_sid');
+
+    const sid = 'a1'.repeat(32);
+    expect(extractSessionIdFromToken(sid)).toBe(sid);
+    expect(extractSessionIdFromToken(`${SESSION_ID_TOKEN_PREFIX}${sid}`)).toBe(sid);
+    expect(extractSessionIdFromToken('not-a-valid-session')).toBeNull();
+    expect(extractSessionIdFromToken(`${SESSION_ID_TOKEN_PREFIX}short`)).toBeNull();
+
+    const setCookie = buildPersistentSessionIdCookieHeader(sid, true);
+    expect(setCookie).toContain(`${PERSISTENT_SESSION_COOKIE_NAME}=${sid}`);
+    expect(setCookie).toContain(`Max-Age=${SESSION_TTL_SECONDS}`);
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('Secure');
+
+    const clearCookie = buildClearPersistentSessionIdCookieHeader(false);
+    expect(clearCookie).toContain(`${PERSISTENT_SESSION_COOKIE_NAME}=;`);
+    expect(clearCookie).toContain('Max-Age=0');
+
+    const encrypted = mintFirestoreSessionToken({
+      uid: 'fs_1234567890abcdef12345678',
+      username: 'PersistentKid',
+      usernameLower: 'persistentkid',
+      profileKey: 'b2'.repeat(32),
+      authProofId: 'c3'.repeat(32),
+      sessionId: sid,
+    });
+    const verified = verifyFirestoreSessionToken(encrypted);
+    expect(verified?.sessionId).toBe(sid);
+  });
+
+  it('upgrades handle-seeded records cleanly when authoritative Firestore stats arrive and returns all >100 registered players', () => {
+    const uidPrefix = `test_full_ranks_${Date.now()}_`;
+    const createdUids: string[] = [];
+
+    try {
+      // Seed 105 registered players (mix of accountHandles and Google registeredRanks)
+      const handles: Array<{
+        uid: string;
+        username: string;
+        avatarId: string;
+        createdAtMs: number;
+      }> = [];
+      const registeredRanks: Array<{
+        uid: string;
+        username: string;
+        avatarId: string;
+        rankPoints: number;
+        peakRankPoints: number;
+        wins: number;
+        matchesPlayed: number;
+        completedLevelsCount: number;
+        updatedAtMs: number;
+      }> = [];
+
+      const shortSeed = Date.now().toString(36);
+      for (let i = 0; i < 60; i++) {
+        const uid = `fs_tr_${shortSeed}_${i}`;
+        createdUids.push(uid);
+        handles.push({
+          uid,
+          username: `HandlePlayer_${i}`,
+          avatarId: 'raju',
+          createdAtMs: Date.now() - i * 1000,
+        });
+      }
+
+      for (let j = 0; j < 45; j++) {
+        const uid = `google_${uidPrefix}${j}`;
+        createdUids.push(uid);
+        registeredRanks.push({
+          uid,
+          username: `GooglePro_${j}`,
+          avatarId: 'priya',
+          rankPoints: 1300 + j * 15,
+          peakRankPoints: 1350 + j * 15,
+          wins: 5 + j,
+          matchesPlayed: 8 + j,
+          completedLevelsCount: (j % 12) + 1,
+          updatedAtMs: Date.now() - j * 500,
+        });
+      }
+
+      verifiedLeaderboardStore.hydrateFromFirestoreSnapshot({
+        handles,
+        registeredRanks,
+      });
+
+      // Now upgrade the first handle-seeded player with authoritative stats (verifying placeholder doesn't stay stuck at 0)
+      const upgradedUid = createdUids[0];
+      const upgraded = verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: upgradedUid,
+        username: 'HandlePlayer_0',
+        avatarId: 'golu',
+        seededWins: 9,
+        seededPlayed: 12,
+        seededCompletedLevelsCount: 6,
+        seededRankPoints: 1620,
+        seededPeakRankPoints: 1680,
+      });
+      expect(upgraded.rankPoints).toBe(1620);
+      expect(upgraded.peakRankPoints).toBe(1680);
+      expect(upgraded.allTimeWins).toBe(9);
+      expect(upgraded.matchesPlayed).toBe(12);
+      expect(upgraded.completedLevelsCountHint).toBe(6);
+
+      const snapshot = verifiedLeaderboardStore.getPointsLeaderboardSnapshot(upgradedUid);
+      const matchingTestEntries = snapshot.entries.filter((e) =>
+        createdUids.includes(e.uid),
+      );
+      expect(matchingTestEntries.length).toBe(105);
+      expect(snapshot.totalPlayers).toBeGreaterThanOrEqual(105);
+      expect(snapshot.entries.length).toBe(snapshot.totalPlayers);
+      expect(snapshot.currentUser?.uid).toBe(upgradedUid);
+      expect(snapshot.currentUser?.rank).toBeGreaterThanOrEqual(1);
+    } finally {
+      for (const uid of createdUids) {
+        verifiedLeaderboardStore.removePlayer(uid);
+      }
+    }
   });
 });

@@ -1,8 +1,10 @@
 import {
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -23,6 +25,7 @@ interface AccountApiResponse {
   account?: FirestoreAccountSessionUser;
   profile?: Partial<PlayerStatsProfile>;
   token?: string;
+  sessionId?: string;
   error?: string;
 }
 
@@ -33,6 +36,16 @@ interface DirectFirestoreAccountSession {
   avatarId: string;
   profileKey: string;
   authProofId: string;
+  sessionId?: string;
+}
+
+interface PersistedClientSession {
+  sessionId: string;
+  account: FirestoreAccountSessionUser;
+  profile: PlayerStatsProfile;
+  profileKey?: string;
+  authProofId?: string;
+  savedAt: number;
 }
 
 const HANDLE_PATTERN = /^[a-z0-9_.-]{3,20}$/;
@@ -42,24 +55,252 @@ const HEX64_PATTERN = /^[a-f0-9]{64}$/;
 const TOTAL_LEVELS = 30;
 const MAX_STAT_VALUE = 1_000_000;
 const PBKDF2_ITERATIONS = 210_000;
+const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const SESSION_ID_TOKEN_PREFIX = 'fss1.';
 
 const LAST_HANDLE_STORAGE_KEY = 'gully1995_last_firestore_handle';
+const PERSISTED_SESSION_STORAGE_KEY = 'gully1995_fsa_session_v1';
+const PERSISTED_SESSION_IDB_NAME = 'gully1995_auth_db';
+const PERSISTED_SESSION_IDB_STORE = 'sessions';
+const PERSISTED_SESSION_IDB_KEY = 'active';
 
-// Active session credentials stay strictly in JS memory (never localStorage or sessionStorage)
+// Ephemeral AES-GCM token stays in memory; opaque random capability sessionId persists across app restarts
 let inMemoryAccountToken: string | null = null;
 let inMemoryDirectSession: DirectFirestoreAccountSession | null = null;
+let inMemoryPersistedSessionId: string | null = null;
 
 // Client-side rate-limit tracking for direct static-host fallback
 const directLoginTimestamps: number[] = [];
 const directResetTimestamps: number[] = [];
 
+function isValidPersistedSession(raw: unknown): raw is PersistedClientSession {
+  if (!raw || typeof raw !== 'object') return false;
+  const candidate = raw as Partial<PersistedClientSession>;
+  if (typeof candidate.sessionId !== 'string' || !HEX64_PATTERN.test(candidate.sessionId)) {
+    return false;
+  }
+  const acc = candidate.account;
+  if (!acc || typeof acc !== 'object') return false;
+  if (
+    typeof acc.uid !== 'string' ||
+    !UID_PATTERN.test(acc.uid) ||
+    typeof acc.username !== 'string' ||
+    typeof acc.usernameLower !== 'string' ||
+    !HANDLE_PATTERN.test(acc.usernameLower) ||
+    typeof acc.avatarId !== 'string'
+  ) {
+    return false;
+  }
+  if (!candidate.profile || typeof candidate.profile !== 'object') {
+    return false;
+  }
+  return true;
+}
+
+function readPersistedSessionSync(): PersistedClientSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PERSISTED_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isValidPersistedSession(parsed)) {
+      window.localStorage.removeItem(PERSISTED_SESSION_STORAGE_KEY);
+      return null;
+    }
+    return {
+      ...parsed,
+      profile: sanitizePlayerProfile({
+        ...parsed.profile,
+        identityCustomized: true,
+      }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSessionSync(record: PersistedClientSession): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(PERSISTED_SESSION_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
+}
+
+function removePersistedSessionSync(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(PERSISTED_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function openSessionIdb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        resolve(null);
+        return;
+      }
+      const req = window.indexedDB.open(PERSISTED_SESSION_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(PERSISTED_SESSION_IDB_STORE)) {
+          database.createObjectStore(PERSISTED_SESSION_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writePersistedSessionIdb(record: PersistedClientSession): Promise<void> {
+  const database = await openSessionIdb();
+  if (!database) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = database.transaction(PERSISTED_SESSION_IDB_STORE, 'readwrite');
+      tx.objectStore(PERSISTED_SESSION_IDB_STORE).put(record, PERSISTED_SESSION_IDB_KEY);
+      tx.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        database.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        database.close();
+        resolve();
+      };
+    } catch {
+      database.close();
+      resolve();
+    }
+  });
+}
+
+async function readPersistedSessionIdb(): Promise<PersistedClientSession | null> {
+  const database = await openSessionIdb();
+  if (!database) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(PERSISTED_SESSION_IDB_STORE, 'readonly');
+      const req = tx.objectStore(PERSISTED_SESSION_IDB_STORE).get(PERSISTED_SESSION_IDB_KEY);
+      req.onsuccess = () => {
+        const result = req.result;
+        database.close();
+        if (!isValidPersistedSession(result)) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          ...result,
+          profile: sanitizePlayerProfile({
+            ...result.profile,
+            identityCustomized: true,
+          }),
+        });
+      };
+      req.onerror = () => {
+        database.close();
+        resolve(null);
+      };
+    } catch {
+      database.close();
+      resolve(null);
+    }
+  });
+}
+
+async function deletePersistedSessionIdb(): Promise<void> {
+  const database = await openSessionIdb();
+  if (!database) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = database.transaction(PERSISTED_SESSION_IDB_STORE, 'readwrite');
+      tx.objectStore(PERSISTED_SESSION_IDB_STORE).delete(PERSISTED_SESSION_IDB_KEY);
+      tx.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        database.close();
+        resolve();
+      };
+    } catch {
+      database.close();
+      resolve();
+    }
+  });
+}
+
+async function persistClientSession(record: PersistedClientSession): Promise<void> {
+  if (!HEX64_PATTERN.test(record.sessionId)) return;
+  const sanitized: PersistedClientSession = {
+    ...record,
+    profile: sanitizePlayerProfile({
+      ...record.profile,
+      identityCustomized: true,
+    }),
+  };
+  inMemoryPersistedSessionId = sanitized.sessionId;
+  writePersistedSessionSync(sanitized);
+  await writePersistedSessionIdb(sanitized);
+}
+
+async function loadPersistedClientSession(): Promise<PersistedClientSession | null> {
+  const local = readPersistedSessionSync();
+  if (local) {
+    inMemoryPersistedSessionId = local.sessionId;
+    return local;
+  }
+  const idb = await readPersistedSessionIdb();
+  if (idb) {
+    inMemoryPersistedSessionId = idb.sessionId;
+    writePersistedSessionSync(idb);
+    return idb;
+  }
+  return null;
+}
+
+function clearPersistedClientSession(): void {
+  inMemoryPersistedSessionId = null;
+  removePersistedSessionSync();
+  void deletePersistedSessionIdb();
+}
+
+function getActiveSessionIdSync(): string | null {
+  if (inMemoryDirectSession?.sessionId && HEX64_PATTERN.test(inMemoryDirectSession.sessionId)) {
+    return inMemoryDirectSession.sessionId;
+  }
+  if (inMemoryPersistedSessionId && HEX64_PATTERN.test(inMemoryPersistedSessionId)) {
+    return inMemoryPersistedSessionId;
+  }
+  const syncCached = readPersistedSessionSync();
+  if (syncCached) {
+    inMemoryPersistedSessionId = syncCached.sessionId;
+    return syncCached.sessionId;
+  }
+  return null;
+}
+
 export function getFirestoreAccountToken(): string | null {
-  return inMemoryAccountToken;
+  if (inMemoryAccountToken) return inMemoryAccountToken;
+  const sid = getActiveSessionIdSync();
+  return sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null;
 }
 
 export function clearFirestoreAccountToken(): void {
   inMemoryAccountToken = null;
   inMemoryDirectSession = null;
+  clearPersistedClientSession();
 }
 
 export function getRememberedFirestoreHandle(): string {
@@ -76,7 +317,7 @@ function clearRememberedFirestoreHandle(): void {
   }
 }
 
-// Purge any legacy saved username on load so browser storage never retains credentials
+// Purge any legacy saved username handle on load
 clearRememberedFirestoreHandle();
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -453,6 +694,7 @@ async function registerDirectFirestoreAccount(params: {
 
   const uid = `fs_${randomHex(12)}`;
   const profileKey = randomHex(32);
+  const sessionId = randomHex(32);
   const authProofId = await deriveAuthProofIdWeb(usernameLower, password);
   const emailRecoveryProofId = normalizedEmail
     ? await deriveEmailRecoveryProofIdWeb(usernameLower, normalizedEmail)
@@ -483,6 +725,7 @@ async function registerDirectFirestoreAccount(params: {
 
   const profileRef = doc(db, 'accountProfiles', profileKey);
   const authRef = doc(db, 'accountAuth', authProofId);
+  const sessionRef = doc(db, 'accountSessions', sessionId);
 
   const batch = writeBatch(db);
   batch.set(handleRef, {
@@ -494,6 +737,8 @@ async function registerDirectFirestoreAccount(params: {
   });
   batch.set(profileRef, {
     ...validatedProfile,
+    rankPoints: 1200,
+    peakRankPoints: 1200,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -502,6 +747,15 @@ async function registerDirectFirestoreAccount(params: {
     usernameLower,
     profileKey,
     createdAt: serverTimestamp(),
+  });
+  batch.set(sessionRef, {
+    uid,
+    usernameLower,
+    profileKey,
+    authProofId,
+    expiresAtMs: Date.now() + SESSION_TTL_MS,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   });
   const addedProofs = new Set<string>([authProofId]);
   if (emailRecoveryProofId && !addedProofs.has(emailRecoveryProofId)) {
@@ -541,6 +795,17 @@ async function registerDirectFirestoreAccount(params: {
     throw new Error('Could not create your Firestore account right now. Please try again.');
   }
 
+  const account: FirestoreAccountSessionUser = {
+    uid,
+    username: validatedProfile.username,
+    usernameLower,
+    avatarId: validatedProfile.avatarId,
+  };
+  const sanitizedProfile = sanitizePlayerProfile({
+    ...validatedProfile,
+    identityCustomized: true,
+  });
+
   inMemoryAccountToken = null;
   inMemoryDirectSession = {
     uid,
@@ -549,19 +814,20 @@ async function registerDirectFirestoreAccount(params: {
     avatarId: validatedProfile.avatarId,
     profileKey,
     authProofId,
+    sessionId,
   };
+  await persistClientSession({
+    sessionId,
+    account,
+    profile: sanitizedProfile,
+    profileKey,
+    authProofId,
+    savedAt: Date.now(),
+  });
 
   return {
-    account: {
-      uid,
-      username: validatedProfile.username,
-      usernameLower,
-      avatarId: validatedProfile.avatarId,
-    },
-    profile: sanitizePlayerProfile({
-      ...validatedProfile,
-      identityCustomized: true,
-    }),
+    account,
+    profile: sanitizedProfile,
   };
 }
 
@@ -649,6 +915,28 @@ async function loginDirectFirestoreAccount(params: {
     usernameLower,
   );
 
+  const sessionId = randomHex(32);
+  await setDoc(doc(db, 'accountSessions', sessionId), {
+    uid: authUid,
+    usernameLower,
+    profileKey,
+    authProofId,
+    expiresAtMs: Date.now() + SESSION_TTL_MS,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+
+  const account: FirestoreAccountSessionUser = {
+    uid: authUid,
+    username: resolved.username,
+    usernameLower,
+    avatarId: resolved.avatarId,
+  };
+  const sanitizedProfile = sanitizePlayerProfile({
+    ...resolved,
+    identityCustomized: true,
+  });
+
   inMemoryAccountToken = null;
   inMemoryDirectSession = {
     uid: authUid,
@@ -657,19 +945,20 @@ async function loginDirectFirestoreAccount(params: {
     avatarId: resolved.avatarId,
     profileKey,
     authProofId,
+    sessionId,
   };
+  await persistClientSession({
+    sessionId,
+    account,
+    profile: sanitizedProfile,
+    profileKey,
+    authProofId,
+    savedAt: Date.now(),
+  });
 
   return {
-    account: {
-      uid: authUid,
-      username: resolved.username,
-      usernameLower,
-      avatarId: resolved.avatarId,
-    },
-    profile: sanitizePlayerProfile({
-      ...resolved,
-      identityCustomized: true,
-    }),
+    account,
+    profile: sanitizedProfile,
   };
 }
 
@@ -797,14 +1086,23 @@ export async function registerWithFirestoreAccount(params: {
       throw new Error(data.error || 'Could not create your account right now.');
     }
 
+    const sanitizedProfile = sanitizePlayerProfile({
+      ...data.profile,
+      identityCustomized: true,
+    });
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
+    if (typeof data.sessionId === 'string' && HEX64_PATTERN.test(data.sessionId)) {
+      await persistClientSession({
+        sessionId: data.sessionId,
+        account: data.account,
+        profile: sanitizedProfile,
+        savedAt: Date.now(),
+      });
+    }
     return {
       account: data.account,
-      profile: sanitizePlayerProfile({
-        ...data.profile,
-        identityCustomized: true,
-      }),
+      profile: sanitizedProfile,
     };
   } catch (err) {
     if (err instanceof TypeError) {
@@ -848,14 +1146,23 @@ export async function loginWithFirestoreAccount(params: {
       throw new Error(data.error || 'Invalid username or password.');
     }
 
+    const sanitizedProfile = sanitizePlayerProfile({
+      ...data.profile,
+      identityCustomized: true,
+    });
     inMemoryDirectSession = null;
     inMemoryAccountToken = data.token;
+    if (typeof data.sessionId === 'string' && HEX64_PATTERN.test(data.sessionId)) {
+      await persistClientSession({
+        sessionId: data.sessionId,
+        account: data.account,
+        profile: sanitizedProfile,
+        savedAt: Date.now(),
+      });
+    }
     return {
       account: data.account,
-      profile: sanitizePlayerProfile({
-        ...data.profile,
-        identityCustomized: true,
-      }),
+      profile: sanitizedProfile,
     };
   } catch (err) {
     if (err instanceof TypeError) {
@@ -1006,71 +1313,251 @@ export async function resetFirestoreAccountPasswordClient(params: {
   }
 }
 
+async function restoreSessionViaDirectFirestore(
+  persisted: PersistedClientSession,
+): Promise<{
+  account: FirestoreAccountSessionUser;
+  profile: PlayerStatsProfile;
+} | null> {
+  try {
+    const sessionRef = doc(db, 'accountSessions', persisted.sessionId);
+    const sessionSnap = await getDocFromServer(sessionRef);
+    if (!sessionSnap.exists()) {
+      clearFirestoreAccountToken();
+      return null;
+    }
+    const sData = sessionSnap.data();
+    const sUid = typeof sData.uid === 'string' ? sData.uid : '';
+    const sHandle = typeof sData.usernameLower === 'string' ? sData.usernameLower : '';
+    const profileKey = typeof sData.profileKey === 'string' ? sData.profileKey : '';
+    const authProofId = typeof sData.authProofId === 'string' ? sData.authProofId : '';
+    const expiresAtMs = typeof sData.expiresAtMs === 'number' ? sData.expiresAtMs : 0;
+
+    if (
+      !UID_PATTERN.test(sUid) ||
+      !HEX64_PATTERN.test(profileKey) ||
+      !HEX64_PATTERN.test(authProofId) ||
+      (expiresAtMs > 0 && Date.now() > expiresAtMs)
+    ) {
+      clearFirestoreAccountToken();
+      return null;
+    }
+
+    const profileSnap = await getDocFromServer(doc(db, 'accountProfiles', profileKey));
+    if (!profileSnap.exists()) {
+      clearFirestoreAccountToken();
+      return null;
+    }
+    const resolved = buildValidatedFirestoreProfilePayload(
+      sUid,
+      sHandle || persisted.account.usernameLower,
+      profileSnap.data() as Partial<PlayerStatsProfile>,
+      persisted.account.username,
+    );
+    const account: FirestoreAccountSessionUser = {
+      uid: sUid,
+      username: resolved.username,
+      usernameLower: sHandle || persisted.account.usernameLower,
+      avatarId: resolved.avatarId,
+    };
+    const sanitizedProfile = sanitizePlayerProfile({
+      ...resolved,
+      identityCustomized: true,
+    });
+    inMemoryDirectSession = {
+      uid: account.uid,
+      username: account.username,
+      usernameLower: account.usernameLower,
+      avatarId: account.avatarId,
+      profileKey,
+      authProofId,
+      sessionId: persisted.sessionId,
+    };
+    await persistClientSession({
+      sessionId: persisted.sessionId,
+      account,
+      profile: sanitizedProfile,
+      profileKey,
+      authProofId,
+      savedAt: Date.now(),
+    });
+    void updateDoc(sessionRef, {
+      expiresAtMs: Date.now() + SESSION_TTL_MS,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+    return { account, profile: sanitizedProfile };
+  } catch {
+    // Offline or transient Firestore outage: keep the player signed in using their locally saved session snapshot
+    inMemoryPersistedSessionId = persisted.sessionId;
+    if (persisted.profileKey && persisted.authProofId) {
+      inMemoryDirectSession = {
+        uid: persisted.account.uid,
+        username: persisted.account.username,
+        usernameLower: persisted.account.usernameLower,
+        avatarId: persisted.account.avatarId,
+        profileKey: persisted.profileKey,
+        authProofId: persisted.authProofId,
+        sessionId: persisted.sessionId,
+      };
+    }
+    return {
+      account: persisted.account,
+      profile: persisted.profile,
+    };
+  }
+}
+
 /**
- * Restores an active Firestore account session on page load / browser reopen
- * using the server-issued persistent HttpOnly cookie (never localStorage tokens).
+ * Restores an active Firestore account session on page load, browser restart,
+ * or PWA reopen using persisted capability sessionId, HttpOnly cookies, and
+ * Firestore / local snapshot fallbacks so users stay signed in until sign-out.
  */
 export async function restoreFirestoreAccountSessionClient(): Promise<{
   account: FirestoreAccountSessionUser;
   profile: PlayerStatsProfile;
 } | null> {
-  try {
-    const res = await fetch('/api/accounts/me', {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-    });
-    if (!res.ok || isStaticHostMissingApi(res)) {
-      return null;
+  const persisted = await loadPersistedClientSession();
+  const sid = persisted?.sessionId ?? getActiveSessionIdSync();
+
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    const bearer = inMemoryAccountToken ?? (sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null);
+    if (bearer) {
+      headers.Authorization = `Bearer ${bearer}`;
     }
-    const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
-    if (!data.account || !data.profile) {
-      return null;
+    if (sid) {
+      headers['X-Gully-Session'] = sid;
     }
-    inMemoryDirectSession = null;
-    if (typeof data.token === 'string' && data.token.length > 0) {
-      inMemoryAccountToken = data.token;
-    }
-    return {
-      account: data.account,
-      profile: sanitizePlayerProfile({
+    return headers;
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch('/api/accounts/me', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: buildHeaders(),
+      });
+
+      if (isStaticHostMissingApi(res)) {
+        return persisted ? restoreSessionViaDirectFirestore(persisted) : null;
+      }
+
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+        return persisted ? restoreSessionViaDirectFirestore(persisted) : null;
+      }
+
+      if (res.status === 401 || res.status === 404) {
+        if (persisted || sid) {
+          clearFirestoreAccountToken();
+        }
+        return null;
+      }
+
+      if (!res.ok) {
+        return persisted
+          ? { account: persisted.account, profile: persisted.profile }
+          : null;
+      }
+
+      const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
+      if (!data.account || !data.profile) {
+        return persisted
+          ? { account: persisted.account, profile: persisted.profile }
+          : null;
+      }
+
+      inMemoryDirectSession = null;
+      if (typeof data.token === 'string' && data.token.length > 0) {
+        inMemoryAccountToken = data.token;
+      }
+      const sanitizedProfile = sanitizePlayerProfile({
         ...data.profile,
         identityCustomized: true,
-      }),
-    };
-  } catch {
-    return null;
+      });
+      const resolvedSid =
+        typeof data.sessionId === 'string' && HEX64_PATTERN.test(data.sessionId)
+          ? data.sessionId
+          : sid;
+      if (resolvedSid) {
+        await persistClientSession({
+          sessionId: resolvedSid,
+          account: data.account,
+          profile: sanitizedProfile,
+          savedAt: Date.now(),
+        });
+      }
+      return {
+        account: data.account,
+        profile: sanitizedProfile,
+      };
+    } catch {
+      if (attempt === 0 && persisted) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      if (persisted) {
+        return restoreSessionViaDirectFirestore(persisted);
+      }
+      return null;
+    }
   }
+
+  return persisted
+    ? { account: persisted.account, profile: persisted.profile }
+    : null;
 }
 
 /**
- * Explicitly signs out the current Firestore account, clearing both in-memory
- * credentials and the persistent HttpOnly session cookie on the server.
+ * Explicitly signs out the current Firestore account, clearing persisted client storage,
+ * revoking the persistent session document in Firestore, and clearing server cookies.
  */
 export async function logoutFirestoreAccountClient(): Promise<void> {
+  const sid = getActiveSessionIdSync();
+  const prevToken = inMemoryAccountToken;
   clearFirestoreAccountToken();
+
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  const bearer = prevToken ?? (sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null);
+  if (bearer) {
+    headers.Authorization = `Bearer ${bearer}`;
+  }
+  if (sid) {
+    headers['X-Gully-Session'] = sid;
+  }
+
   try {
     await fetch('/api/accounts/logout', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-      },
+      headers,
     });
   } catch {
-    // Offline or static host — in-memory credentials are already cleared
+    // Offline or static host fallback — revoke direct Firestore session doc if known
+    if (sid) {
+      await deleteDoc(doc(db, 'accountSessions', sid)).catch(() => {});
+    }
   }
 }
 
 export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsProfile> {
   if (inMemoryDirectSession) {
     const session = inMemoryDirectSession;
-    const snap = await getDoc(doc(db, 'accountProfiles', session.profileKey));
+    const snap = await getDocFromServer(doc(db, 'accountProfiles', session.profileKey)).catch(
+      () => getDoc(doc(db, 'accountProfiles', session.profileKey)),
+    );
     if (!snap.exists()) {
-      inMemoryDirectSession = null;
+      clearFirestoreAccountToken();
       throw new Error('Account profile not found.');
     }
     const resolved = buildValidatedFirestoreProfilePayload(
@@ -1079,38 +1566,92 @@ export async function fetchFirestoreAccountProfileClient(): Promise<PlayerStatsP
       snap.data() as Partial<PlayerStatsProfile>,
       session.username,
     );
-    return sanitizePlayerProfile({
+    const sanitized = sanitizePlayerProfile({
       ...resolved,
       identityCustomized: true,
     });
+    if (session.sessionId) {
+      await persistClientSession({
+        sessionId: session.sessionId,
+        account: {
+          uid: session.uid,
+          username: sanitized.username,
+          usernameLower: session.usernameLower,
+          avatarId: sanitized.avatarId,
+        },
+        profile: sanitized,
+        profileKey: session.profileKey,
+        authProofId: session.authProofId,
+        savedAt: Date.now(),
+      });
+    }
+    return sanitized;
   }
 
-  if (!inMemoryAccountToken) {
+  const persisted = await loadPersistedClientSession();
+  const sid = persisted?.sessionId ?? getActiveSessionIdSync();
+  const primaryToken = inMemoryAccountToken ?? (sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null);
+  if (!primaryToken && !sid) {
     throw new Error('Not signed in to a Firestore account.');
   }
-  const res = await fetch('/api/accounts/me', {
-    method: 'GET',
-    credentials: 'same-origin',
-    headers: {
-      Authorization: `Bearer ${inMemoryAccountToken}`,
+
+  const callMe = async (bearerToken: string | null) => {
+    const headers: Record<string, string> = {
       Accept: 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
-    },
-  });
+    };
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    if (sid) {
+      headers['X-Gully-Session'] = sid;
+    }
+    return fetch('/api/accounts/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers,
+    });
+  };
+
+  let res = await callMe(primaryToken);
+  if (res.status === 401 && inMemoryAccountToken && sid) {
+    inMemoryAccountToken = null;
+    res = await callMe(`${SESSION_ID_TOKEN_PREFIX}${sid}`);
+  }
+
+  if (isStaticHostMissingApi(res) && persisted) {
+    const restored = await restoreSessionViaDirectFirestore(persisted);
+    if (restored) return restored.profile;
+  }
+
   const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
   if (!res.ok || !data.profile) {
-    if (res.status === 401) {
-      inMemoryAccountToken = null;
+    if (res.status === 401 || res.status === 404) {
+      clearFirestoreAccountToken();
     }
     throw new Error(data.error || 'Could not sync your Firestore account.');
   }
   if (typeof data.token === 'string' && data.token.length > 0) {
     inMemoryAccountToken = data.token;
   }
-  return sanitizePlayerProfile({
+  const sanitized = sanitizePlayerProfile({
     ...data.profile,
     identityCustomized: true,
   });
+  const activeSid =
+    typeof data.sessionId === 'string' && HEX64_PATTERN.test(data.sessionId)
+      ? data.sessionId
+      : sid;
+  if (activeSid && data.account) {
+    await persistClientSession({
+      sessionId: activeSid,
+      account: data.account,
+      profile: sanitized,
+      savedAt: Date.now(),
+    });
+  }
+  return sanitized;
 }
 
 export async function syncFirestoreAccountProfileClient(
@@ -1134,33 +1675,61 @@ export async function syncFirestoreAccountProfileClient(
     return fetchFirestoreAccountProfileClient();
   }
 
-  if (!inMemoryAccountToken) {
+  const persisted = await loadPersistedClientSession();
+  const sid = persisted?.sessionId ?? getActiveSessionIdSync();
+  const primaryToken = inMemoryAccountToken ?? (sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null);
+  if (!primaryToken && !sid) {
     throw new Error('Not signed in to a Firestore account.');
   }
-  const res = await fetch('/api/accounts/profile', {
-    method: 'PATCH',
-    credentials: 'same-origin',
-    headers: {
+
+  const sendPatch = async (bearerToken: string | null) => {
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${inMemoryAccountToken}`,
       'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: JSON.stringify({
-      username: profile.username,
-      avatarId: profile.avatarId,
-    }),
-  });
+    };
+    if (bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
+    if (sid) {
+      headers['X-Gully-Session'] = sid;
+    }
+    return fetch('/api/accounts/profile', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({
+        username: profile.username,
+        avatarId: profile.avatarId,
+      }),
+    });
+  };
+
+  let res = await sendPatch(primaryToken);
+  if (res.status === 401 && inMemoryAccountToken && sid) {
+    inMemoryAccountToken = null;
+    res = await sendPatch(`${SESSION_ID_TOKEN_PREFIX}${sid}`);
+  }
+
   const data = (await res.json().catch(() => ({}))) as AccountApiResponse;
   if (!res.ok || !data.profile) {
     if (res.status === 401) {
-      inMemoryAccountToken = null;
+      clearFirestoreAccountToken();
     }
     throw new Error(data.error || 'Could not save your profile to Firestore.');
   }
-  return sanitizePlayerProfile({
+  const sanitized = sanitizePlayerProfile({
     ...data.profile,
     identityCustomized: true,
   });
+  if (sid && data.account) {
+    await persistClientSession({
+      sessionId: sid,
+      account: data.account,
+      profile: sanitized,
+      savedAt: Date.now(),
+    });
+  }
+  return sanitized;
 }
 
 export async function deleteFirestoreAccountClient(
@@ -1187,29 +1756,41 @@ export async function deleteFirestoreAccountClient(
     const batch = writeBatch(db);
     batch.delete(doc(db, 'accountProfiles', session.profileKey));
     batch.delete(doc(db, 'accountAuth', session.authProofId));
+    if (session.sessionId) {
+      batch.delete(doc(db, 'accountSessions', session.sessionId));
+    }
     await batch.commit();
-    inMemoryDirectSession = null;
+    clearFirestoreAccountToken();
     clearRememberedFirestoreHandle();
     return;
   }
 
-  if (!inMemoryAccountToken) {
+  const persisted = await loadPersistedClientSession();
+  const sid = persisted?.sessionId ?? getActiveSessionIdSync();
+  const bearer = inMemoryAccountToken ?? (sid ? `${SESSION_ID_TOKEN_PREFIX}${sid}` : null);
+  if (!bearer && !sid) {
     throw new Error('Not signed in to a Firestore account.');
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (bearer) {
+    headers.Authorization = `Bearer ${bearer}`;
+  }
+  if (sid) {
+    headers['X-Gully-Session'] = sid;
   }
   const res = await fetch('/api/accounts/me', {
     method: 'DELETE',
     credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${inMemoryAccountToken}`,
-      'X-Requested-With': 'XMLHttpRequest',
-    },
+    headers,
     body: JSON.stringify({ password }),
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
     throw new Error(data.error || 'Could not delete your account.');
   }
-  inMemoryAccountToken = null;
+  clearFirestoreAccountToken();
   clearRememberedFirestoreHandle();
 }

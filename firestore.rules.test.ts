@@ -1393,5 +1393,164 @@ describe('10. Firestore accountProfiles initial-zero & monotonic progression enf
   });
 });
 
+describe('11. Persistent accountSessions & bounded accountHandles discovery', () => {
+  const PROFILE_KEY = 'd'.repeat(64);
+  const AUTH_PROOF_ID = 'e'.repeat(64);
+  const SESSION_ID = 'f'.repeat(64);
+  const ACCOUNT_UID = 'fs_' + '9'.repeat(24);
+  const HANDLE = 'persistenthero';
+
+  it('allows creating a linked accountSession, blocks listing, and blocks spoofing mismatched accountProfiles', async () => {
+    const batch = dbUnauth().batch();
+    batch.set(dbUnauth().doc(`accountHandles/${HANDLE}`), {
+      usernameLower: HANDLE,
+      username: 'PersistentHero',
+      uid: ACCOUNT_UID,
+      avatarId: 'raju',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(dbUnauth().doc(`accountProfiles/${PROFILE_KEY}`), {
+      uid: ACCOUNT_UID,
+      usernameLower: HANDLE,
+      username: 'PersistentHero',
+      avatarId: 'raju',
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      timesAsSeeker: 0,
+      successfulHidingRounds: 0,
+      currentWinStreak: 0,
+      bestWinStreak: 0,
+      unlockedLevel: 1,
+      completedLevels: [],
+      levelStars: {},
+      rankPoints: 1200,
+      peakRankPoints: 1200,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(dbUnauth().doc(`accountAuth/${AUTH_PROOF_ID}`), {
+      uid: ACCOUNT_UID,
+      usernameLower: HANDLE,
+      profileKey: PROFILE_KEY,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(dbUnauth().doc(`accountSessions/${SESSION_ID}`), {
+      uid: ACCOUNT_UID,
+      usernameLower: HANDLE,
+      profileKey: PROFILE_KEY,
+      authProofId: AUTH_PROOF_ID,
+      expiresAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await assertSucceeds(batch.commit());
+
+    // Bounded list on /accountHandles (<= 100) succeeds; unbounded (> 100) fails
+    await assertSucceeds(dbUnauth().collection('accountHandles').limit(100).get());
+    await assertFails(dbUnauth().collection('accountHandles').get());
+    await assertFails(dbUnauth().collection('accountHandles').limit(101).get());
+
+    // /accountSessions must never be listable
+    await assertFails(dbUnauth().collection('accountSessions').limit(10).get());
+    await assertFails(dbA().collection('accountSessions').limit(10).get());
+
+    // Forging a session with a mismatched uid fails
+    await assertFails(
+      dbUnauth().doc(`accountSessions/${'1'.repeat(64)}`).set({
+        uid: 'fs_' + '8'.repeat(24),
+        usernameLower: HANDLE,
+        profileKey: PROFILE_KEY,
+        authProofId: AUTH_PROOF_ID,
+        expiresAtMs: Date.now() + 100000,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Extending expiration succeeds; explicit delete succeeds
+    await assertSucceeds(
+      dbUnauth().doc(`accountSessions/${SESSION_ID}`).update({
+        expiresAtMs: Date.now() + 365 * 24 * 60 * 60 * 1000,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(dbUnauth().doc(`accountSessions/${SESSION_ID}`).delete());
+  });
+});
+
+describe('12. Registered Player Ranks (/registeredRanks)', () => {
+  it('enforces verified owner-only writes with zero-start and bounded +1 updates, while permitting bounded ranked list reads', async () => {
+    // Verified owner creates initial 1200-pt standing
+    await assertSucceeds(
+      dbA().doc(`registeredRanks/${PLAYER_A_UID}`).set({
+        uid: PLAYER_A_UID,
+        username: 'Aarav',
+        avatarId: 'raju',
+        rankPoints: 1200,
+        peakRankPoints: 1200,
+        wins: 0,
+        matchesPlayed: 0,
+        completedLevelsCount: 0,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Bounded list (<= 100) succeeds; unbounded list fails
+    await assertSucceeds(dbUnauth().collection('registeredRanks').limit(100).get());
+    await assertFails(dbUnauth().collection('registeredRanks').get());
+    await assertFails(dbUnauth().collection('registeredRanks').limit(101).get());
+
+    // Player B cannot overwrite Player A's rank standing
+    await assertFails(
+      dbB().doc(`registeredRanks/${PLAYER_A_UID}`).update({
+        rankPoints: 1300,
+        peakRankPoints: 1300,
+        wins: 1,
+        matchesPlayed: 1,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Unverified user cannot create a rank entry
+    await assertFails(
+      dbUnverified().doc(`registeredRanks/${UNVERIFIED_UID}`).set({
+        uid: UNVERIFIED_UID,
+        username: 'Unverified',
+        avatarId: 'raju',
+        rankPoints: 1200,
+        peakRankPoints: 1200,
+        wins: 0,
+        matchesPlayed: 0,
+        completedLevelsCount: 0,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    // Legitimate +1 match progression update succeeds; forged +5000 jump fails
+    await assertSucceeds(
+      dbA().doc(`registeredRanks/${PLAYER_A_UID}`).update({
+        rankPoints: 1255,
+        peakRankPoints: 1255,
+        wins: 1,
+        matchesPlayed: 1,
+        completedLevelsCount: 1,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+
+    await assertFails(
+      dbA().doc(`registeredRanks/${PLAYER_A_UID}`).update({
+        rankPoints: 6000,
+        peakRankPoints: 6000,
+        wins: 2,
+        matchesPlayed: 2,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+});
+
+
 
 

@@ -825,15 +825,21 @@ export default function App() {
       invitesUnsub = null;
     };
 
-    void checkGoogleRedirectResult().then((redirectErr) => {
-      if (active && redirectErr) {
+    // Restore persistent account session after Firebase Auth finishes hydrating IndexedDB
+    // so neither Google Sign-In nor Username/Password accounts race on cold start.
+    void (async () => {
+      const [redirectErr] = await Promise.all([
+        checkGoogleRedirectResult().catch(() => null),
+        auth.authStateReady().catch(() => {}),
+      ]);
+      if (!active) return;
+      if (redirectErr) {
         setSyncError(redirectErr);
       }
-    });
+      if (auth.currentUser || firestoreAccountRef.current) return;
 
-    // Automatically restore persistent Username/Password account session across browser restarts
-    void restoreFirestoreAccountSessionClient().then((restored) => {
-      if (!active || !restored || auth.currentUser) return;
+      const restored = await restoreFirestoreAccountSessionClient();
+      if (!active || !restored || auth.currentUser || firestoreAccountRef.current) return;
       firestoreAccountRef.current = restored.account;
       setFirestoreAccount(restored.account);
       applyResolvedProfile(restored.profile);
@@ -852,7 +858,7 @@ export default function App() {
           );
         }
       });
-    });
+    })();
 
     const authUnsub = onAuthStateChanged(auth, (user) => {
       cleanupUserListeners();

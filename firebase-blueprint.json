@@ -940,6 +940,14 @@
           "type": "object",
           "description": "Map of level ID strings ('1' through '30') to earned stars (1 to 3)."
         },
+        "rankPoints": {
+          "type": "integer",
+          "description": "Optional competitive Season Rank Points (1000 to 20000)."
+        },
+        "peakRankPoints": {
+          "type": "integer",
+          "description": "Optional peak Season Rank Points achieved (1000 to 20000)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -967,6 +975,127 @@
         "completedLevels",
         "levelStars",
         "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccountSession": {
+      "title": "Persistent Firestore Account Session",
+      "description": "Capability-keyed persistent session record indexed by a 256-bit random sessionId so players remain signed in across app closes and server restarts until explicit sign-out.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 27,
+          "maxLength": 27,
+          "pattern": "^fs_[a-f0-9]{24}$",
+          "description": "Firestore account UID."
+        },
+        "usernameLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9_.-]+$",
+          "description": "Normalized lowercase username handle."
+        },
+        "profileKey": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "256-bit capability key pointing to accountProfiles."
+        },
+        "authProofId": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "256-bit credential proof ID used to issue the session."
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "description": "Epoch millisecond expiration timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was last refreshed."
+        }
+      },
+      "required": [
+        "uid",
+        "usernameLower",
+        "profileKey",
+        "authProofId",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RegisteredRank": {
+      "title": "Registered Player Competitive Rank Entry",
+      "description": "Persistent non-PII Season Rank standing for verified Firebase Auth players.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Player Firebase Auth UID matching the document ID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Player display username."
+        },
+        "avatarId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Selected village portrait avatar ID."
+        },
+        "rankPoints": {
+          "type": "integer",
+          "description": "Current Season Rank Points (1000 to 20000)."
+        },
+        "peakRankPoints": {
+          "type": "integer",
+          "description": "Peak Season Rank Points achieved (1000 to 20000)."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total matches won."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total matches played."
+        },
+        "completedLevelsCount": {
+          "type": "integer",
+          "description": "Number of completed map levels (0 to 30)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest rank update."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "avatarId",
+        "rankPoints",
+        "peakRankPoints",
+        "wins",
+        "matchesPlayed",
+        "completedLevelsCount",
         "updatedAt"
       ]
     }
@@ -1060,19 +1189,32 @@
       "schema": {
         "$ref": "#/entities/AccountHandle"
       },
-      "description": "Immutable non-PII username handle reservation for Firestore accounts; single-doc get only, never listable."
+      "description": "Immutable non-PII username handle reservation for Firestore accounts; bounded list (<= 100) for registered-player rank discovery."
     },
     "/accountAuth/{authProofId}": {
       "schema": {
         "$ref": "#/entities/AccountAuthProof"
       },
-      "description": "Capability-keyed account auth record indexed by 256-bit scrypt credential proof; never listable, atomically coupled to handle and profile."
+      "description": "Capability-keyed account auth record indexed by 256-bit credential proof; never listable, atomically coupled to handle and profile."
     },
     "/accountProfiles/{profileKey}": {
       "schema": {
         "$ref": "#/entities/AccountProfile"
       },
       "description": "Capability-keyed player profile and stats for Firestore accounts; never listable."
+    },
+    "/accountSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/AccountSession"
+      },
+      "description": "Capability-keyed persistent login session for Firestore accounts; never listable, deleted on explicit sign-out."
+    },
+    "/registeredRanks/{userId}": {
+      "schema": {
+        "$ref": "#/entities/RegisteredRank"
+      },
+      "description": "Persistent non-PII Season Rank standing for verified Firebase Auth players; owner-writable with monotonic bounds and bounded list (<= 100)."
     }
   }
 }
+

@@ -16,7 +16,9 @@ const MAX_STAT_VALUE = 1_000_000;
 export const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 export const ACCOUNT_SESSION_COOKIE_NAME = 'gully_fsa_session';
+export const PERSISTENT_SESSION_COOKIE_NAME = 'gully_fsa_sid';
 const TOKEN_PREFIX = 'fsa1.';
+export const SESSION_ID_TOKEN_PREFIX = 'fss1.';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -46,6 +48,8 @@ export interface FirestoreAccountProfileData {
   unlockedLevel: number;
   completedLevels: number[];
   levelStars: Record<string, number>;
+  rankPoints?: number;
+  peakRankPoints?: number;
 }
 
 export interface VerifiedFirestoreAccountSession {
@@ -54,6 +58,7 @@ export interface VerifiedFirestoreAccountSession {
   usernameLower: string;
   profileKey: string;
   authProofId: string;
+  sessionId?: string;
   exp: number;
 }
 
@@ -299,6 +304,9 @@ export function mintFirestoreSessionToken(
 ): string {
   const payload: VerifiedFirestoreAccountSession = {
     ...session,
+    ...(session.sessionId && HEX64_PATTERN.test(session.sessionId)
+      ? { sessionId: session.sessionId }
+      : {}),
     exp: Date.now() + SESSION_TTL_MS,
   };
   const key = getSessionEncryptionKey();
@@ -357,11 +365,26 @@ export function verifyFirestoreSessionToken(
       usernameLower: parsed.usernameLower,
       profileKey: parsed.profileKey,
       authProofId: parsed.authProofId,
+      ...(typeof parsed.sessionId === 'string' && HEX64_PATTERN.test(parsed.sessionId)
+        ? { sessionId: parsed.sessionId }
+        : {}),
       exp: parsed.exp,
     };
   } catch {
     return null;
   }
+}
+
+export function extractSessionIdFromToken(rawToken: unknown): string | null {
+  if (typeof rawToken !== 'string') return null;
+  const trimmed = rawToken.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith(SESSION_ID_TOKEN_PREFIX)) {
+    const candidate = trimmed.slice(SESSION_ID_TOKEN_PREFIX.length).trim().toLowerCase();
+    return HEX64_PATTERN.test(candidate) ? candidate : null;
+  }
+  const lower = trimmed.toLowerCase();
+  return HEX64_PATTERN.test(lower) ? lower : null;
 }
 
 export function parseCookieHeaderValue(
@@ -399,6 +422,24 @@ export function buildAccountSessionCookieHeader(
 
 export function buildClearAccountSessionCookieHeader(isSecure: boolean): string {
   const base = `${ACCOUNT_SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly`;
+  return isSecure
+    ? `${base}; Secure; SameSite=None; Partitioned`
+    : `${base}; SameSite=Lax`;
+}
+
+export function buildPersistentSessionIdCookieHeader(
+  sessionId: string,
+  isSecure: boolean,
+): string {
+  const safeValue = encodeURIComponent(sessionId);
+  const base = `${PERSISTENT_SESSION_COOKIE_NAME}=${safeValue}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly`;
+  return isSecure
+    ? `${base}; Secure; SameSite=None; Partitioned`
+    : `${base}; SameSite=Lax`;
+}
+
+export function buildClearPersistentSessionIdCookieHeader(isSecure: boolean): string {
+  const base = `${PERSISTENT_SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly`;
   return isSecure
     ? `${base}; Secure; SameSite=None; Partitioned`
     : `${base}; SameSite=Lax`;
@@ -524,6 +565,18 @@ export function sanitizeAccountProfileFields(
     TOTAL_LEVELS,
   );
 
+  const rawRankPoints =
+    typeof raw.rankPoints === 'number' && Number.isFinite(raw.rankPoints)
+      ? clampInt(raw.rankPoints, 1000, 20000)
+      : undefined;
+  const rawPeakRankPoints =
+    typeof raw.peakRankPoints === 'number' && Number.isFinite(raw.peakRankPoints)
+      ? Math.max(
+          rawRankPoints ?? 1000,
+          clampInt(raw.peakRankPoints, 1000, 20000),
+        )
+      : rawRankPoints;
+
   return {
     uid,
     usernameLower,
@@ -539,6 +592,8 @@ export function sanitizeAccountProfileFields(
     unlockedLevel,
     completedLevels,
     levelStars,
+    ...(rawRankPoints !== undefined ? { rankPoints: rawRankPoints } : {}),
+    ...(rawPeakRankPoints !== undefined ? { peakRankPoints: rawPeakRankPoints } : {}),
   };
 }
 
@@ -554,6 +609,11 @@ interface FirestoreFieldValue {
 interface FirestoreDocumentResponse {
   name?: string;
   fields?: Record<string, FirestoreFieldValue>;
+}
+
+interface FirestoreListResponse {
+  documents?: FirestoreDocumentResponse[];
+  nextPageToken?: string;
 }
 
 function getFirestoreBaseUrl(): {
@@ -600,6 +660,12 @@ function encodeProfileFields(
         fields: starFields,
       },
     },
+    ...(typeof p.rankPoints === 'number'
+      ? { rankPoints: { integerValue: String(p.rankPoints) } }
+      : {}),
+    ...(typeof p.peakRankPoints === 'number'
+      ? { peakRankPoints: { integerValue: String(p.peakRankPoints) } }
+      : {}),
   };
 }
 
@@ -619,6 +685,17 @@ function readIntField(
   const val = fields?.[key]?.integerValue;
   if (typeof val !== 'string') return fallback;
   const parsed = Number.parseInt(val, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function readTimestampMsField(
+  fields: Record<string, FirestoreFieldValue> | undefined,
+  key: string,
+  fallback = Date.now(),
+): number {
+  const val = fields?.[key]?.timestampValue;
+  if (typeof val !== 'string') return fallback;
+  const parsed = Date.parse(val);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -645,6 +722,9 @@ function decodeProfileDoc(
     }
   }
 
+  const hasRankPoints = typeof fields?.rankPoints?.integerValue === 'string';
+  const hasPeakRankPoints = typeof fields?.peakRankPoints?.integerValue === 'string';
+
   return sanitizeAccountProfileFields(
     expectedUid,
     expectedHandle,
@@ -661,6 +741,10 @@ function decodeProfileDoc(
       unlockedLevel: readIntField(fields, 'unlockedLevel', 1),
       completedLevels,
       levelStars,
+      ...(hasRankPoints ? { rankPoints: readIntField(fields, 'rankPoints', 1200) } : {}),
+      ...(hasPeakRankPoints
+        ? { peakRankPoints: readIntField(fields, 'peakRankPoints', 1200) }
+        : {}),
     },
     expectedHandle,
   );
@@ -669,12 +753,17 @@ function decodeProfileDoc(
 async function firestoreGetDoc(
   collection: string,
   docId: string,
+  idToken?: string,
 ): Promise<{ exists: boolean; fields?: Record<string, FirestoreFieldValue> }> {
   const { documentsRoot, apiKey } = getFirestoreBaseUrl();
   const url = `${documentsRoot}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(apiKey)}`;
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (idToken) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
   const res = await fetch(url, {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    headers,
   });
   if (res.status === 404) {
     return { exists: false };
@@ -687,15 +776,22 @@ async function firestoreGetDoc(
   return { exists: true, fields: data.fields };
 }
 
-async function firestoreCommit(writes: unknown[]): Promise<Response> {
+async function firestoreCommit(
+  writes: unknown[],
+  idToken?: string,
+): Promise<Response> {
   const { documentsRoot, apiKey } = getFirestoreBaseUrl();
   const url = `${documentsRoot}:commit?key=${encodeURIComponent(apiKey)}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (idToken) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
   return fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+    headers,
     body: JSON.stringify({ writes }),
   });
 }
@@ -713,6 +809,7 @@ export async function registerFirestoreAccount(params: {
       account: FirestoreAccountSummary;
       profile: FirestoreAccountProfileData;
       token: string;
+      sessionId: string;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -791,8 +888,9 @@ export async function registerFirestoreAccount(params: {
     ? deriveRecoveryProofId(normalized.usernameLower, recoverySecret)
     : null;
 
-  // Security: Always initialize new accounts with clean server-side zeroed progression
-  // (never trust client-submitted wins, stars, or unlocked levels on registration).
+  const sessionId = crypto.randomBytes(32).toString('hex');
+  const sessionExpiresAtMs = Date.now() + SESSION_TTL_MS;
+
   const initialProfile = sanitizeAccountProfileFields(
     uid,
     normalized.usernameLower,
@@ -809,6 +907,8 @@ export async function registerFirestoreAccount(params: {
       unlockedLevel: 1,
       completedLevels: [],
       levelStars: {},
+      rankPoints: 1200,
+      peakRankPoints: 1200,
     },
     normalized.username,
   );
@@ -854,6 +954,23 @@ export async function registerFirestoreAccount(params: {
       currentDocument: { exists: false },
       updateTransforms: [
         { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    },
+    {
+      update: {
+        name: `${docPathPrefix}/accountSessions/${sessionId}`,
+        fields: {
+          uid: { stringValue: uid },
+          usernameLower: { stringValue: normalized.usernameLower },
+          profileKey: { stringValue: profileKey },
+          authProofId: { stringValue: authProofId },
+          expiresAtMs: { integerValue: String(sessionExpiresAtMs) },
+        },
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
       ],
     },
   ];
@@ -919,6 +1036,7 @@ export async function registerFirestoreAccount(params: {
     usernameLower: normalized.usernameLower,
     profileKey,
     authProofId,
+    sessionId,
   });
 
   return {
@@ -931,6 +1049,7 @@ export async function registerFirestoreAccount(params: {
     },
     profile: initialProfile,
     token,
+    sessionId,
   };
 }
 
@@ -943,6 +1062,7 @@ export async function loginFirestoreAccount(params: {
       account: FirestoreAccountSummary;
       profile: FirestoreAccountProfileData;
       token: string;
+      sessionId: string;
     }
   | { ok: false; status: number; error: string }
 > {
@@ -1025,12 +1145,44 @@ export async function loginFirestoreAccount(params: {
     normalized.usernameLower,
   );
 
+  const sessionId = crypto.randomBytes(32).toString('hex');
+  const sessionExpiresAtMs = Date.now() + SESSION_TTL_MS;
+  try {
+    const { docPathPrefix } = getFirestoreBaseUrl();
+    const sessionCommit = await firestoreCommit([
+      {
+        update: {
+          name: `${docPathPrefix}/accountSessions/${sessionId}`,
+          fields: {
+            uid: { stringValue: authUid },
+            usernameLower: { stringValue: normalized.usernameLower },
+            profileKey: { stringValue: profileKey },
+            authProofId: { stringValue: authProofId },
+            expiresAtMs: { integerValue: String(sessionExpiresAtMs) },
+          },
+        },
+        currentDocument: { exists: false },
+        updateTransforms: [
+          { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ],
+      },
+    ]);
+    if (!sessionCommit.ok) {
+      const errBody = await sessionCommit.text().catch(() => '');
+      console.warn('Persistent login session write failed:', sessionCommit.status, errBody.slice(0, 180));
+    }
+  } catch (err) {
+    console.warn('Persistent login session error:', err);
+  }
+
   const token = mintFirestoreSessionToken({
     uid: authUid,
     username: profile.username,
     usernameLower: normalized.usernameLower,
     profileKey,
     authProofId,
+    sessionId,
   });
 
   return {
@@ -1043,6 +1195,7 @@ export async function loginFirestoreAccount(params: {
     },
     profile,
     token,
+    sessionId,
   };
 }
 
@@ -1829,6 +1982,7 @@ function computeServerEarnedStars(input: VerifiedMatchProgressionInput): number 
 export async function recordVerifiedMatchOutcomeToFirestoreAccount(
   session: VerifiedFirestoreAccountSession,
   input: VerifiedMatchProgressionInput,
+  rankUpdate?: { rankPoints: number; peakRankPoints: number },
 ): Promise<FirestoreAccountProfileData | null> {
   const existing = await fetchFirestoreAccountProfile(session);
   if (!existing) return null;
@@ -1879,6 +2033,19 @@ export async function recordVerifiedMatchOutcomeToFirestoreAccount(
     }
   }
 
+  const nextRankPoints =
+    typeof rankUpdate?.rankPoints === 'number'
+      ? clampInt(rankUpdate.rankPoints, 1000, 20000)
+      : existing.rankPoints;
+  const nextPeakRankPoints =
+    typeof rankUpdate?.peakRankPoints === 'number'
+      ? Math.max(
+          existing.peakRankPoints ?? 1200,
+          nextRankPoints ?? 1200,
+          clampInt(rankUpdate.peakRankPoints, 1000, 20000),
+        )
+      : existing.peakRankPoints;
+
   const updated = sanitizeAccountProfileFields(
     session.uid,
     session.usernameLower,
@@ -1894,12 +2061,32 @@ export async function recordVerifiedMatchOutcomeToFirestoreAccount(
       unlockedLevel: nextUnlocked,
       completedLevels: Array.from(nextCompleted),
       levelStars: nextStars,
+      ...(nextRankPoints !== undefined ? { rankPoints: nextRankPoints } : {}),
+      ...(nextPeakRankPoints !== undefined ? { peakRankPoints: nextPeakRankPoints } : {}),
     },
     existing.username,
   );
 
   const { docPathPrefix } = getFirestoreBaseUrl();
   const encoded = encodeProfileFields(updated);
+  const fieldPaths = [
+    'matchesPlayed',
+    'matchesWon',
+    'matchesLost',
+    'timesAsSeeker',
+    'successfulHidingRounds',
+    'currentWinStreak',
+    'bestWinStreak',
+    'unlockedLevel',
+    'completedLevels',
+    'levelStars',
+  ];
+  if (typeof updated.rankPoints === 'number') {
+    fieldPaths.push('rankPoints');
+  }
+  if (typeof updated.peakRankPoints === 'number') {
+    fieldPaths.push('peakRankPoints');
+  }
 
   const commitRes = await firestoreCommit([
     {
@@ -1908,18 +2095,7 @@ export async function recordVerifiedMatchOutcomeToFirestoreAccount(
         fields: encoded,
       },
       updateMask: {
-        fieldPaths: [
-          'matchesPlayed',
-          'matchesWon',
-          'matchesLost',
-          'timesAsSeeker',
-          'successfulHidingRounds',
-          'currentWinStreak',
-          'bestWinStreak',
-          'unlockedLevel',
-          'completedLevels',
-          'levelStars',
-        ],
+        fieldPaths,
       },
       currentDocument: { exists: true },
       updateTransforms: [
@@ -1971,14 +2147,21 @@ export async function deleteFirestoreAccount(
   }
 
   const { docPathPrefix } = getFirestoreBaseUrl();
-  const commitRes = await firestoreCommit([
+  const writes: unknown[] = [
     {
       delete: `${docPathPrefix}/accountProfiles/${session.profileKey}`,
     },
     {
       delete: `${docPathPrefix}/accountAuth/${session.authProofId}`,
     },
-  ]);
+  ];
+  if (session.sessionId && HEX64_PATTERN.test(session.sessionId)) {
+    writes.push({
+      delete: `${docPathPrefix}/accountSessions/${session.sessionId}`,
+    });
+  }
+
+  const commitRes = await firestoreCommit(writes);
 
   if (!commitRes.ok) {
     const errText = await commitRes.text().catch(() => '');
@@ -1992,3 +2175,440 @@ export async function deleteFirestoreAccount(
 
   return { ok: true };
 }
+
+export async function resolveFirestoreSessionFromCredentials(params: {
+  token?: string | null;
+  sessionId?: string | null;
+}): Promise<{
+  session: VerifiedFirestoreAccountSession | null;
+  profile?: FirestoreAccountProfileData | null;
+  retryableError: boolean;
+}> {
+  const verifiedTokenSession = verifyFirestoreSessionToken(params.token);
+  if (verifiedTokenSession) {
+    return { session: verifiedTokenSession, retryableError: false };
+  }
+
+  const sid =
+    extractSessionIdFromToken(params.sessionId) ??
+    extractSessionIdFromToken(params.token);
+  if (!sid) {
+    return { session: null, retryableError: false };
+  }
+
+  try {
+    const sessionDoc = await firestoreGetDoc('accountSessions', sid);
+    if (!sessionDoc.exists) {
+      return { session: null, retryableError: false };
+    }
+
+    const uid = readStringField(sessionDoc.fields, 'uid');
+    const usernameLower = readStringField(sessionDoc.fields, 'usernameLower');
+    const profileKey = readStringField(sessionDoc.fields, 'profileKey');
+    const authProofId = readStringField(sessionDoc.fields, 'authProofId');
+    const expiresAtMs = readIntField(sessionDoc.fields, 'expiresAtMs', 0);
+
+    if (
+      !UID_PATTERN.test(uid) ||
+      !HANDLE_PATTERN.test(usernameLower) ||
+      !HEX64_PATTERN.test(profileKey) ||
+      !HEX64_PATTERN.test(authProofId) ||
+      expiresAtMs <= Date.now()
+    ) {
+      return { session: null, retryableError: false };
+    }
+
+    const profileDoc = await firestoreGetDoc('accountProfiles', profileKey);
+    if (!profileDoc.exists) {
+      return { session: null, retryableError: false };
+    }
+
+    const profile = decodeProfileDoc(profileDoc.fields, uid, usernameLower);
+    return {
+      session: {
+        uid,
+        username: profile.username,
+        usernameLower,
+        profileKey,
+        authProofId,
+        sessionId: sid,
+        exp: Date.now() + SESSION_TTL_MS,
+      },
+      profile,
+      retryableError: false,
+    };
+  } catch (err) {
+    console.warn('Firestore persistent session resolution failed transiently:', err);
+    return { session: null, retryableError: true };
+  }
+}
+
+export async function touchFirestorePersistentSession(sessionId: string): Promise<void> {
+  if (!HEX64_PATTERN.test(sessionId)) return;
+  try {
+    const { docPathPrefix } = getFirestoreBaseUrl();
+    const nextExp = Date.now() + SESSION_TTL_MS;
+    await firestoreCommit([
+      {
+        update: {
+          name: `${docPathPrefix}/accountSessions/${sessionId}`,
+          fields: {
+            expiresAtMs: { integerValue: String(nextExp) },
+          },
+        },
+        updateMask: {
+          fieldPaths: ['expiresAtMs'],
+        },
+        currentDocument: { exists: true },
+        updateTransforms: [
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ],
+      },
+    ]);
+  } catch {
+    // Non-blocking sliding refresh
+  }
+}
+
+export async function revokeFirestorePersistentSession(sessionId: string): Promise<void> {
+  if (!HEX64_PATTERN.test(sessionId)) return;
+  try {
+    const { docPathPrefix } = getFirestoreBaseUrl();
+    await firestoreCommit([
+      {
+        delete: `${docPathPrefix}/accountSessions/${sessionId}`,
+      },
+    ]);
+  } catch {
+    // Best-effort revocation
+  }
+}
+
+export interface DiscoveredAccountHandleRecord {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  avatarId: string;
+  createdAtMs: number;
+}
+
+export interface DiscoveredRegisteredRankRecord {
+  uid: string;
+  username: string;
+  avatarId: string;
+  rankPoints: number;
+  peakRankPoints: number;
+  wins: number;
+  matchesPlayed: number;
+  completedLevelsCount: number;
+  updatedAtMs: number;
+}
+
+export async function listAllAccountHandlesFromFirestore(
+  maxPages = 20,
+): Promise<DiscoveredAccountHandleRecord[]> {
+  const { documentsRoot, apiKey } = getFirestoreBaseUrl();
+  const out: DiscoveredAccountHandleRecord[] = [];
+  let pageToken = '';
+
+  for (let page = 0; page < maxPages; page++) {
+    const qs = new URLSearchParams({
+      pageSize: '100',
+      key: apiKey,
+    });
+    if (pageToken) {
+      qs.set('pageToken', pageToken);
+    }
+    const res = await fetch(`${documentsRoot}/accountHandles?${qs.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`accountHandles list failed (${res.status}): ${errText.slice(0, 180)}`);
+    }
+    const data = (await res.json()) as FirestoreListResponse;
+    for (const docItem of data.documents ?? []) {
+      const fields = docItem.fields;
+      const uid = readStringField(fields, 'uid');
+      const usernameLower = readStringField(fields, 'usernameLower');
+      const username = readStringField(fields, 'username') || usernameLower;
+      const avatarId = sanitizeAccountAvatarId(readStringField(fields, 'avatarId'));
+      if (!UID_PATTERN.test(uid) || !HANDLE_PATTERN.test(usernameLower)) {
+        continue;
+      }
+      out.push({
+        uid,
+        username,
+        usernameLower,
+        avatarId,
+        createdAtMs: readTimestampMsField(fields, 'createdAt', Date.now()),
+      });
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return out;
+}
+
+export async function listAllRegisteredRanksFromFirestore(
+  maxPages = 20,
+): Promise<DiscoveredRegisteredRankRecord[]> {
+  const { documentsRoot, apiKey } = getFirestoreBaseUrl();
+  const out: DiscoveredRegisteredRankRecord[] = [];
+  let pageToken = '';
+
+  for (let page = 0; page < maxPages; page++) {
+    const qs = new URLSearchParams({
+      pageSize: '100',
+      key: apiKey,
+    });
+    if (pageToken) {
+      qs.set('pageToken', pageToken);
+    }
+    const res = await fetch(`${documentsRoot}/registeredRanks?${qs.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`registeredRanks list failed (${res.status}): ${errText.slice(0, 180)}`);
+    }
+    const data = (await res.json()) as FirestoreListResponse;
+    for (const docItem of data.documents ?? []) {
+      const fields = docItem.fields;
+      const uid = readStringField(fields, 'uid');
+      if (!uid || uid.length > 128) continue;
+      const rankPoints = clampInt(readIntField(fields, 'rankPoints', 1200), 1000, 20000);
+      const peakRankPoints = Math.max(
+        rankPoints,
+        clampInt(readIntField(fields, 'peakRankPoints', rankPoints), 1000, 20000),
+      );
+      const wins = clampInt(readIntField(fields, 'wins', 0), 0, MAX_STAT_VALUE);
+      const matchesPlayed = Math.max(
+        wins,
+        clampInt(readIntField(fields, 'matchesPlayed', wins), 0, MAX_STAT_VALUE),
+      );
+      const completedLevelsCount = clampInt(
+        readIntField(fields, 'completedLevelsCount', 0),
+        0,
+        TOTAL_LEVELS,
+      );
+      out.push({
+        uid,
+        username: readStringField(fields, 'username') || 'Village Kid',
+        avatarId: sanitizeAccountAvatarId(readStringField(fields, 'avatarId')),
+        rankPoints,
+        peakRankPoints,
+        wins,
+        matchesPlayed,
+        completedLevelsCount,
+        updatedAtMs: readTimestampMsField(fields, 'updatedAt', Date.now()),
+      });
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return out;
+}
+
+export async function fetchGoogleUserProfileWithToken(
+  uid: string,
+  idToken: string,
+): Promise<{
+  username: string;
+  avatarId: string;
+  wins: number;
+  matchesPlayed: number;
+  completedLevels: number[];
+} | null> {
+  try {
+    const snap = await firestoreGetDoc('users', uid, idToken);
+    if (!snap.exists || !snap.fields) return null;
+    const completedValues = snap.fields.completedLevels?.arrayValue?.values ?? [];
+    const completedLevels: number[] = [];
+    for (const entry of completedValues) {
+      if (typeof entry.integerValue === 'string') {
+        const n = Number.parseInt(entry.integerValue, 10);
+        if (Number.isFinite(n) && n >= 1 && n <= TOTAL_LEVELS) {
+          completedLevels.push(n);
+        }
+      }
+    }
+    const wins = clampInt(readIntField(snap.fields, 'matchesWon', 0), 0, MAX_STAT_VALUE);
+    const matchesPlayed = Math.max(
+      wins,
+      clampInt(readIntField(snap.fields, 'matchesPlayed', wins), 0, MAX_STAT_VALUE),
+    );
+    return {
+      username: readStringField(snap.fields, 'username') || 'Village Kid',
+      avatarId: sanitizeAccountAvatarId(readStringField(snap.fields, 'avatarId')),
+      wins,
+      matchesPlayed,
+      completedLevels,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertGoogleRegisteredRankWithToken(
+  params: {
+    uid: string;
+    username: string;
+    avatarId: string;
+    rankPoints: number;
+    peakRankPoints: number;
+    wins: number;
+    matchesPlayed: number;
+    completedLevelsCount: number;
+    mode: 'sync' | 'match';
+  },
+  idToken: string,
+): Promise<DiscoveredRegisteredRankRecord | null> {
+  try {
+    const { docPathPrefix } = getFirestoreBaseUrl();
+    const docPath = `${docPathPrefix}/registeredRanks/${params.uid}`;
+    const existingSnap = await firestoreGetDoc('registeredRanks', params.uid, idToken);
+    const cleanName = params.username.replace(/\s+/g, ' ').trim().slice(0, 20) || 'Village Kid';
+    const cleanAvatar = sanitizeAccountAvatarId(params.avatarId);
+
+    if (!existingSnap.exists) {
+      const rankPoints = clampInt(params.rankPoints, 1000, 20000);
+      const peakRankPoints = Math.max(
+        rankPoints,
+        clampInt(params.peakRankPoints, 1000, 20000),
+      );
+      const wins = clampInt(params.wins, 0, MAX_STAT_VALUE);
+      const matchesPlayed = Math.max(wins, clampInt(params.matchesPlayed, 0, MAX_STAT_VALUE));
+      const completedLevelsCount = clampInt(params.completedLevelsCount, 0, TOTAL_LEVELS);
+      const commitRes = await firestoreCommit(
+        [
+          {
+            update: {
+              name: docPath,
+              fields: {
+                uid: { stringValue: params.uid },
+                username: { stringValue: cleanName },
+                avatarId: { stringValue: cleanAvatar },
+                rankPoints: { integerValue: String(rankPoints) },
+                peakRankPoints: { integerValue: String(peakRankPoints) },
+                wins: { integerValue: String(wins) },
+                matchesPlayed: { integerValue: String(matchesPlayed) },
+                completedLevelsCount: { integerValue: String(completedLevelsCount) },
+              },
+            },
+            currentDocument: { exists: false },
+            updateTransforms: [
+              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+            ],
+          },
+        ],
+        idToken,
+      );
+      if (!commitRes.ok) {
+        return null;
+      }
+      return {
+        uid: params.uid,
+        username: cleanName,
+        avatarId: cleanAvatar,
+        rankPoints,
+        peakRankPoints,
+        wins,
+        matchesPlayed,
+        completedLevelsCount,
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    const prevPoints = clampInt(readIntField(existingSnap.fields, 'rankPoints', 1200), 1000, 20000);
+    const prevPeak = Math.max(
+      prevPoints,
+      clampInt(readIntField(existingSnap.fields, 'peakRankPoints', prevPoints), 1000, 20000),
+    );
+    const prevWins = clampInt(readIntField(existingSnap.fields, 'wins', 0), 0, MAX_STAT_VALUE);
+    const prevPlayed = Math.max(
+      prevWins,
+      clampInt(readIntField(existingSnap.fields, 'matchesPlayed', prevWins), 0, MAX_STAT_VALUE),
+    );
+    const prevLevels = clampInt(
+      readIntField(existingSnap.fields, 'completedLevelsCount', 0),
+      0,
+      TOTAL_LEVELS,
+    );
+
+    const nextRankPoints =
+      params.mode === 'match'
+        ? clampInt(params.rankPoints, Math.max(1000, prevPoints - 100), Math.min(20000, prevPoints + 250))
+        : prevPoints;
+    const nextPeak = Math.max(prevPeak, nextRankPoints);
+    const nextWins =
+      params.mode === 'match'
+        ? clampInt(Math.max(prevWins, params.wins), prevWins, prevWins + 1)
+        : prevWins;
+    const nextPlayed =
+      params.mode === 'match'
+        ? prevPlayed + 1
+        : prevPlayed;
+    const nextLevels =
+      params.mode === 'match'
+        ? clampInt(Math.max(prevLevels, params.completedLevelsCount), prevLevels, prevLevels + 1)
+        : prevLevels;
+
+    const commitRes = await firestoreCommit(
+      [
+        {
+          update: {
+            name: docPath,
+            fields: {
+              uid: { stringValue: params.uid },
+              username: { stringValue: cleanName },
+              avatarId: { stringValue: cleanAvatar },
+              rankPoints: { integerValue: String(nextRankPoints) },
+              peakRankPoints: { integerValue: String(nextPeak) },
+              wins: { integerValue: String(nextWins) },
+              matchesPlayed: { integerValue: String(nextPlayed) },
+              completedLevelsCount: { integerValue: String(nextLevels) },
+            },
+          },
+          updateMask: {
+            fieldPaths: [
+              'username',
+              'avatarId',
+              'rankPoints',
+              'peakRankPoints',
+              'wins',
+              'matchesPlayed',
+              'completedLevelsCount',
+            ],
+          },
+          currentDocument: { exists: true },
+          updateTransforms: [
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+        },
+      ],
+      idToken,
+    );
+    if (!commitRes.ok) {
+      return null;
+    }
+    return {
+      uid: params.uid,
+      username: cleanName,
+      avatarId: cleanAvatar,
+      rankPoints: nextRankPoints,
+      peakRankPoints: nextPeak,
+      wins: nextWins,
+      matchesPlayed: nextPlayed,
+      completedLevelsCount: nextLevels,
+      updatedAtMs: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+

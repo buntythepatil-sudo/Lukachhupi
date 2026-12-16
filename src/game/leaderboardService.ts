@@ -175,18 +175,142 @@ async function fetchFirestoreLeaderboardEntries(
   }
 }
 
+async function fetchRegisteredRanksViaFirestoreFallback(): Promise<PlayerRanksSnapshot | null> {
+  try {
+    const [handlesSnap, ranksSnap] = await Promise.all([
+      getDocs(query(collection(db, 'accountHandles'), limit(100))),
+      getDocs(query(collection(db, 'registeredRanks'), limit(100))),
+    ]);
+    const byUid = new Map<string, Omit<PointsRankEntry, 'rank'>>();
+
+    handlesSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (typeof d.uid !== 'string' || !d.uid) return;
+      const updatedMs =
+        d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
+      byUid.set(d.uid, {
+        uid: d.uid,
+        username:
+          typeof d.username === 'string' && d.username.trim()
+            ? d.username.trim().slice(0, 20)
+            : 'Village Kid',
+        avatarId:
+          typeof d.avatarId === 'string' && d.avatarId.trim()
+            ? d.avatarId.trim()
+            : 'raju',
+        rankPoints: 1200,
+        peakRankPoints: 1200,
+        wins: 0,
+        matchesPlayed: 0,
+        completedLevelsCount: 0,
+        completedLevels: [],
+        updatedAt: updatedMs,
+      });
+    });
+
+    ranksSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (typeof d.uid !== 'string' || !d.uid) return;
+      const updatedMs =
+        d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : Date.now();
+      const rp =
+        typeof d.rankPoints === 'number' && Number.isFinite(d.rankPoints)
+          ? Math.max(1000, Math.floor(d.rankPoints))
+          : 1200;
+      const peak =
+        typeof d.peakRankPoints === 'number' && Number.isFinite(d.peakRankPoints)
+          ? Math.max(rp, Math.floor(d.peakRankPoints))
+          : rp;
+      byUid.set(d.uid, {
+        uid: d.uid,
+        username:
+          typeof d.username === 'string' && d.username.trim()
+            ? d.username.trim().slice(0, 20)
+            : 'Village Kid',
+        avatarId:
+          typeof d.avatarId === 'string' && d.avatarId.trim()
+            ? d.avatarId.trim()
+            : 'raju',
+        rankPoints: rp,
+        peakRankPoints: peak,
+        wins: typeof d.wins === 'number' ? Math.max(0, Math.floor(d.wins)) : 0,
+        matchesPlayed:
+          typeof d.matchesPlayed === 'number'
+            ? Math.max(0, Math.floor(d.matchesPlayed))
+            : 0,
+        completedLevelsCount:
+          typeof d.completedLevelsCount === 'number'
+            ? Math.max(0, Math.floor(d.completedLevelsCount))
+            : 0,
+        completedLevels: [],
+        updatedAt: updatedMs,
+      });
+    });
+
+    const sorted = Array.from(byUid.values()).sort((a, b) => {
+      if (b.rankPoints !== a.rankPoints) return b.rankPoints - a.rankPoints;
+      if (b.peakRankPoints !== a.peakRankPoints) return b.peakRankPoints - a.peakRankPoints;
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.completedLevelsCount !== a.completedLevelsCount) {
+        return b.completedLevelsCount - a.completedLevelsCount;
+      }
+      if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+      return a.uid.localeCompare(b.uid);
+    });
+
+    const entries: PointsRankEntry[] = sorted.map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }));
+
+    const viewerUid = auth.currentUser?.uid ?? null;
+    const matched = viewerUid ? entries.find((e) => e.uid === viewerUid) ?? null : null;
+
+    return {
+      totalPlayers: entries.length,
+      entries,
+      currentUser: matched
+        ? {
+            uid: matched.uid,
+            username: matched.username,
+            avatarId: matched.avatarId,
+            rank: matched.rank,
+            rankPoints: matched.rankPoints,
+            peakRankPoints: matched.peakRankPoints,
+            wins: matched.wins,
+            matchesPlayed: matched.matchesPlayed,
+            completedLevelsCount: matched.completedLevelsCount,
+            completedLevels: matched.completedLevels,
+          }
+        : null,
+      serverTime: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSignedPlayerRanks(): Promise<PlayerRanksSnapshot> {
   const headers = await getBearerHeaders();
-  const response = await fetch('/api/ranks', {
-    method: 'GET',
-    headers,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error('Could not load signed player rankings right now.');
+  try {
+    const response = await fetch('/api/ranks', {
+      method: 'GET',
+      headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const contentType = response.headers.get('content-type') || '';
+    if (response.ok && contentType.toLowerCase().includes('application/json')) {
+      return (await response.json()) as PlayerRanksSnapshot;
+    }
+  } catch {
+    // Fall through to Firestore query fallback
   }
-  return (await response.json()) as PlayerRanksSnapshot;
+  const fallback = await fetchRegisteredRanksViaFirestoreFallback();
+  if (fallback) {
+    return fallback;
+  }
+  throw new Error('Could not load registered player rankings right now.');
 }
 
 export async function syncSignedPlayerRankProfile(params: {

@@ -203,7 +203,9 @@ service cloud.firestore {
         data.bestWinStreak == 0 &&
         data.unlockedLevel == 1 &&
         data.completedLevels.size() == 0 &&
-        data.levelStars.size() == 0;
+        data.levelStars.size() == 0 &&
+        (!('rankPoints' in data) || data.rankPoints == 1200) &&
+        (!('peakRankPoints' in data) || data.peakRankPoints == 1200);
     }
 
     function isValidDirectoryEntry(data, userId) {
@@ -596,6 +598,8 @@ service cloud.firestore {
           'unlockedLevel',
           'completedLevels',
           'levelStars',
+          'rankPoints',
+          'peakRankPoints',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -630,7 +634,91 @@ service cloud.firestore {
         data.unlockedLevel <= 30 &&
         isValidCompletedLevelsList(data.completedLevels) &&
         isValidLevelStarsMap(data.levelStars) &&
+        (!('rankPoints' in data) || (data.rankPoints is int && data.rankPoints >= 1000 && data.rankPoints <= 20000)) &&
+        (
+          !('peakRankPoints' in data) ||
+          (
+            data.peakRankPoints is int &&
+            data.peakRankPoints >= 1000 &&
+            data.peakRankPoints <= 20000 &&
+            (!('rankPoints' in data) || data.peakRankPoints >= data.rankPoints)
+          )
+        ) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountSession(data) {
+      return data.keys().hasAll([
+          'uid',
+          'usernameLower',
+          'profileKey',
+          'authProofId',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'usernameLower',
+          'profileKey',
+          'authProofId',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidAccountUid(data.uid) &&
+        isValidAccountHandleId(data.usernameLower) &&
+        isValidHex64(data.profileKey) &&
+        isValidHex64(data.authProofId) &&
+        data.expiresAtMs is int &&
+        data.expiresAtMs > 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegisteredRank(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'avatarId',
+          'rankPoints',
+          'peakRankPoints',
+          'wins',
+          'matchesPlayed',
+          'completedLevelsCount',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'username',
+          'avatarId',
+          'rankPoints',
+          'peakRankPoints',
+          'wins',
+          'matchesPlayed',
+          'completedLevelsCount',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidUsername(data.username) &&
+        isValidAvatarId(data.avatarId) &&
+        data.rankPoints is int &&
+        data.rankPoints >= 1000 &&
+        data.rankPoints <= 20000 &&
+        data.peakRankPoints is int &&
+        data.peakRankPoints >= data.rankPoints &&
+        data.peakRankPoints <= 20000 &&
+        data.wins is int &&
+        data.wins >= 0 &&
+        data.wins <= 1000000 &&
+        data.matchesPlayed is int &&
+        data.matchesPlayed >= data.wins &&
+        data.matchesPlayed <= 1000000 &&
+        data.completedLevelsCount is int &&
+        data.completedLevelsCount >= 0 &&
+        data.completedLevelsCount <= 30 &&
         data.updatedAt is timestamp;
     }
 
@@ -1183,10 +1271,13 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Firestore account handle reservations (non-PII, immutable, non-listable)
+    // Firestore account handle reservations (non-PII, immutable, bounded list <= 100 for registered rank hydration)
     match /accountHandles/{handle} {
       allow get: if isValidAccountHandleId(handle);
-      allow list: if false;
+      allow list: if request.query.limit != null &&
+        request.query.limit <= 100 &&
+        resource.data.uid is string &&
+        resource.data.usernameLower is string;
 
       allow create: if isValidAccountHandleId(handle) &&
         isValidAccountHandle(incoming(), handle) &&
@@ -1250,8 +1341,20 @@ service cloud.firestore {
         incoming().levelStars.size() >= existing().levelStars.size() &&
         incoming().levelStars.size() <= existing().levelStars.size() + 1 &&
         (
-          incoming().matchesPlayed == existing().matchesPlayed + 1 ||
           (
+            incoming().matchesPlayed == existing().matchesPlayed + 1 &&
+            (
+              !('rankPoints' in incoming()) ||
+              (
+                'rankPoints' in existing() ?
+                (incoming().rankPoints >= existing().rankPoints - 100 && incoming().rankPoints <= existing().rankPoints + 250) :
+                (incoming().rankPoints >= 1100 && incoming().rankPoints <= 1500)
+              )
+            ) &&
+            (!('peakRankPoints' in incoming()) || !('peakRankPoints' in existing()) || incoming().peakRankPoints >= existing().peakRankPoints)
+          ) ||
+          (
+            incoming().matchesPlayed == existing().matchesPlayed &&
             incoming().matchesWon == existing().matchesWon &&
             incoming().matchesLost == existing().matchesLost &&
             incoming().timesAsSeeker == existing().timesAsSeeker &&
@@ -1260,7 +1363,15 @@ service cloud.firestore {
             incoming().bestWinStreak == existing().bestWinStreak &&
             incoming().unlockedLevel == existing().unlockedLevel &&
             incoming().completedLevels == existing().completedLevels &&
-            incoming().levelStars == existing().levelStars
+            incoming().levelStars == existing().levelStars &&
+            (
+              (!('rankPoints' in incoming()) && !('rankPoints' in existing())) ||
+              ('rankPoints' in existing() && 'rankPoints' in incoming() && incoming().rankPoints == existing().rankPoints)
+            ) &&
+            (
+              (!('peakRankPoints' in incoming()) && !('peakRankPoints' in existing())) ||
+              ('peakRankPoints' in existing() && 'peakRankPoints' in incoming() && incoming().peakRankPoints == existing().peakRankPoints)
+            )
           )
         ) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1276,10 +1387,116 @@ service cloud.firestore {
           'unlockedLevel',
           'completedLevels',
           'levelStars',
+          'rankPoints',
+          'peakRankPoints',
           'updatedAt'
         ]);
 
       allow delete: if isValidHex64(profileKey);
+    }
+
+    // Capability-keyed persistent login sessions (256-bit random sessionId, never listable)
+    match /accountSessions/{sessionId} {
+      allow get: if isValidHex64(sessionId);
+      allow list: if false;
+
+      allow create: if isValidHex64(sessionId) &&
+        isValidAccountSession(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/accountProfiles/$(incoming().profileKey)) &&
+        getAfter(/databases/$(database)/documents/accountProfiles/$(incoming().profileKey)).data.uid == incoming().uid &&
+        getAfter(/databases/$(database)/documents/accountProfiles/$(incoming().profileKey)).data.usernameLower == incoming().usernameLower &&
+        existsAfter(/databases/$(database)/documents/accountAuth/$(incoming().authProofId)) &&
+        getAfter(/databases/$(database)/documents/accountAuth/$(incoming().authProofId)).data.uid == incoming().uid &&
+        getAfter(/databases/$(database)/documents/accountAuth/$(incoming().authProofId)).data.profileKey == incoming().profileKey;
+
+      allow update: if isValidHex64(sessionId) &&
+        isValidAccountSession(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().usernameLower == existing().usernameLower &&
+        incoming().profileKey == existing().profileKey &&
+        incoming().authProofId == existing().authProofId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().expiresAtMs >= existing().expiresAtMs &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'expiresAtMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidHex64(sessionId);
+    }
+
+    // Persistent Season Rank standings for verified Firebase Auth players (bounded list <= 100)
+    match /registeredRanks/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null &&
+        request.query.limit <= 100 &&
+        resource.data.uid is string &&
+        resource.data.rankPoints is int;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isEmailVerified() &&
+        isValidRegisteredRank(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().rankPoints == 1200 &&
+            incoming().peakRankPoints == 1200 &&
+            incoming().wins == 0 &&
+            incoming().matchesPlayed == 0 &&
+            incoming().completedLevelsCount == 0
+          ) ||
+          (
+            exists(/databases/$(database)/documents/users/$(userId)) &&
+            incoming().wins == get(/databases/$(database)/documents/users/$(userId)).data.matchesWon &&
+            incoming().matchesPlayed == get(/databases/$(database)/documents/users/$(userId)).data.matchesPlayed &&
+            incoming().completedLevelsCount == get(/databases/$(database)/documents/users/$(userId)).data.completedLevels.size() &&
+            incoming().rankPoints <= 1200 + incoming().wins * 150
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isEmailVerified() &&
+        isValidRegisteredRank(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().matchesPlayed >= existing().matchesPlayed &&
+        incoming().matchesPlayed <= existing().matchesPlayed + 1 &&
+        incoming().wins >= existing().wins &&
+        incoming().wins <= existing().wins + 1 &&
+        incoming().completedLevelsCount >= existing().completedLevelsCount &&
+        incoming().completedLevelsCount <= existing().completedLevelsCount + 1 &&
+        incoming().peakRankPoints >= existing().peakRankPoints &&
+        (
+          (
+            incoming().matchesPlayed == existing().matchesPlayed &&
+            incoming().wins == existing().wins &&
+            incoming().completedLevelsCount == existing().completedLevelsCount &&
+            incoming().rankPoints == existing().rankPoints &&
+            incoming().peakRankPoints == existing().peakRankPoints
+          ) ||
+          (
+            incoming().matchesPlayed == existing().matchesPlayed + 1 &&
+            incoming().rankPoints >= existing().rankPoints - 100 &&
+            incoming().rankPoints <= existing().rankPoints + 250
+          )
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'avatarId',
+          'rankPoints',
+          'peakRankPoints',
+          'wins',
+          'matchesPlayed',
+          'completedLevelsCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId) && isEmailVerified();
     }
   }
 }

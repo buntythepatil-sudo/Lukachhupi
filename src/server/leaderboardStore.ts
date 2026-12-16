@@ -90,6 +90,7 @@ export interface StoredPlayerRecord {
   rankPoints: number;
   peakRankPoints: number;
   completedLevels: number[];
+  completedLevelsCountHint?: number;
   updatedAt: number;
 }
 
@@ -201,6 +202,16 @@ function migratePlayerRecord(
       ? Math.max(rankPoints, Math.min(MAX_RANK_POINTS, Math.floor(raw.peakRankPoints)))
       : rankPoints;
 
+  const completedLevels = sanitizeCompletedLevels(raw?.completedLevels);
+  const completedLevelsCountHint =
+    typeof raw?.completedLevelsCountHint === 'number' &&
+    Number.isFinite(raw.completedLevelsCountHint)
+      ? Math.max(
+          completedLevels.length,
+          Math.min(TOTAL_LEVELS, Math.floor(raw.completedLevelsCountHint)),
+        )
+      : undefined;
+
   return {
     uid,
     username: sanitizeUsername(raw?.username),
@@ -210,7 +221,10 @@ function migratePlayerRecord(
     currentWinStreak,
     rankPoints,
     peakRankPoints,
-    completedLevels: sanitizeCompletedLevels(raw?.completedLevels),
+    completedLevels,
+    ...(completedLevelsCountHint !== undefined
+      ? { completedLevelsCountHint }
+      : {}),
     updatedAt:
       typeof raw?.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
         ? raw.updatedAt
@@ -349,38 +363,132 @@ class VerifiedLeaderboardStore {
     seededWins?: number;
     seededPlayed?: number;
     seededCompletedLevels?: number[];
+    seededCompletedLevelsCount?: number;
+    seededRankPoints?: number;
+    seededPeakRankPoints?: number;
+    seededUpdatedAt?: number;
+    preserveExistingIdentityIfPresent?: boolean;
   }): { record: StoredPlayerRecord; changed: boolean } {
     const existing = this.data.players[params.uid];
+    const hasSeededWins =
+      typeof params.seededWins === 'number' && Number.isFinite(params.seededWins);
+    const hasSeededPlayed =
+      typeof params.seededPlayed === 'number' && Number.isFinite(params.seededPlayed);
+    const seededWins = hasSeededWins ? Math.max(0, Math.floor(params.seededWins!)) : 0;
+    const seededPlayed = hasSeededPlayed
+      ? Math.max(seededWins, Math.floor(params.seededPlayed!))
+      : seededWins;
+    const hasSeededPoints =
+      typeof params.seededRankPoints === 'number' && Number.isFinite(params.seededRankPoints);
+    const clampedSeededPoints = hasSeededPoints
+      ? Math.max(MIN_RANK_POINTS, Math.min(MAX_RANK_POINTS, Math.floor(params.seededRankPoints!)))
+      : undefined;
+    const clampedSeededPeak =
+      typeof params.seededPeakRankPoints === 'number' &&
+      Number.isFinite(params.seededPeakRankPoints)
+        ? Math.max(
+            clampedSeededPoints ?? MIN_RANK_POINTS,
+            Math.min(MAX_RANK_POINTS, Math.floor(params.seededPeakRankPoints)),
+          )
+        : clampedSeededPoints;
+    const incomingCompleted = sanitizeCompletedLevels(params.seededCompletedLevels);
+    const incomingCountHint =
+      typeof params.seededCompletedLevelsCount === 'number' &&
+      Number.isFinite(params.seededCompletedLevelsCount)
+        ? Math.max(0, Math.min(TOTAL_LEVELS, Math.floor(params.seededCompletedLevelsCount)))
+        : undefined;
+
     if (existing) {
-      const cleanName =
-        params.username !== undefined
-          ? sanitizeUsername(params.username, existing.username)
-          : existing.username;
-      const cleanAvatar =
-        params.avatarId !== undefined
-          ? sanitizeAvatarId(params.avatarId, existing.avatarId)
-          : existing.avatarId;
       let changed = false;
-      if (cleanName !== existing.username) {
-        existing.username = cleanName;
+      if (!params.preserveExistingIdentityIfPresent) {
+        const cleanName =
+          params.username !== undefined
+            ? sanitizeUsername(params.username, existing.username)
+            : existing.username;
+        const cleanAvatar =
+          params.avatarId !== undefined
+            ? sanitizeAvatarId(params.avatarId, existing.avatarId)
+            : existing.avatarId;
+        if (cleanName !== existing.username) {
+          existing.username = cleanName;
+          changed = true;
+        }
+        if (cleanAvatar !== existing.avatarId) {
+          existing.avatarId = cleanAvatar;
+          changed = true;
+        }
+      }
+
+      const prevPlayed = existing.matchesPlayed;
+      const prevWins = existing.allTimeWins;
+      if (hasSeededWins && seededWins > existing.allTimeWins) {
+        existing.allTimeWins = seededWins;
         changed = true;
       }
-      if (cleanAvatar !== existing.avatarId) {
-        existing.avatarId = cleanAvatar;
+      if ((hasSeededPlayed || hasSeededWins) && seededPlayed > existing.matchesPlayed) {
+        existing.matchesPlayed = Math.max(existing.allTimeWins, seededPlayed);
         changed = true;
       }
+      if (incomingCompleted.length > 0) {
+        const mergedSet = new Set<number>([...existing.completedLevels, ...incomingCompleted]);
+        if (mergedSet.size > existing.completedLevels.length) {
+          existing.completedLevels = Array.from(mergedSet).sort((a, b) => a - b);
+          changed = true;
+        }
+      }
+      if (
+        incomingCountHint !== undefined &&
+        incomingCountHint > (existing.completedLevelsCountHint ?? existing.completedLevels.length)
+      ) {
+        existing.completedLevelsCountHint = incomingCountHint;
+        changed = true;
+      }
+      if (
+        clampedSeededPoints !== undefined &&
+        (prevPlayed === 0 ||
+          seededPlayed > prevPlayed ||
+          (existing.rankPoints === STARTING_RANK_POINTS && prevWins === 0))
+      ) {
+        if (clampedSeededPoints !== existing.rankPoints) {
+          existing.rankPoints = clampedSeededPoints;
+          changed = true;
+        }
+        const nextPeak = Math.max(
+          existing.peakRankPoints,
+          clampedSeededPoints,
+          clampedSeededPeak ?? clampedSeededPoints,
+        );
+        if (nextPeak !== existing.peakRankPoints) {
+          existing.peakRankPoints = nextPeak;
+          changed = true;
+        }
+      } else if (
+        (existing.allTimeWins > prevWins || existing.matchesPlayed > prevPlayed) &&
+        existing.rankPoints === STARTING_RANK_POINTS &&
+        prevWins === 0
+      ) {
+        const computed = computeSeededRankPoints(
+          existing.allTimeWins,
+          existing.matchesPlayed,
+        );
+        if (computed !== existing.rankPoints) {
+          existing.rankPoints = computed;
+          existing.peakRankPoints = Math.max(existing.peakRankPoints, computed);
+          changed = true;
+        }
+      }
+
       return { record: existing, changed };
     }
 
-    const seededWins =
-      typeof params.seededWins === 'number' && Number.isFinite(params.seededWins)
-        ? Math.max(0, Math.floor(params.seededWins))
-        : 0;
-    const seededPlayed =
-      typeof params.seededPlayed === 'number' && Number.isFinite(params.seededPlayed)
-        ? Math.max(seededWins, Math.floor(params.seededPlayed))
-        : seededWins;
-    const initialPoints = computeSeededRankPoints(seededWins, seededPlayed);
+    const initialPoints =
+      clampedSeededPoints !== undefined
+        ? clampedSeededPoints
+        : computeSeededRankPoints(seededWins, seededPlayed);
+    const initialPeak =
+      clampedSeededPeak !== undefined
+        ? Math.max(initialPoints, clampedSeededPeak)
+        : initialPoints;
     const record: StoredPlayerRecord = {
       uid: params.uid,
       username: sanitizeUsername(params.username),
@@ -389,9 +497,16 @@ class VerifiedLeaderboardStore {
       matchesPlayed: seededPlayed,
       currentWinStreak: 0,
       rankPoints: initialPoints,
-      peakRankPoints: initialPoints,
-      completedLevels: sanitizeCompletedLevels(params.seededCompletedLevels),
-      updatedAt: Date.now(),
+      peakRankPoints: initialPeak,
+      completedLevels: incomingCompleted,
+      ...(incomingCountHint !== undefined && incomingCountHint > incomingCompleted.length
+        ? { completedLevelsCountHint: incomingCountHint }
+        : {}),
+      updatedAt:
+        typeof params.seededUpdatedAt === 'number' &&
+        Number.isFinite(params.seededUpdatedAt)
+          ? params.seededUpdatedAt
+          : Date.now(),
     };
     this.data.players[params.uid] = record;
     return { record, changed: true };
@@ -408,12 +523,83 @@ class VerifiedLeaderboardStore {
     seededWins?: number;
     seededPlayed?: number;
     seededCompletedLevels?: number[];
+    seededCompletedLevelsCount?: number;
+    seededRankPoints?: number;
+    seededPeakRankPoints?: number;
+    seededUpdatedAt?: number;
   }): StoredPlayerRecord {
     const { record, changed } = this.ensureRecordInternal(params);
     if (changed) {
       this.persistToDisk();
     }
     return { ...record, completedLevels: [...record.completedLevels] };
+  }
+
+  /**
+   * Hydrates all registered accounts discovered from Firestore (both Username/Password
+   * handles and Google registeredRanks) without overwriting newer in-memory match updates.
+   */
+  public hydrateFromFirestoreSnapshot(params: {
+    handles?: Array<{
+      uid: string;
+      username: string;
+      avatarId: string;
+      createdAtMs?: number;
+    }>;
+    registeredRanks?: Array<{
+      uid: string;
+      username: string;
+      avatarId: string;
+      rankPoints: number;
+      peakRankPoints: number;
+      wins: number;
+      matchesPlayed: number;
+      completedLevelsCount: number;
+      updatedAtMs?: number;
+    }>;
+  }): number {
+    let anyChanged = false;
+
+    for (const handle of params.handles ?? []) {
+      if (!handle.uid) continue;
+      const { changed } = this.ensureRecordInternal({
+        uid: handle.uid,
+        username: handle.username,
+        avatarId: handle.avatarId,
+        seededWins: 0,
+        seededPlayed: 0,
+        seededRankPoints: STARTING_RANK_POINTS,
+        seededPeakRankPoints: STARTING_RANK_POINTS,
+        seededUpdatedAt: handle.createdAtMs,
+        preserveExistingIdentityIfPresent: true,
+      });
+      if (changed) anyChanged = true;
+    }
+
+    for (const rankDoc of params.registeredRanks ?? []) {
+      if (!rankDoc.uid) continue;
+      const existing = this.data.players[rankDoc.uid];
+      const shouldUpdateIdentity =
+        !existing || rankDoc.matchesPlayed >= existing.matchesPlayed;
+      const { changed } = this.ensureRecordInternal({
+        uid: rankDoc.uid,
+        username: rankDoc.username,
+        avatarId: rankDoc.avatarId,
+        seededWins: rankDoc.wins,
+        seededPlayed: rankDoc.matchesPlayed,
+        seededCompletedLevelsCount: rankDoc.completedLevelsCount,
+        seededRankPoints: rankDoc.rankPoints,
+        seededPeakRankPoints: rankDoc.peakRankPoints,
+        seededUpdatedAt: rankDoc.updatedAtMs,
+        preserveExistingIdentityIfPresent: !shouldUpdateIdentity,
+      });
+      if (changed) anyChanged = true;
+    }
+
+    if (anyChanged) {
+      this.persistToDisk();
+    }
+    return Object.keys(this.data.players).length;
   }
 
   private applyMatchPointsInternal(
@@ -899,7 +1085,7 @@ class VerifiedLeaderboardStore {
   }
 
   /**
-   * Returns all signed-in players ranked strictly by Season Rank Points
+   * Returns all registered players ranked strictly by Season Rank Points
    * descending (tie-broken by wins, completed maps, earliest achievement, uid).
    */
   public getPointsLeaderboardSnapshot(
@@ -908,6 +1094,10 @@ class VerifiedLeaderboardStore {
     const rankedList: Array<Omit<PointsRankEntryRecord, 'rank'>> = [];
 
     for (const player of Object.values(this.data.players)) {
+      const completedCount = Math.max(
+        player.completedLevels.length,
+        player.completedLevelsCountHint ?? 0,
+      );
       rankedList.push({
         uid: player.uid,
         username: player.username,
@@ -916,7 +1106,7 @@ class VerifiedLeaderboardStore {
         peakRankPoints: player.peakRankPoints,
         wins: player.allTimeWins,
         matchesPlayed: player.matchesPlayed,
-        completedLevelsCount: player.completedLevels.length,
+        completedLevelsCount: completedCount,
         completedLevels: player.completedLevels,
         updatedAt: player.updatedAt,
       });
@@ -932,12 +1122,10 @@ class VerifiedLeaderboardStore {
       return a.uid.localeCompare(b.uid);
     });
 
-    const entries: PointsRankEntryRecord[] = rankedList
-      .slice(0, TOP_LIMIT)
-      .map((item, index) => ({
-        ...item,
-        rank: index + 1,
-      }));
+    const entries: PointsRankEntryRecord[] = rankedList.map((item, index) => ({
+      ...item,
+      rank: index + 1,
+    }));
 
     let currentUser: PointsRanksResponsePayload['currentUser'] = null;
     if (viewerUid) {
