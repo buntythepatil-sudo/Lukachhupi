@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   Link2,
+  Loader2,
   Lock,
   Share2,
   Unlock,
@@ -38,6 +39,7 @@ export interface RoomInviteCodePanelProps {
   roomPin?: string;
   countdownSeconds?: number;
   roomError?: string | null;
+  busyAction?: 'create' | 'join' | null;
   /** Optional Firestore friends for 1-tap direct invites */
   friends?: FriendRecord[];
   invitedFriendMap?: Record<string, boolean>;
@@ -89,6 +91,7 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
   roomPin,
   countdownSeconds = 0,
   roomError,
+  busyAction = null,
   friends = [],
   invitedFriendMap = {},
   onInviteFriend,
@@ -432,11 +435,16 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
 
               <button
                 type="button"
+                disabled={busyAction !== null}
                 onClick={handleCreateSoloCode}
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-[#d96b27] hover:bg-[#e57731] active:scale-[0.98] px-4 py-2 text-sm font-bold text-white transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-[#d96b27] hover:bg-[#e57731] disabled:opacity-70 active:scale-[0.98] px-4 py-2 text-sm font-bold text-white transition-colors whitespace-nowrap cursor-pointer disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-amber-300"
               >
-                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Generate Room Code</span>
+                {busyAction === 'create' ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>{busyAction === 'create' ? 'Creating Room...' : 'Generate Room Code'}</span>
               </button>
             </div>
 
@@ -478,9 +486,13 @@ export const RoomInviteCodeModal: React.FC<RoomInviteCodePanelProps> = ({
                   />
                   <button
                     type="submit"
-                    className="min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-4 py-2 text-xs font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
+                    disabled={busyAction !== null}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-70 active:scale-[0.98] px-4 py-2 text-xs font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-amber-200"
                   >
-                    Join Game
+                    {busyAction === 'join' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{busyAction === 'join' ? 'Joining...' : 'Join Game'}</span>
                   </button>
                 </div>
 

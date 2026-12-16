@@ -421,6 +421,7 @@ export class ChhupanChhupaiEngine {
   private currentLevelId = 1;
   private loadedWorldLevelId = 0;
   private pendingWorldLoadFrame: number | null = null;
+  private pendingWorldLoadTimer: number | null = null;
   private unlockedLevel = loadUnlockedLevel();
   private newlyUnlockedLevel: number | null = null;
   private activeLevelConfig: LevelConfig = getLevelConfig(1);
@@ -980,6 +981,10 @@ export class ChhupanChhupaiEngine {
       cancelAnimationFrame(this.pendingWorldLoadFrame);
       this.pendingWorldLoadFrame = null;
     }
+    if (this.pendingWorldLoadTimer !== null) {
+      window.clearTimeout(this.pendingWorldLoadTimer);
+      this.pendingWorldLoadTimer = null;
+    }
   }
 
   private flushPendingLevelWorld(): void {
@@ -991,24 +996,29 @@ export class ChhupanChhupaiEngine {
 
   private scheduleLevelWorldLoad(levelId: number): void {
     this.cancelPendingWorldLoad();
+    // Wait for the current animation frame AND yield once after browser paint
+    // so React lobby transitions appear instantly before building heavy 3D maps.
     this.pendingWorldLoadFrame = requestAnimationFrame(() => {
       this.pendingWorldLoadFrame = null;
-      if (this.disposed) return;
-      if (this.currentLevelId !== levelId) return;
-      if (this.loadedWorldLevelId !== levelId) {
-        this.loadLevelWorld(levelId);
-      }
-      if (this.phase === 'start') {
-        this.repositionPreviewCharacters();
-        const sp = this.activeSpawnPoints;
-        if (sp) {
-          this.camera.position.set(
-            sp.previewCamPos[0],
-            sp.previewCamPos[1],
-            sp.previewCamPos[2],
-          );
+      this.pendingWorldLoadTimer = window.setTimeout(() => {
+        this.pendingWorldLoadTimer = null;
+        if (this.disposed) return;
+        if (this.currentLevelId !== levelId) return;
+        if (this.loadedWorldLevelId !== levelId) {
+          this.loadLevelWorld(levelId);
         }
-      }
+        if (this.phase === 'start') {
+          this.repositionPreviewCharacters();
+          const sp = this.activeSpawnPoints;
+          if (sp) {
+            this.camera.position.set(
+              sp.previewCamPos[0],
+              sp.previewCamPos[1],
+              sp.previewCamPos[2],
+            );
+          }
+        }
+      }, 0);
     });
   }
 

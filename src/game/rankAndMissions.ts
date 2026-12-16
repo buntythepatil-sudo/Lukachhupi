@@ -1,4 +1,4 @@
-import { MatchResultSummary, PlayerStatsProfile } from './playerProfile';
+import type { MatchResultSummary, PlayerStatsProfile } from './playerProfile';
 
 export type PubgTierId =
   | 'bronze'

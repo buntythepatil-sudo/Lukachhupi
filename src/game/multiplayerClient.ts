@@ -201,10 +201,10 @@ export class MultiplayerClient {
     }
 
     const baseDelay = Math.min(
-      5000,
-      Math.round(500 * Math.pow(1.6, this.reconnectAttempts)),
+      4000,
+      Math.round(200 * Math.pow(1.6, this.reconnectAttempts)),
     );
-    const jitter = Math.floor(Math.random() * 260);
+    const jitter = Math.floor(Math.random() * 120);
     this.reconnectAttempts += 1;
     this.emitMeta();
     this.setStatus(this.roomCode ? 'reconnecting' : 'connecting');

@@ -11,14 +11,12 @@ import {
 } from 'lucide-react';
 import { FirestoreAccountSessionUser } from '../game/firestoreAccountClient';
 import {
-  fetchGlobalLeaderboard,
-  LeaderboardPeriod,
-  LeaderboardSnapshot,
+  fetchSignedPlayerRanks,
+  PlayerRanksSnapshot,
 } from '../game/leaderboardService';
 import { TOTAL_LEVELS } from '../game/levels';
 import {
   computePubgRankInfo,
-  estimateRankFromWins,
   PUBG_TIERS,
   RankAndMissionsState,
 } from '../game/rankAndMissions';
@@ -50,12 +48,6 @@ interface PlayerRanksPanelProps {
   onSignInGoogleRedirect?: () => void;
 }
 
-const PERIOD_OPTIONS: Array<{ id: LeaderboardPeriod; label: string }> = [
-  { id: 'all_time', label: 'All-Time' },
-  { id: 'weekly', label: 'Weekly' },
-  { id: 'daily', label: 'Daily' },
-];
-
 export function PlayerRanksPanel({
   firebaseUser,
   firestoreAccount,
@@ -74,58 +66,75 @@ export function PlayerRanksPanel({
   onSignInGoogleRedirect,
 }: PlayerRanksPanelProps) {
   const [viewTab, setViewTab] = useState<PlayerRanksViewTab>('players');
-  const [period, setPeriod] = useState<LeaderboardPeriod>('all_time');
-  const [snapshot, setSnapshot] = useState<LeaderboardSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<PlayerRanksSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAuthForm, setShowAuthForm] = useState(false);
 
   const currentUid = firebaseUser?.uid ?? firestoreAccount?.uid ?? null;
-  const localRankInfo = computePubgRankInfo(rankAndMissions.rankPoints);
-  const peakRankInfo = computePubgRankInfo(rankAndMissions.peakRankPoints);
+  const currentUserGlobal = snapshot?.currentUser ?? null;
+
+  const displayPoints =
+    currentUid && currentUserGlobal
+      ? currentUserGlobal.rankPoints
+      : rankAndMissions.rankPoints;
+  const displayPeakPoints =
+    currentUid && currentUserGlobal
+      ? Math.max(currentUserGlobal.peakRankPoints, rankAndMissions.peakRankPoints)
+      : rankAndMissions.peakRankPoints;
+  const displayWins =
+    currentUid && currentUserGlobal
+      ? Math.max(matchesWon, currentUserGlobal.wins)
+      : matchesWon;
+  const displayMatchesPlayed =
+    currentUid && currentUserGlobal
+      ? Math.max(matchesPlayed, currentUserGlobal.matchesPlayed)
+      : matchesPlayed;
+
+  const localRankInfo = computePubgRankInfo(displayPoints);
+  const peakRankInfo = computePubgRankInfo(displayPeakPoints);
   const winRate =
-    matchesPlayed > 0 ? Math.round((matchesWon / matchesPlayed) * 100) : 0;
+    displayMatchesPlayed > 0
+      ? Math.round((displayWins / displayMatchesPlayed) * 100)
+      : 0;
   const progressPercent = Math.round(localRankInfo.progressRatio * 100);
 
   const loadRankList = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchGlobalLeaderboard(period);
+      const data = await fetchSignedPlayerRanks();
       setSnapshot(data);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not load player rankings right now.',
+          : 'Could not load signed player rankings right now.',
       );
     } finally {
       setLoading(false);
     }
-  }, [period]);
+  }, []);
 
   useEffect(() => {
     void loadRankList();
   }, [loadRankList, currentUid, refreshToken]);
 
   const entries = snapshot?.entries ?? [];
-  const currentUserGlobal = snapshot?.currentUser ?? null;
   const displayUsername = currentUserGlobal?.username || playerUsername;
 
   return (
     <div className="mt-3 space-y-3.5 pb-4 text-xs">
-      {/* HERO STANDING CARD: Clean two-tier esports card with zero text collision */}
+      {/* HERO STANDING CARD */}
       <section
         aria-label="Your current competitive rank"
         className={`relative overflow-hidden rounded-2xl border p-4 shadow-xl bg-gradient-to-br from-[#2b170e] via-[#1c100a] to-[#130a06] ${localRankInfo.tier.borderClass}`}
       >
-        {/* Subtle ambient crest glow */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-10 -right-10 h-32 w-32 rounded-full bg-amber-400/12 blur-2xl"
         />
 
-        {/* Row 1: Player Avatar + Full Name & Tier Title + Prominent Crest */}
         <div className="relative flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <ProfileAvatar
@@ -142,7 +151,7 @@ export function PlayerRanksPanel({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="shrink-0 text-amber-300/90 font-semibold">
-                  You
+                  {currentUid ? 'Signed In' : 'Guest'}
                 </span>
               </div>
               <div
@@ -165,7 +174,7 @@ export function PlayerRanksPanel({
           </div>
         </div>
 
-        {/* Row 2: Rating Points Progress Bar */}
+        {/* Rating Points Progress Bar */}
         <div className="relative mt-3.5">
           <div className="flex items-baseline justify-between gap-2 text-[11px] tabular-nums mb-1.5">
             <span className="font-mono text-sm font-extrabold text-amber-50">
@@ -188,22 +197,26 @@ export function PlayerRanksPanel({
           </div>
         </div>
 
-        {/* Row 3: Balanced 3-Column Metrics Strip */}
+        {/* Balanced 3-Column Metrics Strip */}
         <div className="relative mt-3.5 pt-3 border-t border-amber-100/12 grid grid-cols-3 divide-x divide-amber-100/12 text-center">
           <div className="px-1.5">
             <div className="font-mono text-sm sm:text-base font-extrabold text-amber-300 leading-tight tabular-nums truncate">
-              {currentUserGlobal?.rank ? `#${currentUserGlobal.rank}` : 'Unranked'}
+              {currentUid && currentUserGlobal?.rank
+                ? `#${currentUserGlobal.rank}`
+                : currentUid
+                  ? 'Synced'
+                  : 'Sign In'}
             </div>
             <div className="mt-0.5 text-[10.5px] font-medium text-amber-100/60">
-              Global Rank
+              Points Rank
             </div>
           </div>
 
           <div className="px-1.5">
             <div className="font-mono text-sm sm:text-base font-extrabold text-amber-50 leading-tight tabular-nums">
-              {matchesWon}
+              {displayWins}
               <span className="text-amber-100/45 font-semibold">
-                /{matchesPlayed}
+                /{displayMatchesPlayed}
               </span>
             </div>
             <div className="mt-0.5 text-[10.5px] font-medium text-amber-100/60">
@@ -226,7 +239,7 @@ export function PlayerRanksPanel({
         </div>
       </section>
 
-      {/* Primary View Switch: Players List vs All 8 Rank Tiers */}
+      {/* Primary View Switch: Signed Players List vs All 8 Rank Tiers */}
       <div
         role="tablist"
         aria-label="Player rank views"
@@ -263,42 +276,28 @@ export function PlayerRanksPanel({
         </button>
       </div>
 
-      {/* TAB 1: FULL NUMBERED LIST OF RANKED PLAYERS (#1 to #100) */}
+      {/* TAB 1: FULL NUMBERED LIST OF SIGNED PLAYERS RANKED BY POINTS (#1 to #100) */}
       {viewTab === 'players' && (
         <div className="space-y-3">
-          {/* Period Filter & Refresh Controls */}
-          <div className="flex items-center gap-2">
-            <div
-              role="group"
-              aria-label="Ranking time period"
-              className="grid grid-cols-3 gap-1 rounded-xl border border-amber-200/15 bg-[#120b07]/90 p-1 flex-1"
-            >
-              {PERIOD_OPTIONS.map((opt) => {
-                const active = period === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setPeriod(opt.id)}
-                    className={`min-h-[38px] rounded-lg px-2 py-1.5 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300 ${
-                      active
-                        ? 'bg-amber-400/20 text-amber-200 border border-amber-300/45 shadow-sm'
-                        : 'text-amber-100/65 hover:text-amber-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+          {/* Points Ranking Header & Refresh Control */}
+          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-amber-200/15 bg-[#120b07]/90 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-amber-100 truncate">
+                Signed Players · Ranked by Points
+              </div>
+              <div className="mt-0.5 text-[11px] text-amber-100/60 tabular-nums">
+                {snapshot
+                  ? `${snapshot.totalPlayers} ${snapshot.totalPlayers === 1 ? 'signed player' : 'signed players'} · Season 1`
+                  : 'Season 1 competitive standing'}
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => void loadRankList()}
               disabled={loading}
-              aria-label="Refresh player ranks"
-              className="inline-flex items-center justify-center w-[46px] h-[46px] rounded-xl border border-amber-100/18 bg-[#160e0a] hover:bg-[#2a1c13] text-amber-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-2 focus-visible:outline-amber-300"
+              aria-label="Refresh signed player ranks"
+              className="inline-flex items-center justify-center w-[42px] h-[42px] rounded-xl border border-amber-100/18 bg-[#160e0a] hover:bg-[#2a1c13] text-amber-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-2 focus-visible:outline-amber-300"
             >
               <RefreshCw
                 className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
@@ -313,10 +312,10 @@ export function PlayerRanksPanel({
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[13px] font-bold text-amber-50 leading-snug">
-                    Join the global rankings
+                    Sign in to join the player ranks
                   </div>
                   <p className="mt-0.5 text-[11px] text-amber-100/65 leading-relaxed">
-                    Sign in to save your wins and climb the leaderboard across devices.
+                    Ranks track Season Points across signed-in players from Bronze III up to Conqueror.
                   </p>
                 </div>
                 <button
@@ -354,7 +353,7 @@ export function PlayerRanksPanel({
                 aria-hidden="true"
               />
               <span className="text-xs font-semibold">
-                Loading player ranks...
+                Loading signed player ranks...
               </span>
             </div>
           )}
@@ -381,22 +380,22 @@ export function PlayerRanksPanel({
                 <Trophy className="w-6 h-6" aria-hidden="true" />
               </div>
               <div className="text-sm font-extrabold text-amber-50">
-                No ranked players yet
+                No signed players ranked yet
               </div>
               <p className="mt-1.5 mx-auto max-w-[260px] text-xs text-amber-100/65 leading-relaxed">
-                Win a solo or multiplayer match while signed in to claim the #1 rank on the board.
+                Sign in to register your profile and start earning competitive rank points in solo and online matches.
               </p>
             </div>
           )}
 
-          {/* Complete Ranked Player List (#1 through #100) */}
+          {/* Complete Ranked Signed Player List (#1 through #100) */}
           {!error && entries.length > 0 && (
             <div className="rounded-2xl border border-amber-100/15 bg-[#150e0a]/92 overflow-hidden">
               <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-amber-100/10 text-[11px] font-semibold text-amber-200/80">
                 <span>
-                  Ranked Players · {snapshot?.totalPlayers ?? entries.length} total
+                  Player Standings · Top {entries.length}
                 </span>
-                <span>Wins</span>
+                <span>Points</span>
               </div>
 
               <ol className="divide-y divide-amber-100/10">
@@ -404,7 +403,7 @@ export function PlayerRanksPanel({
                   const isCurrent = Boolean(
                     currentUid && entry.uid === currentUid,
                   );
-                  const tierInfo = estimateRankFromWins(entry.wins);
+                  const tierInfo = computePubgRankInfo(entry.rankPoints);
                   const rankNumClass =
                     entry.rank === 1
                       ? 'text-amber-300'
@@ -462,6 +461,12 @@ export function PlayerRanksPanel({
                               ·
                             </span>
                             <span className="shrink-0">
+                              {entry.wins} {entry.wins === 1 ? 'win' : 'wins'}
+                            </span>
+                            <span aria-hidden="true" className="hidden sm:inline shrink-0">
+                              ·
+                            </span>
+                            <span className="hidden sm:inline shrink-0">
                               {entry.completedLevelsCount}/{TOTAL_LEVELS} maps
                             </span>
                           </div>
@@ -470,10 +475,10 @@ export function PlayerRanksPanel({
 
                       <div className="text-right shrink-0 tabular-nums pl-2">
                         <div className="font-mono text-sm font-extrabold text-amber-200 leading-tight">
-                          {entry.wins}
+                          {entry.rankPoints.toLocaleString()}
                         </div>
-                        <div className="text-[10px] text-amber-100/55">
-                          {entry.wins === 1 ? 'win' : 'wins'}
+                        <div className="text-[10px] font-semibold text-amber-100/55">
+                          pts
                         </div>
                       </div>
                     </li>
@@ -496,7 +501,7 @@ export function PlayerRanksPanel({
           <ol className="divide-y divide-amber-100/10">
             {[...PUBG_TIERS].reverse().map((tier) => {
               const isCurrentTier = tier.id === localRankInfo.tier.id;
-              const isReached = rankAndMissions.peakRankPoints >= tier.minPoints;
+              const isReached = displayPeakPoints >= tier.minPoints;
               return (
                 <li
                   key={tier.id}

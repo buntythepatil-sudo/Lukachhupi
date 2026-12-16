@@ -718,6 +718,7 @@ interface ServerPlayer {
   lastSlapAt: number;
   lastHandshakeAt: number;
   reportedTargetIds: Set<string>;
+  caughtCount: number;
   seekCount: number;
   lastSeekRound: number;
 }
@@ -862,11 +863,21 @@ function attachVerifiedAuthAsync(
   if (fsSession) {
     player.authUid = fsSession.uid;
     player.fsSession = fsSession;
+    verifiedLeaderboardStore.ensureSignedPlayer({
+      uid: fsSession.uid,
+      username: fsSession.username || player.name,
+      avatarId: player.avatarId,
+    });
     return;
   }
   void verifyAnyAuthToken(rawAuthToken).then((verified) => {
     if (verified) {
       player.authUid = verified.uid;
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: verified.uid,
+        username: verified.name || player.name,
+        avatarId: player.avatarId,
+      });
     }
   });
 }
@@ -1152,36 +1163,48 @@ export function createMultiplayerHub(
       elapsedMs >= minVerifiedOnlineMatchMs
     ) {
       const winningRole: TeamRole = winner === 'seekers' ? 'seeker' : 'hider';
-      const verifiedWinners: Array<{
-        uid: string;
-        username: string;
-        avatarId: string;
-      }> = [];
-      for (const p of room.players.values()) {
-        if (p.joinedAsSpectator) continue;
-        if (p.role === winningRole && p.authUid) {
-          verifiedWinners.push({
-            uid: p.authUid,
-            username: p.name,
-            avatarId: p.avatarId,
-          });
-        }
-      }
-      if (verifiedWinners.length > 0) {
-        leaderboardUpdated = verifiedLeaderboardStore.recordVerifiedOnlineMatchWin({
-          matchId: room.activeMatchId,
-          levelId: room.levelId,
-          winners: verifiedWinners,
-        });
-      }
-
-      // Authoritatively update Firestore account progression for verified online participants
       const totalHiders = Array.from(room.players.values()).filter(
         (p) => p.role === 'hider' && !p.joinedAsSpectator,
       ).length;
       const remainingHiders = Array.from(room.players.values()).filter(
         (p) => p.role === 'hider' && !p.caught && !p.joinedAsSpectator,
       ).length;
+
+      const verifiedParticipants: Array<{
+        uid: string;
+        username: string;
+        avatarId: string;
+        playerRole: 'seeker' | 'hider';
+        playerWon: boolean;
+        playerCaught: boolean;
+        caughtCount: number;
+      }> = [];
+
+      for (const p of room.players.values()) {
+        if (p.joinedAsSpectator || !p.authUid) continue;
+        verifiedParticipants.push({
+          uid: p.authUid,
+          username: p.name,
+          avatarId: p.avatarId,
+          playerRole: p.role,
+          playerWon: p.role === winningRole,
+          playerCaught: p.caught,
+          caughtCount: p.caughtCount,
+        });
+      }
+
+      if (verifiedParticipants.length > 0) {
+        leaderboardUpdated = verifiedLeaderboardStore.recordVerifiedOnlineMatchOutcome({
+          matchId: room.activeMatchId,
+          levelId: room.levelId,
+          timeRemaining: room.timeRemaining,
+          totalHiders: Math.max(1, totalHiders),
+          remainingHiders,
+          participants: verifiedParticipants,
+        });
+      }
+
+      // Authoritatively update Firestore account progression for verified online participants
       for (const p of room.players.values()) {
         if (!p.fsSession || p.joinedAsSpectator) continue;
         const playerWon = p.role === winningRole;
@@ -1263,6 +1286,7 @@ export function createMultiplayerHub(
         room.activeMatchId = null;
         for (const p of room.players.values()) {
           p.caught = false;
+          p.caughtCount = 0;
           p.caughtAtSeconds = null;
           p.joinedAsSpectator = false;
           p.isHiding = false;
@@ -1339,6 +1363,7 @@ export function createMultiplayerHub(
       const p = room.players.get(id);
       if (!p) continue;
       p.caught = false;
+      p.caughtCount = 0;
       p.caughtAtSeconds = null;
       p.joinedAsSpectator = false;
       p.isHiding = false;
@@ -1519,6 +1544,7 @@ export function createMultiplayerHub(
         lastSlapAt: 0,
         lastHandshakeAt: 0,
         reportedTargetIds: new Set<string>(),
+        caughtCount: 0,
         seekCount: 0,
         lastSeekRound: 0,
       };
@@ -1768,6 +1794,7 @@ export function createMultiplayerHub(
         lastSlapAt: 0,
         lastHandshakeAt: 0,
         reportedTargetIds: new Set<string>(),
+        caughtCount: 0,
         seekCount: minExistingSeekCount,
         lastSeekRound: 0,
       };
@@ -2017,6 +2044,7 @@ export function createMultiplayerHub(
       room.activeMatchId = null;
       for (const p of room.players.values()) {
         p.caught = false;
+        p.caughtCount = 0;
         p.caughtAtSeconds = null;
         p.joinedAsSpectator = false;
         p.isHiding = false;
@@ -2212,6 +2240,7 @@ export function createMultiplayerHub(
       if (!target || target.caught) return;
 
       player.lastTagAt = now;
+      player.caughtCount += 1;
       target.caught = true;
       target.isHiding = false;
       target.caughtAtSeconds = Math.max(0, Math.ceil(room.timeRemaining));
@@ -3034,6 +3063,14 @@ async function startServer(): Promise<void> {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: result.account.uid,
+        username: result.profile.username,
+        avatarId: result.profile.avatarId,
+        seededWins: result.profile.matchesWon,
+        seededPlayed: result.profile.matchesPlayed,
+        seededCompletedLevels: result.profile.completedLevels,
+      });
       res.append(
         'Set-Cookie',
         buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
@@ -3085,6 +3122,14 @@ async function startServer(): Promise<void> {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: result.account.uid,
+        username: result.profile.username,
+        avatarId: result.profile.avatarId,
+        seededWins: result.profile.matchesWon,
+        seededPlayed: result.profile.matchesPlayed,
+        seededCompletedLevels: result.profile.completedLevels,
+      });
       res.append(
         'Set-Cookie',
         buildAccountSessionCookieHeader(result.token, isHttpsRequest(req)),
@@ -3292,6 +3337,14 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Account profile not found.' });
         return;
       }
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: session.uid,
+        username: profile.username,
+        avatarId: profile.avatarId,
+        seededWins: profile.matchesWon,
+        seededPlayed: profile.matchesPlayed,
+        seededCompletedLevels: profile.completedLevels,
+      });
       // Refresh sliding session cookie and return an active token for JS memory
       const refreshedToken = mintFirestoreSessionToken({
         uid: session.uid,
@@ -3354,11 +3407,14 @@ async function startServer(): Promise<void> {
         res.status(404).json({ error: 'Account profile not found.' });
         return;
       }
-      verifiedLeaderboardStore.updatePlayerIdentity(
-        session.uid,
-        updated.username,
-        updated.avatarId,
-      );
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: session.uid,
+        username: updated.username,
+        avatarId: updated.avatarId,
+        seededWins: updated.matchesWon,
+        seededPlayed: updated.matchesPlayed,
+        seededCompletedLevels: updated.completedLevels,
+      });
       res.json({
         account: {
           uid: session.uid,
@@ -3433,6 +3489,72 @@ async function startServer(): Promise<void> {
     res.json(snapshot);
   });
 
+  // Signed Players Ranks (Top 100 signed-in players ordered strictly by server rankPoints)
+  app.get('/api/ranks', async (req, res) => {
+    const { token } = extractAccountAuth(req);
+    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
+
+    const snapshot = verifiedLeaderboardStore.getPointsLeaderboardSnapshot(
+      verifiedUser?.uid ?? null,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(snapshot);
+  });
+
+  // Registers or syncs an authenticated player's identity in the signed-player rank table
+  app.post('/api/ranks/sync', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { token, viaCookie } = extractAccountAuth(req);
+    if (!enforceCookieMutationCsrf(req, res, viaCookie)) {
+      return;
+    }
+    const verifiedUser = token ? await verifyAnyAuthToken(token) : null;
+    if (!verifiedUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    let seededWins: number | undefined;
+    let seededPlayed: number | undefined;
+    let seededCompletedLevels: number[] | undefined;
+    let fallbackName = verifiedUser.name ?? 'Village Kid';
+    let fallbackAvatar: unknown = body.avatarId;
+
+    const fsSession = token ? verifyFirestoreSessionToken(token) : null;
+    if (fsSession) {
+      const fsProfile = await fetchFirestoreAccountProfile(fsSession).catch(() => null);
+      if (fsProfile) {
+        seededWins = fsProfile.matchesWon;
+        seededPlayed = fsProfile.matchesPlayed;
+        seededCompletedLevels = fsProfile.completedLevels;
+        fallbackName = fsProfile.username;
+        fallbackAvatar = fsProfile.avatarId;
+      }
+    }
+
+    const record = verifiedLeaderboardStore.ensureSignedPlayer({
+      uid: verifiedUser.uid,
+      username: body.username ?? fallbackName,
+      avatarId: fallbackAvatar,
+      seededWins,
+      seededPlayed,
+      seededCompletedLevels,
+    });
+
+    res.json({
+      ok: true,
+      uid: record.uid,
+      rankPoints: record.rankPoints,
+      peakRankPoints: record.peakRankPoints,
+      wins: record.allTimeWins,
+      matchesPlayed: record.matchesPlayed,
+    });
+  });
+
   // Start a single-use server-tracked solo match session (requires verified account)
   app.post('/api/matches/start', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -3492,6 +3614,9 @@ async function startServer(): Promise<void> {
       outcome: body.outcome,
       remainingHiders: body.remainingHiders,
       caughtCount: body.caughtCount,
+      timeRemaining: body.timeRemaining,
+      totalHiders: body.totalHiders,
+      playerCaught: body.playerCaught,
       username: body.username,
       avatarId: body.avatarId,
     });
@@ -3548,11 +3673,11 @@ async function startServer(): Promise<void> {
       string,
       unknown
     >;
-    verifiedLeaderboardStore.updatePlayerIdentity(
-      verifiedUser.uid,
-      body.username,
-      body.avatarId,
-    );
+    verifiedLeaderboardStore.ensureSignedPlayer({
+      uid: verifiedUser.uid,
+      username: body.username ?? verifiedUser.name ?? 'Village Kid',
+      avatarId: body.avatarId,
+    });
     res.json({ ok: true });
   });
 

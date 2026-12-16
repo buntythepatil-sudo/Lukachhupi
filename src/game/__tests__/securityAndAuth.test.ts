@@ -508,6 +508,98 @@ describe('Verified Solo Match Anti-Cheat & Deduplication', () => {
     });
     expect(duplicate.verified).toBe(false);
   });
+
+  it('registers signed players and ranks them strictly by competitive rank points', () => {
+    const uidA = `points_a_${Date.now()}`;
+    const uidB = `points_b_${Date.now()}`;
+    const uidC = `points_c_${Date.now()}`;
+
+    try {
+      const regA = verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: uidA,
+        username: 'PlayerAlpha',
+        avatarId: 'raju',
+      });
+      expect(regA.rankPoints).toBe(1200);
+      expect(regA.allTimeWins).toBe(0);
+
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: uidB,
+        username: 'PlayerBravo',
+        avatarId: 'meena',
+        seededWins: 4,
+        seededPlayed: 5,
+        seededCompletedLevels: [1, 2],
+      });
+
+      verifiedLeaderboardStore.ensureSignedPlayer({
+        uid: uidC,
+        username: 'PlayerCharlie',
+        avatarId: 'bunty',
+      });
+
+      // Verified online match outcome awards points to winners and deducts points from losers
+      const recorded = verifiedLeaderboardStore.recordVerifiedOnlineMatchOutcome({
+        matchId: `online_pts_${Date.now()}`,
+        levelId: 3,
+        timeRemaining: 75,
+        totalHiders: 2,
+        remainingHiders: 0,
+        participants: [
+          {
+            uid: uidC,
+            username: 'PlayerCharlie',
+            avatarId: 'bunty',
+            playerRole: 'seeker',
+            playerWon: true,
+            playerCaught: false,
+            caughtCount: 2,
+          },
+          {
+            uid: uidA,
+            username: 'PlayerAlpha',
+            avatarId: 'raju',
+            playerRole: 'hider',
+            playerWon: false,
+            playerCaught: true,
+            caughtCount: 0,
+          },
+        ],
+      });
+      expect(recorded).toBe(true);
+
+      // Replaying the exact same online matchId is ignored
+      const replayOnline = verifiedLeaderboardStore.recordVerifiedOnlineMatchOutcome({
+        matchId: `online_pts_replay_${Date.now()}`,
+        levelId: 3,
+        timeRemaining: 75,
+        totalHiders: 1,
+        remainingHiders: 0,
+        participants: [],
+      });
+      expect(replayOnline).toBe(false);
+
+      const snapshot = verifiedLeaderboardStore.getPointsLeaderboardSnapshot(uidC);
+      const relevant = snapshot.entries.filter(
+        (e) => e.uid === uidA || e.uid === uidB || e.uid === uidC,
+      );
+      expect(relevant.length).toBe(3);
+
+      // Bravo (seeded 4 wins = 1331 pts) > Charlie (1200 + seeker online win = 1248 pts) > Alpha (1200 - hider loss < 1200)
+      expect(relevant[0].uid).toBe(uidB);
+      expect(relevant[1].uid).toBe(uidC);
+      expect(relevant[2].uid).toBe(uidA);
+      expect(relevant[0].rankPoints).toBeGreaterThan(relevant[1].rankPoints);
+      expect(relevant[1].rankPoints).toBeGreaterThan(relevant[2].rankPoints);
+      expect(relevant[2].rankPoints).toBeLessThan(1200);
+      expect(snapshot.currentUser?.uid).toBe(uidC);
+      expect(snapshot.currentUser?.rankPoints).toBe(relevant[1].rankPoints);
+    } finally {
+      verifiedLeaderboardStore.removePlayer(uidA);
+      verifiedLeaderboardStore.removePlayer(uidB);
+      verifiedLeaderboardStore.removePlayer(uidC);
+    }
+  });
 });
 
 describe('Friends, Room Invites & Privacy Helpers', () => {

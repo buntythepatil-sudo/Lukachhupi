@@ -20,6 +20,9 @@ export interface LeaderboardEntry {
   username: string;
   avatarId: string;
   wins: number;
+  rankPoints?: number;
+  peakRankPoints?: number;
+  matchesPlayed?: number;
   completedLevelsCount: number;
   completedLevels: number[];
   updatedAt: number;
@@ -31,6 +34,9 @@ export interface CurrentUserRankSummary {
   avatarId: string;
   rank: number | null;
   wins: number;
+  rankPoints?: number;
+  peakRankPoints?: number;
+  matchesPlayed?: number;
   completedLevelsCount: number;
   completedLevels: number[];
 }
@@ -45,9 +51,53 @@ export interface LeaderboardSnapshot {
   serverTime: number;
 }
 
+export interface PointsRankEntry {
+  rank: number;
+  uid: string;
+  username: string;
+  avatarId: string;
+  rankPoints: number;
+  peakRankPoints: number;
+  wins: number;
+  matchesPlayed: number;
+  completedLevelsCount: number;
+  completedLevels: number[];
+  updatedAt: number;
+}
+
+export interface CurrentUserPointsSummary {
+  uid: string;
+  username: string;
+  avatarId: string;
+  rank: number | null;
+  rankPoints: number;
+  peakRankPoints: number;
+  wins: number;
+  matchesPlayed: number;
+  completedLevelsCount: number;
+  completedLevels: number[];
+}
+
+export interface PlayerRanksSnapshot {
+  totalPlayers: number;
+  entries: PointsRankEntry[];
+  currentUser: CurrentUserPointsSummary | null;
+  serverTime: number;
+}
+
+export interface SignedPlayerRankSyncResult {
+  ok: boolean;
+  uid: string;
+  rankPoints: number;
+  peakRankPoints: number;
+  wins: number;
+  matchesPlayed: number;
+}
+
 async function getBearerHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   };
   const token = await getVerifiedAuthToken();
   if (token) {
@@ -125,6 +175,42 @@ async function fetchFirestoreLeaderboardEntries(
   }
 }
 
+export async function fetchSignedPlayerRanks(): Promise<PlayerRanksSnapshot> {
+  const headers = await getBearerHeaders();
+  const response = await fetch('/api/ranks', {
+    method: 'GET',
+    headers,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error('Could not load signed player rankings right now.');
+  }
+  return (await response.json()) as PlayerRanksSnapshot;
+}
+
+export async function syncSignedPlayerRankProfile(params: {
+  username: string;
+  avatarId: string;
+}): Promise<SignedPlayerRankSyncResult | null> {
+  try {
+    const headers = await getBearerHeaders();
+    if (!headers.Authorization && !auth.currentUser && !getFirestoreAccountToken()) {
+      return null;
+    }
+    const response = await fetch('/api/ranks/sync', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify(params),
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as SignedPlayerRankSyncResult;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchGlobalLeaderboard(
   period: LeaderboardPeriod,
 ): Promise<LeaderboardSnapshot> {
@@ -134,6 +220,7 @@ export async function fetchGlobalLeaderboard(
     {
       method: 'GET',
       headers,
+      credentials: 'same-origin',
       cache: 'no-store',
     },
   );
@@ -188,6 +275,9 @@ export async function fetchGlobalLeaderboard(
         avatarId: found.avatarId,
         rank: idx + 1,
         wins: found.wins,
+        rankPoints: found.rankPoints,
+        peakRankPoints: found.peakRankPoints,
+        matchesPlayed: found.matchesPlayed,
         completedLevelsCount: found.completedLevelsCount,
         completedLevels: found.completedLevels,
       };
@@ -238,6 +328,9 @@ export async function completeVerifiedSoloMatch(params: {
 }): Promise<{
   verified: boolean;
   credited: boolean;
+  rankPoints?: number;
+  peakRankPoints?: number;
+  rankDelta?: number;
   profile?: Partial<PlayerStatsProfile>;
 }> {
   if ((!auth.currentUser && !getFirestoreAccountToken()) || !params.sessionId) {
@@ -254,11 +347,26 @@ export async function completeVerifiedSoloMatch(params: {
     const data = (await response.json()) as {
       verified?: unknown;
       credited?: unknown;
+      rankPoints?: unknown;
+      peakRankPoints?: unknown;
+      rankDelta?: unknown;
       profile?: Partial<PlayerStatsProfile>;
     };
     return {
       verified: Boolean(data.verified),
       credited: Boolean(data.credited),
+      rankPoints:
+        typeof data.rankPoints === 'number' && Number.isFinite(data.rankPoints)
+          ? Math.floor(data.rankPoints)
+          : undefined,
+      peakRankPoints:
+        typeof data.peakRankPoints === 'number' && Number.isFinite(data.peakRankPoints)
+          ? Math.floor(data.peakRankPoints)
+          : undefined,
+      rankDelta:
+        typeof data.rankDelta === 'number' && Number.isFinite(data.rankDelta)
+          ? Math.round(data.rankDelta)
+          : undefined,
       profile: data.profile,
     };
   } catch {

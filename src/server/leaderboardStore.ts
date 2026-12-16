@@ -2,6 +2,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  calculateMatchRankDelta,
+  MIN_RANK_POINTS,
+  STARTING_RANK_POINTS,
+} from '../game/rankAndMissions.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +19,9 @@ export interface LeaderboardEntryRecord {
   username: string;
   avatarId: string;
   wins: number;
+  rankPoints: number;
+  peakRankPoints: number;
+  matchesPlayed: number;
   completedLevelsCount: number;
   completedLevels: number[];
   updatedAt: number;
@@ -31,17 +39,56 @@ export interface LeaderboardResponsePayload {
     avatarId: string;
     rank: number | null;
     wins: number;
+    rankPoints: number;
+    peakRankPoints: number;
+    matchesPlayed: number;
     completedLevelsCount: number;
     completedLevels: number[];
   } | null;
   serverTime: number;
 }
 
-interface StoredPlayerRecord {
+export interface PointsRankEntryRecord {
+  rank: number;
+  uid: string;
+  username: string;
+  avatarId: string;
+  rankPoints: number;
+  peakRankPoints: number;
+  wins: number;
+  matchesPlayed: number;
+  completedLevelsCount: number;
+  completedLevels: number[];
+  updatedAt: number;
+}
+
+export interface PointsRanksResponsePayload {
+  totalPlayers: number;
+  entries: PointsRankEntryRecord[];
+  currentUser: {
+    uid: string;
+    username: string;
+    avatarId: string;
+    rank: number | null;
+    rankPoints: number;
+    peakRankPoints: number;
+    wins: number;
+    matchesPlayed: number;
+    completedLevelsCount: number;
+    completedLevels: number[];
+  } | null;
+  serverTime: number;
+}
+
+export interface StoredPlayerRecord {
   uid: string;
   username: string;
   avatarId: string;
   allTimeWins: number;
+  matchesPlayed: number;
+  currentWinStreak: number;
+  rankPoints: number;
+  peakRankPoints: number;
   completedLevels: number[];
   updatedAt: number;
 }
@@ -73,6 +120,8 @@ const STORE_PATH = path.resolve(DATA_DIR, 'verified-leaderboard.json');
 
 const TOTAL_LEVELS = 30;
 const TOP_LIMIT = 100;
+const MAX_RANK_POINTS = 20_000;
+const MATCH_DURATION_SECONDS = 180;
 
 // Realistic minimum server-elapsed durations matching engine.ts (12s headstart + 180s match timer)
 const MIN_SOLO_SEEKER_WIN_SEC = 15; // 12s mandatory headstart + realistic tagging
@@ -99,6 +148,74 @@ function sanitizeLevelId(raw: unknown): number | null {
   if (typeof raw !== 'number' || !Number.isInteger(raw)) return null;
   if (raw < 1 || raw > TOTAL_LEVELS) return null;
   return raw;
+}
+
+function sanitizeCompletedLevels(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const set = new Set<number>();
+  for (const n of raw) {
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= TOTAL_LEVELS) {
+      set.add(n);
+    }
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function computeSeededRankPoints(wins: number, played: number): number {
+  const safeWins = Math.max(0, Math.floor(Number.isFinite(wins) ? wins : 0));
+  const safePlayed = Math.max(
+    safeWins,
+    Math.floor(Number.isFinite(played) ? played : safeWins),
+  );
+  return Math.max(
+    MIN_RANK_POINTS,
+    Math.min(
+      MAX_RANK_POINTS,
+      STARTING_RANK_POINTS + safeWins * 34 - Math.max(0, safePlayed - safeWins) * 5,
+    ),
+  );
+}
+
+function migratePlayerRecord(
+  uid: string,
+  raw: Partial<StoredPlayerRecord> | undefined,
+): StoredPlayerRecord {
+  const allTimeWins =
+    typeof raw?.allTimeWins === 'number' && Number.isFinite(raw.allTimeWins)
+      ? Math.max(0, Math.floor(raw.allTimeWins))
+      : 0;
+  const matchesPlayed =
+    typeof raw?.matchesPlayed === 'number' && Number.isFinite(raw.matchesPlayed)
+      ? Math.max(allTimeWins, Math.floor(raw.matchesPlayed))
+      : allTimeWins;
+  const currentWinStreak =
+    typeof raw?.currentWinStreak === 'number' && Number.isFinite(raw.currentWinStreak)
+      ? Math.max(0, Math.floor(raw.currentWinStreak))
+      : 0;
+  const rankPoints =
+    typeof raw?.rankPoints === 'number' && Number.isFinite(raw.rankPoints)
+      ? Math.max(MIN_RANK_POINTS, Math.min(MAX_RANK_POINTS, Math.floor(raw.rankPoints)))
+      : computeSeededRankPoints(allTimeWins, matchesPlayed);
+  const peakRankPoints =
+    typeof raw?.peakRankPoints === 'number' && Number.isFinite(raw.peakRankPoints)
+      ? Math.max(rankPoints, Math.min(MAX_RANK_POINTS, Math.floor(raw.peakRankPoints)))
+      : rankPoints;
+
+  return {
+    uid,
+    username: sanitizeUsername(raw?.username),
+    avatarId: sanitizeAvatarId(raw?.avatarId),
+    allTimeWins,
+    matchesPlayed,
+    currentWinStreak,
+    rankPoints,
+    peakRankPoints,
+    completedLevels: sanitizeCompletedLevels(raw?.completedLevels),
+    updatedAt:
+      typeof raw?.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+        ? raw.updatedAt
+        : Date.now(),
+  };
 }
 
 export function getDailyPeriodKey(date = new Date()): string {
@@ -172,12 +289,16 @@ class VerifiedLeaderboardStore {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedLeaderboardFile>;
       if (parsed && parsed.version === 1) {
+        const migratedPlayers: Record<string, StoredPlayerRecord> = {};
+        if (parsed.players && typeof parsed.players === 'object') {
+          for (const [uid, rec] of Object.entries(parsed.players)) {
+            if (!uid) continue;
+            migratedPlayers[uid] = migratePlayerRecord(uid, rec);
+          }
+        }
         this.data = {
           version: 1,
-          players:
-            parsed.players && typeof parsed.players === 'object'
-              ? parsed.players
-              : {},
+          players: migratedPlayers,
           dailyBuckets:
             parsed.dailyBuckets && typeof parsed.dailyBuckets === 'object'
               ? parsed.dailyBuckets
@@ -221,6 +342,122 @@ class VerifiedLeaderboardStore {
     }
   }
 
+  private ensureRecordInternal(params: {
+    uid: string;
+    username?: unknown;
+    avatarId?: unknown;
+    seededWins?: number;
+    seededPlayed?: number;
+    seededCompletedLevels?: number[];
+  }): { record: StoredPlayerRecord; changed: boolean } {
+    const existing = this.data.players[params.uid];
+    if (existing) {
+      const cleanName =
+        params.username !== undefined
+          ? sanitizeUsername(params.username, existing.username)
+          : existing.username;
+      const cleanAvatar =
+        params.avatarId !== undefined
+          ? sanitizeAvatarId(params.avatarId, existing.avatarId)
+          : existing.avatarId;
+      let changed = false;
+      if (cleanName !== existing.username) {
+        existing.username = cleanName;
+        changed = true;
+      }
+      if (cleanAvatar !== existing.avatarId) {
+        existing.avatarId = cleanAvatar;
+        changed = true;
+      }
+      return { record: existing, changed };
+    }
+
+    const seededWins =
+      typeof params.seededWins === 'number' && Number.isFinite(params.seededWins)
+        ? Math.max(0, Math.floor(params.seededWins))
+        : 0;
+    const seededPlayed =
+      typeof params.seededPlayed === 'number' && Number.isFinite(params.seededPlayed)
+        ? Math.max(seededWins, Math.floor(params.seededPlayed))
+        : seededWins;
+    const initialPoints = computeSeededRankPoints(seededWins, seededPlayed);
+    const record: StoredPlayerRecord = {
+      uid: params.uid,
+      username: sanitizeUsername(params.username),
+      avatarId: sanitizeAvatarId(params.avatarId),
+      allTimeWins: seededWins,
+      matchesPlayed: seededPlayed,
+      currentWinStreak: 0,
+      rankPoints: initialPoints,
+      peakRankPoints: initialPoints,
+      completedLevels: sanitizeCompletedLevels(params.seededCompletedLevels),
+      updatedAt: Date.now(),
+    };
+    this.data.players[params.uid] = record;
+    return { record, changed: true };
+  }
+
+  /**
+   * Ensures an authenticated (signed-in) player is registered in the global
+   * rank list and returns their authoritative standing. Never trusts client points.
+   */
+  public ensureSignedPlayer(params: {
+    uid: string;
+    username?: unknown;
+    avatarId?: unknown;
+    seededWins?: number;
+    seededPlayed?: number;
+    seededCompletedLevels?: number[];
+  }): StoredPlayerRecord {
+    const { record, changed } = this.ensureRecordInternal(params);
+    if (changed) {
+      this.persistToDisk();
+    }
+    return { ...record, completedLevels: [...record.completedLevels] };
+  }
+
+  private applyMatchPointsInternal(
+    record: StoredPlayerRecord,
+    params: {
+      levelId: number;
+      playerRole: 'seeker' | 'hider';
+      playerWon: boolean;
+      playerCaught: boolean;
+      caughtCount: number;
+      totalHiders: number;
+      remainingHiders: number;
+      timeRemaining: number;
+      isOnline: boolean;
+    },
+  ): number {
+    const delta = calculateMatchRankDelta(
+      record.rankPoints,
+      {
+        matchId: 0,
+        levelId: params.levelId,
+        playerRole: params.playerRole,
+        playerWon: params.playerWon,
+        playerCaught: params.playerCaught,
+        timeRemaining: Math.max(0, Math.min(MATCH_DURATION_SECONDS, params.timeRemaining)),
+        remainingHiders: Math.max(0, Math.min(12, Math.floor(params.remainingHiders))),
+        totalHiders: Math.max(1, Math.min(12, Math.floor(params.totalHiders))),
+        caughtCount: Math.max(0, Math.min(12, Math.floor(params.caughtCount))),
+        isOnline: params.isOnline,
+      },
+      record.currentWinStreak,
+    );
+
+    record.matchesPlayed += 1;
+    record.currentWinStreak = params.playerWon ? record.currentWinStreak + 1 : 0;
+    record.rankPoints = Math.max(
+      MIN_RANK_POINTS,
+      Math.min(MAX_RANK_POINTS, record.rankPoints + delta),
+    );
+    record.peakRankPoints = Math.max(record.peakRankPoints, record.rankPoints);
+    record.updatedAt = Date.now();
+    return delta;
+  }
+
   private creditVerifiedWinInternal(params: {
     uid: string;
     username: string;
@@ -232,22 +469,23 @@ class VerifiedLeaderboardStore {
     const cleanAvatar = sanitizeAvatarId(params.avatarId);
     const levelId = Math.max(1, Math.min(TOTAL_LEVELS, params.levelId));
 
-    const existing = this.data.players[params.uid];
-    const completedSet = new Set<number>(existing?.completedLevels ?? []);
+    const { record: existing } = this.ensureRecordInternal({
+      uid: params.uid,
+      username: cleanName,
+      avatarId: cleanAvatar,
+    });
+    const completedSet = new Set<number>(existing.completedLevels);
     completedSet.add(levelId);
     const completedLevels = Array.from(completedSet)
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= TOTAL_LEVELS)
       .sort((a, b) => a - b);
 
-    const record: StoredPlayerRecord = {
-      uid: params.uid,
-      username: cleanName,
-      avatarId: cleanAvatar,
-      allTimeWins: (existing?.allTimeWins ?? 0) + 1,
-      completedLevels,
-      updatedAt: now,
-    };
-    this.data.players[params.uid] = record;
+    existing.username = cleanName;
+    existing.avatarId = cleanAvatar;
+    existing.allTimeWins += 1;
+    existing.completedLevels = completedLevels;
+    existing.updatedAt = now;
+    this.data.players[params.uid] = existing;
 
     // Daily bucket
     const dailyKey = getDailyPeriodKey(new Date(now));
@@ -271,7 +509,7 @@ class VerifiedLeaderboardStore {
       updatedAt: now,
     };
 
-    return record;
+    return existing;
   }
 
   /**
@@ -335,6 +573,9 @@ class VerifiedLeaderboardStore {
     outcome: unknown;
     remainingHiders: unknown;
     caughtCount: unknown;
+    timeRemaining?: unknown;
+    totalHiders?: unknown;
+    playerCaught?: unknown;
     username?: unknown;
     avatarId?: unknown;
   }): {
@@ -342,6 +583,9 @@ class VerifiedLeaderboardStore {
     credited: boolean;
     reason?: string;
     allTimeWins?: number;
+    rankPoints?: number;
+    peakRankPoints?: number;
+    rankDelta?: number;
     levelId?: number;
     playerRole?: 'hider' | 'seeker';
   } {
@@ -380,17 +624,60 @@ class VerifiedLeaderboardStore {
       return { verified: false, credited: false, reason: 'Invalid match outcome.' };
     }
 
+    const now = Date.now();
+    const elapsedSec = (now - session.startedAt) / 1000;
+    const safeRemaining =
+      typeof params.remainingHiders === 'number' && Number.isFinite(params.remainingHiders)
+        ? Math.max(0, Math.min(12, Math.floor(params.remainingHiders)))
+        : 0;
+    const safeTotalHiders =
+      typeof params.totalHiders === 'number' && Number.isFinite(params.totalHiders)
+        ? Math.max(1, Math.min(12, Math.floor(params.totalHiders)))
+        : 5;
+    const safeCaught =
+      typeof params.caughtCount === 'number' && Number.isFinite(params.caughtCount)
+        ? Math.max(0, Math.min(12, Math.floor(params.caughtCount)))
+        : 0;
+    const safeTimeRemaining =
+      typeof params.timeRemaining === 'number' && Number.isFinite(params.timeRemaining)
+        ? Math.max(0, Math.min(MATCH_DURATION_SECONDS, params.timeRemaining))
+        : Math.max(0, MATCH_DURATION_SECONDS - Math.floor(elapsedSec));
+
     if (params.outcome === 'loss') {
+      const { record } = this.ensureRecordInternal({
+        uid: params.uid,
+        username: sanitizeUsername(params.username, session.username),
+        avatarId: sanitizeAvatarId(params.avatarId, session.avatarId),
+      });
+      const rankDelta = this.applyMatchPointsInternal(record, {
+        levelId: session.levelId,
+        playerRole: session.playerRole,
+        playerWon: false,
+        playerCaught:
+          session.playerRole === 'hider'
+            ? typeof params.playerCaught === 'boolean'
+              ? params.playerCaught
+              : true
+            : false,
+        caughtCount: safeCaught,
+        totalHiders: safeTotalHiders,
+        remainingHiders: safeRemaining,
+        timeRemaining: safeTimeRemaining,
+        isOnline: false,
+      });
+      this.persistToDisk();
+
       return {
         verified: true,
         credited: false,
+        rankPoints: record.rankPoints,
+        peakRankPoints: record.peakRankPoints,
+        rankDelta,
         levelId: session.levelId,
         playerRole: session.playerRole,
       };
     }
 
-    const now = Date.now();
-    const elapsedSec = (now - session.startedAt) / 1000;
     if (elapsedSec > MAX_SESSION_AGE_SEC) {
       return {
         verified: false,
@@ -449,6 +736,17 @@ class VerifiedLeaderboardStore {
       avatarId: sanitizeAvatarId(params.avatarId, session.avatarId),
       levelId: session.levelId,
     });
+    const rankDelta = this.applyMatchPointsInternal(updated, {
+      levelId: session.levelId,
+      playerRole: session.playerRole,
+      playerWon: true,
+      playerCaught: Boolean(params.playerCaught),
+      caughtCount: safeCaught,
+      totalHiders: safeTotalHiders,
+      remainingHiders: safeRemaining,
+      timeRemaining: safeTimeRemaining,
+      isOnline: false,
+    });
     this.lastSoloWinByUid.set(params.uid, now);
     this.persistToDisk();
 
@@ -456,24 +754,38 @@ class VerifiedLeaderboardStore {
       verified: true,
       credited: true,
       allTimeWins: updated.allTimeWins,
+      rankPoints: updated.rankPoints,
+      peakRankPoints: updated.peakRankPoints,
+      rankDelta,
       levelId: session.levelId,
       playerRole: session.playerRole,
     };
   }
 
   /**
-   * Authoritatively credits verified wins from a completed server-managed
-   * online multiplayer match.
+   * Authoritatively credits verified wins and competitive rank points from a
+   * completed server-managed online multiplayer match.
    */
-  public recordVerifiedOnlineMatchWin(params: {
+  public recordVerifiedOnlineMatchOutcome(params: {
     matchId: string;
     levelId: number;
-    winners: Array<{ uid: string; username: string; avatarId: string }>;
+    timeRemaining: number;
+    totalHiders: number;
+    remainingHiders: number;
+    participants: Array<{
+      uid: string;
+      username: string;
+      avatarId: string;
+      playerRole: 'seeker' | 'hider';
+      playerWon: boolean;
+      playerCaught: boolean;
+      caughtCount: number;
+    }>;
   }): boolean {
     if (!params.matchId || this.creditedOnlineMatchIds.has(params.matchId)) {
       return false;
     }
-    if (params.winners.length === 0) return false;
+    if (params.participants.length === 0) return false;
 
     this.creditedOnlineMatchIds.add(params.matchId);
     if (this.creditedOnlineMatchIds.size > 2000) {
@@ -482,14 +794,32 @@ class VerifiedLeaderboardStore {
     }
 
     const seenUids = new Set<string>();
-    for (const winner of params.winners) {
-      if (!winner.uid || seenUids.has(winner.uid)) continue;
-      seenUids.add(winner.uid);
-      this.creditVerifiedWinInternal({
-        uid: winner.uid,
-        username: winner.username,
-        avatarId: winner.avatarId,
+    for (const p of params.participants) {
+      if (!p.uid || seenUids.has(p.uid)) continue;
+      seenUids.add(p.uid);
+      const record = p.playerWon
+        ? this.creditVerifiedWinInternal({
+            uid: p.uid,
+            username: p.username,
+            avatarId: p.avatarId,
+            levelId: params.levelId,
+          })
+        : this.ensureRecordInternal({
+            uid: p.uid,
+            username: p.username,
+            avatarId: p.avatarId,
+          }).record;
+
+      this.applyMatchPointsInternal(record, {
         levelId: params.levelId,
+        playerRole: p.playerRole,
+        playerWon: p.playerWon,
+        playerCaught: p.playerCaught,
+        caughtCount: p.caughtCount,
+        totalHiders: params.totalHiders,
+        remainingHiders: params.remainingHiders,
+        timeRemaining: params.timeRemaining,
+        isOnline: true,
       });
     }
 
@@ -498,6 +828,32 @@ class VerifiedLeaderboardStore {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Backwards-compatible wrapper for crediting online match winners.
+   */
+  public recordVerifiedOnlineMatchWin(params: {
+    matchId: string;
+    levelId: number;
+    winners: Array<{ uid: string; username: string; avatarId: string }>;
+  }): boolean {
+    return this.recordVerifiedOnlineMatchOutcome({
+      matchId: params.matchId,
+      levelId: params.levelId,
+      timeRemaining: 45,
+      totalHiders: Math.max(1, params.winners.length),
+      remainingHiders: params.winners.length,
+      participants: params.winners.map((w) => ({
+        uid: w.uid,
+        username: w.username,
+        avatarId: w.avatarId,
+        playerRole: 'hider',
+        playerWon: true,
+        playerCaught: false,
+        caughtCount: 0,
+      })),
+    });
   }
 
   /**
@@ -542,6 +898,75 @@ class VerifiedLeaderboardStore {
     }
   }
 
+  /**
+   * Returns all signed-in players ranked strictly by Season Rank Points
+   * descending (tie-broken by wins, completed maps, earliest achievement, uid).
+   */
+  public getPointsLeaderboardSnapshot(
+    viewerUid?: string | null,
+  ): PointsRanksResponsePayload {
+    const rankedList: Array<Omit<PointsRankEntryRecord, 'rank'>> = [];
+
+    for (const player of Object.values(this.data.players)) {
+      rankedList.push({
+        uid: player.uid,
+        username: player.username,
+        avatarId: player.avatarId,
+        rankPoints: player.rankPoints,
+        peakRankPoints: player.peakRankPoints,
+        wins: player.allTimeWins,
+        matchesPlayed: player.matchesPlayed,
+        completedLevelsCount: player.completedLevels.length,
+        completedLevels: player.completedLevels,
+        updatedAt: player.updatedAt,
+      });
+    }
+
+    rankedList.sort((a, b) => {
+      if (b.rankPoints !== a.rankPoints) return b.rankPoints - a.rankPoints;
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      if (b.completedLevelsCount !== a.completedLevelsCount) {
+        return b.completedLevelsCount - a.completedLevelsCount;
+      }
+      if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+      return a.uid.localeCompare(b.uid);
+    });
+
+    const entries: PointsRankEntryRecord[] = rankedList
+      .slice(0, TOP_LIMIT)
+      .map((item, index) => ({
+        ...item,
+        rank: index + 1,
+      }));
+
+    let currentUser: PointsRanksResponsePayload['currentUser'] = null;
+    if (viewerUid) {
+      const rankIdx = rankedList.findIndex((item) => item.uid === viewerUid);
+      if (rankIdx >= 0) {
+        const entry = rankedList[rankIdx];
+        currentUser = {
+          uid: entry.uid,
+          username: entry.username,
+          avatarId: entry.avatarId,
+          rank: rankIdx + 1,
+          rankPoints: entry.rankPoints,
+          peakRankPoints: entry.peakRankPoints,
+          wins: entry.wins,
+          matchesPlayed: entry.matchesPlayed,
+          completedLevelsCount: entry.completedLevelsCount,
+          completedLevels: entry.completedLevels,
+        };
+      }
+    }
+
+    return {
+      totalPlayers: rankedList.length,
+      entries,
+      currentUser,
+      serverTime: Date.now(),
+    };
+  }
+
   public getLeaderboardSnapshot(
     rawPeriod: LeaderboardPeriod,
     viewerUid?: string | null,
@@ -557,6 +982,9 @@ class VerifiedLeaderboardStore {
           username: player.username,
           avatarId: player.avatarId,
           wins: player.allTimeWins,
+          rankPoints: player.rankPoints,
+          peakRankPoints: player.peakRankPoints,
+          matchesPlayed: player.matchesPlayed,
           completedLevelsCount: player.completedLevels.length,
           completedLevels: player.completedLevels,
           updatedAt: player.updatedAt,
@@ -578,6 +1006,9 @@ class VerifiedLeaderboardStore {
             username: player.username,
             avatarId: player.avatarId,
             wins: score.wins,
+            rankPoints: player.rankPoints,
+            peakRankPoints: player.peakRankPoints,
+            matchesPlayed: player.matchesPlayed,
             completedLevelsCount: player.completedLevels.length,
             completedLevels: player.completedLevels,
             updatedAt: score.updatedAt,
@@ -613,6 +1044,9 @@ class VerifiedLeaderboardStore {
           avatarId: entry.avatarId,
           rank: rankIdx + 1,
           wins: entry.wins,
+          rankPoints: entry.rankPoints,
+          peakRankPoints: entry.peakRankPoints,
+          matchesPlayed: entry.matchesPlayed,
           completedLevelsCount: entry.completedLevelsCount,
           completedLevels: entry.completedLevels,
         };
@@ -624,6 +1058,9 @@ class VerifiedLeaderboardStore {
           avatarId: player?.avatarId ?? 'raju',
           rank: null,
           wins: 0,
+          rankPoints: player?.rankPoints ?? STARTING_RANK_POINTS,
+          peakRankPoints: player?.peakRankPoints ?? STARTING_RANK_POINTS,
+          matchesPlayed: player?.matchesPlayed ?? 0,
           completedLevelsCount: player?.completedLevels.length ?? 0,
           completedLevels: player?.completedLevels ?? [],
         };

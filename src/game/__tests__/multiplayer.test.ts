@@ -984,6 +984,35 @@ describe('Real-Time Multiplayer Server & Synchronization Integration', () => {
     expect(resumed.playerId).toBe(firstJoined.playerId);
     expect(resumed.room?.players).toHaveLength(2);
   });
+
+  it('allows instant join_room without blocking on auth token and attaches verified auth via identify_auth', async () => {
+    const host = await createHostedRoom('InstantHost');
+    const guest = await joinExistingRoom(host.room.code, 'FastGuest');
+
+    const serverGuest = hub.rooms
+      .get(host.room.code)!
+      .players.get(guest.playerId)!;
+    expect(serverGuest.authUid).toBeNull();
+
+    const lateAuthToken = mintFirestoreSessionToken({
+      uid: 'fs_0123456789abcdef01234567',
+      username: 'FastGuest',
+      usernameLower: 'fastguest',
+      profileKey: 'a'.repeat(64),
+      authProofId: 'b'.repeat(64),
+    });
+
+    guest.client.send({
+      type: 'identify_auth',
+      authToken: lateAuthToken,
+      avatarId: 'meena',
+    });
+    await delay(25);
+
+    expect(serverGuest.authUid).toBe('fs_0123456789abcdef01234567');
+    expect(serverGuest.avatarId).toBe('meena');
+    expect(hub.rooms.get(host.room.code)?.players.size).toBe(2);
+  });
 });
 
 describe('RemotePlayerInterpolator smooth movement & anti-teleport', () => {

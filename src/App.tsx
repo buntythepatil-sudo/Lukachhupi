@@ -196,6 +196,7 @@ import {
   deleteFirestoreAccountClient,
   fetchFirestoreAccountProfileClient,
   FirestoreAccountSessionUser,
+  getFirestoreAccountToken,
   loginWithFirestoreAccount,
   logoutFirestoreAccountClient,
   registerWithFirestoreAccount,
@@ -229,6 +230,7 @@ import {
   removeLeaderboardAccountData,
   startVerifiedSoloMatch,
   syncLeaderboardIdentity,
+  syncSignedPlayerRankProfile,
 } from './game/leaderboardService';
 import {
   createDefaultPrivacySettings,
@@ -422,6 +424,8 @@ export default function App() {
     | 'ranks'
     | 'player_ranks'
   >(() => (initialInviteTarget.openMultiplayer ? 'online' : 'menu'));
+  const startScreenRef = useRef(startScreen);
+  startScreenRef.current = startScreen;
   const [rankPanelTab, setRankPanelTab] = useState<RankPanelTab>('points');
   const [privacyReturnScreen, setPrivacyReturnScreen] = useState<
     'menu' | 'settings' | 'friends'
@@ -441,6 +445,7 @@ export default function App() {
   const [firestoreAccount, setFirestoreAccount] =
     useState<FirestoreAccountSessionUser | null>(null);
   const firestoreAccountRef = useRef<FirestoreAccountSessionUser | null>(null);
+  const cachedAuthTokenRef = useRef<string | null>(null);
   const [syncState, setSyncState] = useState<ProfileSyncState>('offline');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -524,6 +529,9 @@ export default function App() {
   const [createRoomPin, setCreateRoomPin] = useState('');
   const [joinRoomPin, setJoinRoomPin] = useState('');
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [roomActionBusy, setRoomActionBusy] = useState<'create' | 'join' | null>(
+    () => (initialInviteTarget.roomCode ? 'join' : null),
+  );
   const [copiedNotice, setCopiedNotice] = useState<'code' | 'link' | null>(
     null,
   );
@@ -832,6 +840,18 @@ export default function App() {
       setSyncState('synced');
       setSyncError(null);
       setLeaderboardRefreshToken((n) => n + 1);
+      void syncSignedPlayerRankProfile({
+        username: restored.profile.username,
+        avatarId: restored.profile.avatarId,
+      }).then((synced) => {
+        if (active && synced) {
+          reconcileServerRankPoints(
+            restored.account.uid,
+            synced.rankPoints,
+            synced.peakRankPoints,
+          );
+        }
+      });
     });
 
     const authUnsub = onAuthStateChanged(auth, (user) => {
@@ -886,6 +906,20 @@ export default function App() {
 
         if (!active || auth.currentUser?.uid !== user.uid) return;
         const resolved = profileRef.current;
+        void syncSignedPlayerRankProfile({
+          username: resolved.username,
+          avatarId: resolved.avatarId,
+        }).then((synced) => {
+          if (!active || auth.currentUser?.uid !== user.uid) return;
+          if (synced) {
+            reconcileServerRankPoints(
+              user.uid,
+              synced.rankPoints,
+              synced.peakRankPoints,
+            );
+          }
+          setLeaderboardRefreshToken((n) => n + 1);
+        });
         void upsertDirectoryPresence(
           user.uid,
           resolved.username,
@@ -1033,15 +1067,58 @@ export default function App() {
     pushSafetyNotice,
   ]);
 
+  const getCachedAuthTokenSync = useCallback((): string | undefined => {
+    return cachedAuthTokenRef.current ?? getFirestoreAccountToken() ?? undefined;
+  }, []);
+
+  // Pre-cache verified Auth token so Create/Join Room sends immediately without async token stalls
+  useEffect(() => {
+    let active = true;
+    if (!firebaseUser && !firestoreAccount) {
+      cachedAuthTokenRef.current = null;
+      return;
+    }
+    const fsToken = getFirestoreAccountToken();
+    if (fsToken) {
+      cachedAuthTokenRef.current = fsToken;
+    }
+    void getVerifiedAuthToken().then((token) => {
+      if (active && token) {
+        cachedAuthTokenRef.current = token;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser, firestoreAccount]);
+
+  // Pre-warm multiplayer WebSocket as soon as player opens Online/Friends panels so Create/Join is instant
+  useEffect(() => {
+    if (
+      startScreen === 'online' ||
+      startScreen === 'friends' ||
+      Boolean(onlineRoom) ||
+      Boolean(invitedRoomCode)
+    ) {
+      mpClientRef.current?.ensureConnected();
+    }
+  }, [startScreen, onlineRoom, invitedRoomCode]);
+
   // Attach verified Auth token (Google or Firestore Account) to an active online room
   useEffect(() => {
     if ((!firebaseUser && !firestoreAccount) || !onlineRoom?.code) return;
+    const syncToken = getCachedAuthTokenSync();
+    if (syncToken) {
+      mpClientRef.current?.identifyAuth(syncToken, profileRef.current.avatarId);
+      return;
+    }
     void getVerifiedAuthToken().then((token) => {
       if (token) {
+        cachedAuthTokenRef.current = token;
         mpClientRef.current?.identifyAuth(token, profileRef.current.avatarId);
       }
     });
-  }, [firebaseUser, firestoreAccount, onlineRoom?.code]);
+  }, [firebaseUser, firestoreAccount, onlineRoom?.code, getCachedAuthTokenSync]);
 
   const activeProgressionScope =
     firebaseUser?.uid ?? firestoreAccount?.uid ?? 'guest';
@@ -1056,6 +1133,43 @@ export default function App() {
         setProgressionToast(null);
         progressionToastTimerRef.current = null;
       }, durationMs);
+    },
+    [],
+  );
+
+  const reconcileServerRankPoints = useCallback(
+    (
+      scopeId: string,
+      serverRankPoints?: number,
+      serverPeakRankPoints?: number,
+    ) => {
+      if (
+        typeof serverRankPoints !== 'number' ||
+        !Number.isFinite(serverRankPoints)
+      ) {
+        return;
+      }
+      const safePoints = Math.max(1000, Math.floor(serverRankPoints));
+      const safePeak = Math.max(
+        safePoints,
+        typeof serverPeakRankPoints === 'number' &&
+          Number.isFinite(serverPeakRankPoints)
+          ? Math.floor(serverPeakRankPoints)
+          : safePoints,
+      );
+      const prev = rankAndMissionsRef.current;
+      if (prev.rankPoints === safePoints && prev.peakRankPoints === safePeak) {
+        return;
+      }
+      const next: RankAndMissionsState = {
+        ...prev,
+        rankPoints: safePoints,
+        peakRankPoints: Math.max(prev.peakRankPoints, safePeak),
+        lastUpdatedAt: Date.now(),
+      };
+      rankAndMissionsRef.current = next;
+      setRankAndMissions(next);
+      saveRankAndMissionsState(next, scopeId);
     },
     [],
   );
@@ -1209,7 +1323,12 @@ export default function App() {
           avatarId: nextProfile.avatarId,
         })
           .then((res) => {
-            if (res.credited) {
+            if (res.verified) {
+              reconcileServerRankPoints(
+                scope,
+                res.rankPoints,
+                res.peakRankPoints,
+              );
               setLeaderboardRefreshToken((n) => n + 1);
             }
             if (activeFirestoreAcc) {
@@ -1235,8 +1354,22 @@ export default function App() {
           });
       }
     } else {
-      if (result.playerWon) {
-        setLeaderboardRefreshToken((n) => n + 1);
+      if (activeUser || activeFirestoreAcc) {
+        window.setTimeout(() => {
+          void syncSignedPlayerRankProfile({
+            username: nextProfile.username,
+            avatarId: nextProfile.avatarId,
+          }).then((synced) => {
+            if (synced) {
+              reconcileServerRankPoints(
+                scope,
+                synced.rankPoints,
+                synced.peakRankPoints,
+              );
+            }
+            setLeaderboardRefreshToken((n) => n + 1);
+          });
+        }, 550);
       }
       if (activeFirestoreAcc) {
         // Refresh server-authoritative Firestore profile after online match end
@@ -1289,19 +1422,19 @@ export default function App() {
     }
   }, [hud.matchResult, applyResolvedProfile]);
 
+  const customizationRef = useRef(customization);
+  customizationRef.current = customization;
+  const joinRoomPinRef = useRef(joinRoomPin);
+  joinRoomPinRef.current = joinRoomPin;
+
   useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
 
-    const engine = new ChhupanChhupaiEngine(mount, (snapshot) => {
-      setHud(snapshot);
-      setSelectedLevelId(snapshot.currentLevelId);
-    });
-    engineRef.current = engine;
-    engine.setStartShowcaseMode(
-      initialInviteTarget.openMultiplayer ? 'panel' : 'menu',
-    );
+    let engine: ChhupanChhupaiEngine | null = null;
 
+    // Start MultiplayerClient BEFORE heavy synchronous Three.js shader compilation
+    // so the WebSocket handshake (and invite auto-join) runs concurrently in the background.
     const mpClient = new MultiplayerClient({
       onStatusChange: (status) => {
         setMpStatus(status);
@@ -1309,10 +1442,11 @@ export default function App() {
       onConnectionMeta: (meta) => {
         setMpRttMs(meta.rttMs);
         setMpOffline(meta.isOffline);
-        engine.setNetworkRtt(meta.rttMs);
+        engine?.setNetworkRtt(meta.rttMs);
       },
       onRoomChange: (room, playerId) => {
         setRoomError(null);
+        setRoomActionBusy(null);
         setOnlineRoom(room);
         setLocalOnlinePlayerId(playerId);
         localOnlinePlayerIdRef.current = playerId;
@@ -1337,7 +1471,7 @@ export default function App() {
             closeInviteModalOnJoinRef.current = false;
             setShowInviteModal(false);
           }
-          engine.syncOnlineRoom(room, playerId);
+          engine?.syncOnlineRoom(room, playerId);
         } else {
           liveStatusRef.current = {};
           setLiveStatusMap({});
@@ -1348,11 +1482,11 @@ export default function App() {
           setReportTarget(null);
           closeInviteModalOnJoinRef.current = false;
           setShowInviteModal(false);
-          engine.exitOnlineMode();
+          engine?.exitOnlineMode();
         }
       },
       onPositions: (positions, serverTime) => {
-        engine.applyOnlinePositions(positions, serverTime);
+        engine?.applyOnlinePositions(positions, serverTime);
         let changed = false;
         const next = { ...liveStatusRef.current };
         for (const p of positions) {
@@ -1367,7 +1501,7 @@ export default function App() {
         }
       },
       onMatchEvent: (event) => {
-        engine.handleOnlineMatchEvent(event);
+        engine?.handleOnlineMatchEvent(event);
         if (event.eventKind === 'match_end' && event.leaderboardUpdated) {
           setLeaderboardRefreshToken((n) => n + 1);
         }
@@ -1388,7 +1522,7 @@ export default function App() {
         }
 
         if (msg.kind !== 'emote') {
-          engine.showCharacterChatBubble(msg.senderId, msg.text, false);
+          engine?.showCharacterChatBubble(msg.senderId, msg.text, false);
         }
 
         if (
@@ -1403,7 +1537,7 @@ export default function App() {
           return;
         }
         const def = getEmoteDefinition(ev.emote);
-        engine.triggerCharacterEmote(
+        engine?.triggerCharacterEmote(
           ev.senderId,
           ev.emote,
           ev.bubbleText ?? def.bubbleText,
@@ -1420,10 +1554,37 @@ export default function App() {
       },
       onError: (message) => {
         setAutoJoiningRoomCode(null);
+        setRoomActionBusy(null);
         setRoomError(message);
       },
     });
     mpClientRef.current = mpClient;
+
+    if (initialInviteTarget.roomCode) {
+      autoJoinedRoomCodeRef.current = initialInviteTarget.roomCode;
+      mpClient.joinRoom(
+        initialInviteTarget.roomCode,
+        customizationRef.current,
+        getCachedAuthTokenSync(),
+        profileRef.current.avatarId,
+        joinRoomPinRef.current.trim() || undefined,
+      );
+    } else if (
+      initialInviteTarget.openMultiplayer ||
+      startScreenRef.current === 'online' ||
+      startScreenRef.current === 'friends'
+    ) {
+      mpClient.ensureConnected();
+    }
+
+    engine = new ChhupanChhupaiEngine(mount, (snapshot) => {
+      setHud(snapshot);
+      setSelectedLevelId(snapshot.currentLevelId);
+    });
+    engineRef.current = engine;
+    engine.setStartShowcaseMode(
+      initialInviteTarget.openMultiplayer ? 'panel' : 'menu',
+    );
 
     engine.setOnlineCallbacks(
       (state) => mpClient.sendPlayerState(state),
@@ -1437,21 +1598,16 @@ export default function App() {
       if (safetyTimerRef.current !== null) {
         window.clearTimeout(safetyTimerRef.current);
       }
-      engine.setOnlineCallbacks(null, null, null, null, null);
+      engine?.setOnlineCallbacks(null, null, null, null, null);
       mpClient.dispose();
       mpClientRef.current = null;
       autoJoinedRoomCodeRef.current = null;
-      engine.dispose();
+      engine?.dispose();
       engineRef.current = null;
     };
-  }, [pushSafetyNotice]);
+  }, [pushSafetyNotice, getCachedAuthTokenSync, initialInviteTarget]);
 
-  const customizationRef = useRef(customization);
-  customizationRef.current = customization;
-  const joinRoomPinRef = useRef(joinRoomPin);
-  joinRoomPinRef.current = joinRoomPin;
-
-  // Auto-join invited room directly when opening an invite link (?room=CODE / #room=CODE)
+  // Auto-join invited room directly when navigating via ?room=CODE / #room=CODE
   useEffect(() => {
     if (!invitedRoomCode || onlineRoom) return;
     if (autoJoinedRoomCodeRef.current === invitedRoomCode) return;
@@ -1460,26 +1616,18 @@ export default function App() {
 
     autoJoinedRoomCodeRef.current = invitedRoomCode;
     setAutoJoiningRoomCode(invitedRoomCode);
+    setRoomActionBusy('join');
     setRoomError(null);
     setStartScreen('online');
 
-    const targetCode = invitedRoomCode;
-    void getVerifiedAuthToken().then((authToken) => {
-      if (
-        !mpClientRef.current ||
-        autoJoinedRoomCodeRef.current !== targetCode
-      ) {
-        return;
-      }
-      mpClientRef.current.joinRoom(
-        targetCode,
-        customizationRef.current,
-        authToken,
-        profileRef.current.avatarId,
-        joinRoomPinRef.current.trim() || undefined,
-      );
-    });
-  }, [invitedRoomCode, onlineRoom]);
+    mpClient.joinRoom(
+      invitedRoomCode,
+      customizationRef.current,
+      getCachedAuthTokenSync(),
+      profileRef.current.avatarId,
+      joinRoomPinRef.current.trim() || undefined,
+    );
+  }, [invitedRoomCode, onlineRoom, getCachedAuthTokenSync]);
 
   // Keep the live 3D character showcase on the start screen synchronized with every edit
   useEffect(() => {
@@ -1619,6 +1767,18 @@ export default function App() {
       setSyncState('synced');
       setSyncError(null);
       setLeaderboardRefreshToken((n) => n + 1);
+      void syncSignedPlayerRankProfile({
+        username: profile.username,
+        avatarId: profile.avatarId,
+      }).then((synced) => {
+        if (synced) {
+          reconcileServerRankPoints(
+            account.uid,
+            synced.rankPoints,
+            synced.peakRankPoints,
+          );
+        }
+      });
       pushSafetyNotice(`Account @${account.usernameLower} created & saved in Firestore!`);
     } finally {
       setAuthBusy(false);
@@ -1647,6 +1807,18 @@ export default function App() {
       setSyncState('synced');
       setSyncError(null);
       setLeaderboardRefreshToken((n) => n + 1);
+      void syncSignedPlayerRankProfile({
+        username: profile.username,
+        avatarId: profile.avatarId,
+      }).then((synced) => {
+        if (synced) {
+          reconcileServerRankPoints(
+            account.uid,
+            synced.rankPoints,
+            synced.peakRankPoints,
+          );
+        }
+      });
       pushSafetyNotice(`Signed in as @${account.usernameLower}.`);
     } finally {
       setAuthBusy(false);
@@ -2006,14 +2178,24 @@ export default function App() {
       engineRef.current?.returnToStart();
     }
     setStartScreen('online');
-    void getVerifiedAuthToken().then((authToken) => {
-      mpClientRef.current?.joinRoom(
-        invite.roomCode,
-        customization,
-        authToken,
-        profileRef.current.avatarId,
-      );
-    });
+    const mpClient = mpClientRef.current;
+    if (!mpClient) return;
+    setRoomActionBusy('join');
+    const authToken = getCachedAuthTokenSync();
+    mpClient.joinRoom(
+      invite.roomCode,
+      customization,
+      authToken,
+      profileRef.current.avatarId,
+    );
+    if (!authToken && (auth.currentUser || firestoreAccountRef.current)) {
+      void getVerifiedAuthToken().then((token) => {
+        if (token) {
+          cachedAuthTokenRef.current = token;
+          mpClientRef.current?.identifyAuth(token, profileRef.current.avatarId);
+        }
+      });
+    }
   };
 
   const handleDismissRoomInvite = (invite: RoomInviteRecord) => {
@@ -2293,6 +2475,7 @@ export default function App() {
   );
 
   const handleCreateRoom = (overridePin?: string) => {
+    if (roomActionBusy) return;
     setRoomError(null);
     const levelToUse = isLevelUnlocked(hud.currentLevelId, hud.unlockedLevel)
       ? hud.currentLevelId
@@ -2306,16 +2489,26 @@ export default function App() {
     if (overridePin !== undefined) {
       setCreateRoomPin(cleanedPin);
     }
-    void getVerifiedAuthToken().then((authToken) => {
-      mpClientRef.current?.createRoom(
-        customization,
-        hud.unlockedLevel,
-        levelToUse,
-        authToken,
-        profileRef.current.avatarId,
-        cleanedPin || undefined,
-      );
-    });
+    const mpClient = mpClientRef.current;
+    if (!mpClient) return;
+    setRoomActionBusy('create');
+    const authToken = getCachedAuthTokenSync();
+    mpClient.createRoom(
+      customization,
+      hud.unlockedLevel,
+      levelToUse,
+      authToken,
+      profileRef.current.avatarId,
+      cleanedPin || undefined,
+    );
+    if (!authToken && (auth.currentUser || firestoreAccountRef.current)) {
+      void getVerifiedAuthToken().then((token) => {
+        if (token) {
+          cachedAuthTokenRef.current = token;
+          mpClientRef.current?.identifyAuth(token, profileRef.current.avatarId);
+        }
+      });
+    }
   };
 
   const handleJoinRoom = (
@@ -2324,6 +2517,7 @@ export default function App() {
     overridePin?: string,
   ) => {
     if (e) e.preventDefault();
+    if (roomActionBusy) return;
     const cleaned = (overrideCode ?? joinCodeInput).trim().toUpperCase();
     if (cleaned.length < 4) {
       setRoomError('Enter a valid room code to join.');
@@ -2331,20 +2525,31 @@ export default function App() {
     }
     setRoomError(null);
     const cleanedPin = (overridePin !== undefined ? overridePin : joinRoomPin).trim();
-    void getVerifiedAuthToken().then((authToken) => {
-      mpClientRef.current?.joinRoom(
-        cleaned,
-        customization,
-        authToken,
-        profileRef.current.avatarId,
-        cleanedPin || undefined,
-      );
-    });
+    const mpClient = mpClientRef.current;
+    if (!mpClient) return;
+    setRoomActionBusy('join');
+    const authToken = getCachedAuthTokenSync();
+    mpClient.joinRoom(
+      cleaned,
+      customization,
+      authToken,
+      profileRef.current.avatarId,
+      cleanedPin || undefined,
+    );
+    if (!authToken && (auth.currentUser || firestoreAccountRef.current)) {
+      void getVerifiedAuthToken().then((token) => {
+        if (token) {
+          cachedAuthTokenRef.current = token;
+          mpClientRef.current?.identifyAuth(token, profileRef.current.avatarId);
+        }
+      });
+    }
   };
 
   const handleDismissInvitedRoom = () => {
     setInvitedRoomCode(null);
     setAutoJoiningRoomCode(null);
+    setRoomActionBusy(null);
     try {
       const url = new URL(window.location.href);
       let mutated = false;
@@ -5415,14 +5620,23 @@ export default function App() {
                               />
                               <button
                                 type="button"
+                                disabled={roomActionBusy !== null}
                                 onClick={() => {
                                   setAutoJoiningRoomCode(invitedRoomCode);
                                   handleJoinRoom(undefined, invitedRoomCode);
                                 }}
-                                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#1b9c4b] hover:bg-[#22b358] active:scale-[0.98] px-3 py-1.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-300"
+                                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[42px] rounded-xl bg-[#1b9c4b] hover:bg-[#22b358] disabled:opacity-70 active:scale-[0.98] px-3 py-1.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-emerald-300"
                               >
-                                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                <span>Join Room {invitedRoomCode} Now</span>
+                                {roomActionBusy === 'join' ? (
+                                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {roomActionBusy === 'join'
+                                    ? `Joining ${invitedRoomCode}...`
+                                    : `Join Room ${invitedRoomCode} Now`}
+                                </span>
                               </button>
                             </>
                           )}
@@ -5463,11 +5677,20 @@ export default function App() {
                         </div>
                         <button
                           type="button"
+                          disabled={roomActionBusy !== null}
                           onClick={() => handleCreateRoom()}
-                          className="mt-2 w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[44px] rounded-xl bg-[#d96b27] hover:bg-[#e57731] active:scale-[0.98] px-3 py-2 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300"
+                          className="mt-2 w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[44px] rounded-xl bg-[#d96b27] hover:bg-[#e57731] disabled:opacity-70 active:scale-[0.98] px-3 py-2 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-amber-300"
                         >
-                          <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
-                          <span className="truncate">Create Room ({displayChosenName})</span>
+                          {roomActionBusy === 'create' ? (
+                            <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="truncate">
+                            {roomActionBusy === 'create'
+                              ? 'Creating Room...'
+                              : `Create Room (${displayChosenName})`}
+                          </span>
                         </button>
                       </div>
 
@@ -5504,9 +5727,13 @@ export default function App() {
                           />
                           <button
                             type="submit"
-                            className="min-h-[38px] sm:min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-[0.98] px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-200"
+                            disabled={roomActionBusy !== null}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-70 active:scale-[0.98] px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-bold text-[#1d140e] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-amber-200"
                           >
-                            Join Room
+                            {roomActionBusy === 'join' && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{roomActionBusy === 'join' ? 'Joining...' : 'Join Room'}</span>
                           </button>
                         </div>
                         <div className="mt-1.5">
@@ -7229,6 +7456,7 @@ export default function App() {
           roomPin={isOnlineHost ? createRoomPin : undefined}
           countdownSeconds={hud.countdownSeconds}
           roomError={roomError}
+          busyAction={roomActionBusy}
           friends={firebaseUser ? friends : []}
           invitedFriendMap={lobbyInvitedMap}
           onInviteFriend={handleInviteFriendToRoom}
