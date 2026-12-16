@@ -1381,6 +1381,7 @@ export function applyTraditionalVillageAddons(
     // World-space wall colliders (house rotated -PI/2: local +Z is world -X, local +X is world +Z!)
     const halfWorldX = hd * 0.5;
     const halfWorldZ = hw * 0.5;
+    const eastWallTopY = plinthH + hh + 0.04;
     boxes.push(
       // Back wall (world +X)
       {
@@ -1389,6 +1390,7 @@ export function applyTraditionalVillageAddons(
         minZ: hz - halfWorldZ,
         maxZ: hz + halfWorldZ,
         blocksSight: true,
+        topY: eastWallTopY,
       },
       // North wall (world -Z)
       {
@@ -1397,6 +1399,7 @@ export function applyTraditionalVillageAddons(
         minZ: hz - halfWorldZ,
         maxZ: hz - halfWorldZ + wallT,
         blocksSight: true,
+        topY: eastWallTopY,
       },
       // South wall (world +Z)
       {
@@ -1405,6 +1408,7 @@ export function applyTraditionalVillageAddons(
         minZ: hz + halfWorldZ - wallT,
         maxZ: hz + halfWorldZ,
         blocksSight: true,
+        topY: eastWallTopY,
       },
       // Front wall north & south of doorway (world -X)
       {
@@ -1413,6 +1417,7 @@ export function applyTraditionalVillageAddons(
         minZ: hz - halfWorldZ,
         maxZ: hz - doorW * 0.5,
         blocksSight: true,
+        topY: eastWallTopY,
       },
       {
         minX: hx - halfWorldX,
@@ -1420,6 +1425,7 @@ export function applyTraditionalVillageAddons(
         minZ: hz + doorW * 0.5,
         maxZ: hz + halfWorldZ,
         blocksSight: true,
+        topY: eastWallTopY,
       },
       // Front courtyard wooden bench (climbable seat)
       {
@@ -1432,6 +1438,32 @@ export function applyTraditionalVillageAddons(
         blocksSight: false,
       },
     );
+
+    // Solid stepped colliders for the East courtyard mud house pitched roof
+    const eastSlopeSteps = 6;
+    const eastBandDepth = halfD / eastSlopeSteps;
+    const eastEaveY = plinthH + hh - 0.04;
+    const eastRoofMinY = eastEaveY + 0.12;
+    const eastHalfZSpan = (hw + 0.9) * 0.5;
+    for (let s = 0; s < eastSlopeSteps; s++) {
+      const innerFrac = (s + 1) / eastSlopeSteps;
+      const outerX = halfD * (1 - s / eastSlopeSteps);
+      const innerX = halfD * (1 - innerFrac);
+      const centerAbsX = (outerX + innerX) * 0.5;
+      const stepTopY = eastEaveY + innerFrac * roofRise + 0.08;
+      for (const dir of [-1, 1]) {
+        boxes.push({
+          minX: hx + dir * centerAbsX - (eastBandDepth + 0.06) * 0.5,
+          maxX: hx + dir * centerAbsX + (eastBandDepth + 0.06) * 0.5,
+          minZ: hz - eastHalfZSpan,
+          maxZ: hz + eastHalfZSpan,
+          minY: eastRoofMinY,
+          topY: stepTopY,
+          climbable: true,
+          blocksSight: true,
+        });
+      }
+    }
 
     houseInteriors.push({
       id: 'house-far-east-aangan',
@@ -1553,7 +1585,18 @@ export function applyTraditionalVillageAddons(
 
     addonsGroup.add(shedG);
 
-    // Colliders for cattle shed shelter wall & manger
+    // Colliders for cattle shed shelter wall, manger, 6 timber posts, and sloped grass thatch roof
+    for (const px of [-sw * 0.46, 0, sw * 0.46]) {
+      for (const pz of [-sd * 0.44, sd * 0.44]) {
+        circles.push({
+          x: sx + px,
+          z: sz + pz,
+          radius: 0.14,
+          topY: 2.75,
+          blocksSight: false,
+        });
+      }
+    }
     boxes.push(
       {
         minX: sx - sw * 0.48,
@@ -1572,6 +1615,25 @@ export function applyTraditionalVillageAddons(
         topY: 0.85,
       },
     );
+
+    const shedRoofHalfW = (sw + 1.1) * 0.5;
+    const shedRoofD = sd + 1.1;
+    const shedSteps = 4;
+    const shedBandD = shedRoofD / shedSteps;
+    for (let s = 0; s < shedSteps; s++) {
+      const localZ = -shedRoofD * 0.5 + (s + 0.5) * shedBandD;
+      const surfaceTopY = 2.86 - localZ * Math.sin(0.12) + 0.11;
+      boxes.push({
+        minX: sx - shedRoofHalfW,
+        maxX: sx + shedRoofHalfW,
+        minZ: sz + localZ - (shedBandD * 0.5 + 0.04),
+        maxZ: sz + localZ + (shedBandD * 0.5 + 0.04),
+        minY: 2.38,
+        topY: surfaceTopY,
+        climbable: true,
+        blocksSight: true,
+      });
+    }
     hidingSpots.push({
       x: sx + 0.2,
       z: sz + 0.6,

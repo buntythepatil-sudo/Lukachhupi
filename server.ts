@@ -137,6 +137,7 @@ const ALLOWED_ANIM_STATES = new Set<CharacterAnimState>([
   'counting_eyes_closed',
   'tag_lunge',
   'ring_bell',
+  'pump_water',
   'caught_funny',
   'showcase',
   'handshake',

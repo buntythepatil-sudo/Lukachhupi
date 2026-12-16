@@ -249,6 +249,7 @@ function localBoxToWorldCollider(
   localCenterZ: number,
   localSizeX: number,
   localSizeZ: number,
+  extra?: Partial<BoxCollider>,
 ): BoxCollider {
   const cos = Math.cos(spec.rotationY);
   const sin = Math.sin(spec.rotationY);
@@ -267,6 +268,7 @@ function localBoxToWorldCollider(
     maxZ: worldZ + halfZ,
     blocksSight: true,
     ...(spec.roofStyle === 'terrace' ? { topY: spec.height + 0.14 } : {}),
+    ...extra,
   };
 }
 
@@ -507,16 +509,18 @@ function buildMudHouse(
     doorPivot.add(doorPanel);
     group.add(doorPivot);
 
+    const wallTopY = plinthH + height + 0.04;
     colliders = [
-      localBoxToWorldCollider(spec, 0, -depth * 0.5 + wallThick * 0.5, width, wallThick),
-      localBoxToWorldCollider(spec, -width * 0.5 + wallThick * 0.5, 0, wallThick, depth),
-      localBoxToWorldCollider(spec, width * 0.5 - wallThick * 0.5, 0, wallThick, depth),
+      localBoxToWorldCollider(spec, 0, -depth * 0.5 + wallThick * 0.5, width, wallThick, { topY: wallTopY }),
+      localBoxToWorldCollider(spec, -width * 0.5 + wallThick * 0.5, 0, wallThick, depth, { topY: wallTopY }),
+      localBoxToWorldCollider(spec, width * 0.5 - wallThick * 0.5, 0, wallThick, depth, { topY: wallTopY }),
       localBoxToWorldCollider(
         spec,
         -width * 0.5 + sideFrontW * 0.5,
         frontZ,
         sideFrontW,
         wallThick,
+        { topY: wallTopY },
       ),
       localBoxToWorldCollider(
         spec,
@@ -524,6 +528,7 @@ function buildMudHouse(
         frontZ,
         sideFrontW,
         wallThick,
+        { topY: wallTopY },
       ),
       ...interiorFurnitureColliders,
     ];
@@ -552,7 +557,11 @@ function buildMudHouse(
     closedDoor.position.set(0, plinthH + doorH * 0.5, depth * 0.5 + 0.06);
     group.add(closedDoor);
 
-    colliders = [localBoxToWorldCollider(spec, 0, 0, width + 0.12, depth + 0.12)];
+    colliders = [
+      localBoxToWorldCollider(spec, 0, 0, width + 0.12, depth + 0.12, {
+        topY: plinthH + height + 0.04,
+      }),
+    ];
   }
 
   // 3. Rooftop geometry (either sloped terracotta/thatch gable OR traditional flat terrace rooftop!)
@@ -672,6 +681,46 @@ function buildMudHouse(
     ridge.castShadow = true;
     group.add(ridge);
     roofMeshes.push(ridge);
+
+    // Solid stepped gable roof colliders so thatched grass roofs & clay-tile roofs are never hollow
+    // while keeping indoor floor + jump clearance strictly below roofMinY.
+    const slopeSteps = 6;
+    const bandDepth = halfDepth / slopeSteps;
+    const roofMinY = eaveY + 0.12;
+    for (let s = 0; s < slopeSteps; s++) {
+      const innerFrac = (s + 1) / slopeSteps;
+      const outerEdgeZ = halfDepth * (1 - s / slopeSteps);
+      const innerEdgeZ = halfDepth * (1 - innerFrac);
+      const centerZ = (outerEdgeZ + innerEdgeZ) * 0.5;
+      const stepTopY =
+        eaveY +
+        innerFrac * roofRise +
+        (s === slopeSteps - 1 ? 0.12 : 0.08);
+      const roofExtra: Partial<BoxCollider> = {
+        minY: roofMinY,
+        topY: stepTopY,
+        climbable: true,
+        blocksSight: true,
+      };
+      colliders.push(
+        localBoxToWorldCollider(
+          spec,
+          0,
+          centerZ,
+          roofWidth,
+          bandDepth + 0.06,
+          roofExtra,
+        ),
+        localBoxToWorldCollider(
+          spec,
+          0,
+          -centerZ,
+          roofWidth,
+          bandDepth + 0.06,
+          roofExtra,
+        ),
+      );
+    }
   }
 
   // 4. Shuttered Wooden Window (khidki) on front wing & side wall
@@ -1125,6 +1174,14 @@ export function buildHandPump(
   splashRipple.visible = false;
   group.add(splashRipple);
 
+  const cosR = Math.cos(rotationY);
+  const sinR = Math.sin(rotationY);
+  // Handle grip rests at local (-1.16, 0.98, 0); safe stand contact point outside 1.05m collider is (-1.54, 0, 0)
+  const handleWorldX = x - 1.16 * cosR;
+  const handleWorldZ = z + 1.16 * sinR;
+  const standX = x - 1.54 * cosR;
+  const standZ = z + 1.54 * sinR;
+
   const interactive: HandPumpInteractive = {
     id: `pump_${x.toFixed(1)}_${z.toFixed(1)}`,
     handlePivot,
@@ -1135,6 +1192,10 @@ export function buildHandPump(
     worldX: x,
     worldY: 1.05,
     worldZ: z,
+    handleWorldX,
+    handleWorldZ,
+    standX,
+    standZ,
     handleAngle: 0,
     pumpCycle: 0,
     flowTimer: 0,

@@ -136,6 +136,7 @@ const SEEKER_CHASE_SPEED = 4.35;
 const TAG_RANGE = 3.25;
 const TAG_MAX_DY = 1.45;
 const SLAP_RANGE = 2.75;
+const NPC_SLAP_RANGE = 1.25;
 const SLAP_MAX_DY = 1.25;
 const HIDER_SLAP_COOLDOWN = 1.6;
 const HANDSHAKE_RANGE = 3.2;
@@ -143,6 +144,11 @@ const HANDSHAKE_MAX_DY = 1.15;
 const HANDSHAKE_DURATION = 1.75;
 const HANDSHAKE_COOLDOWN = 2.0;
 const BELL_RING_DURATION = 1.05;
+const BELL_RING_RANGE = 1.05;
+const BELL_MIN_DY = 1.1;
+const BELL_MAX_DY = 2.65;
+const HAND_PUMP_RANGE = 1.85;
+const PUMP_WATER_DURATION = 0.46;
 const SIT_RANGE = 2.45;
 const SEAT_MAX_DY = 1.15;
 const SIT_DOWN_DURATION = 0.45;
@@ -231,6 +237,7 @@ interface ParticipantActor {
   emoteTimer?: number;
   tagLungeTimer?: number;
   bellRingTimer?: number;
+  pumpWaterTimer?: number;
   slapFlinchTimer?: number;
   slapKnockVx?: number;
   slapKnockVz?: number;
@@ -2869,6 +2876,9 @@ export class ChhupanChhupaiEngine {
       if (actor.bellRingTimer && actor.bellRingTimer > 0) {
         actor.bellRingTimer = Math.max(0, actor.bellRingTimer - dt);
       }
+      if (actor.pumpWaterTimer && actor.pumpWaterTimer > 0) {
+        actor.pumpWaterTimer = Math.max(0, actor.pumpWaterTimer - dt);
+      }
       if (actor.slapFlinchTimer && actor.slapFlinchTimer > 0) {
         actor.slapFlinchTimer = Math.max(0, actor.slapFlinchTimer - dt);
       }
@@ -2887,8 +2897,10 @@ export class ChhupanChhupaiEngine {
           ? 'tag_lunge'
           : actor.bellRingTimer && actor.bellRingTimer > 0
             ? 'ring_bell'
-            : actor.handshakeTimer && actor.handshakeTimer > 0
-              ? 'handshake'
+            : actor.pumpWaterTimer && actor.pumpWaterTimer > 0
+              ? 'pump_water'
+              : actor.handshakeTimer && actor.handshakeTimer > 0
+                ? 'handshake'
               : actor.role === 'seeker' &&
                   this.countdownTimer > 0 &&
                   actor.lastMoveSpeed <= 0.15
@@ -2942,6 +2954,11 @@ export class ChhupanChhupaiEngine {
           actor.bellRingTimer && actor.bellRingTimer > 0
             ? 1 - actor.bellRingTimer / BELL_RING_DURATION
             : Math.min(1, (actor.remoteAnimElapsed ?? 0) / BELL_RING_DURATION);
+      } else if (animState === 'pump_water') {
+        interactionProgress =
+          actor.pumpWaterTimer && actor.pumpWaterTimer > 0
+            ? 1 - actor.pumpWaterTimer / PUMP_WATER_DURATION
+            : Math.min(1, (actor.remoteAnimElapsed ?? 0) / PUMP_WATER_DURATION);
       } else if (animState === 'handshake') {
         interactionProgress =
           actor.handshakeTimer && actor.handshakeTimer > 0
@@ -3983,7 +4000,9 @@ export class ChhupanChhupaiEngine {
     };
   }
 
-  private findNearestTempleBell(maxRange = 4.6): TempleBellInteractive | null {
+  private findNearestTempleBell(
+    maxRange = BELL_RING_RANGE,
+  ): TempleBellInteractive | null {
     if (!this.playerActor || this.templeBells.length === 0) return null;
     const pPos = this.playerActor.rig.root.position;
     let best: TempleBellInteractive | null = null;
@@ -3991,6 +4010,8 @@ export class ChhupanChhupaiEngine {
 
     for (let i = 0; i < this.templeBells.length; i++) {
       const bell = this.templeBells[i];
+      const dy = bell.worldY - pPos.y;
+      if (dy < BELL_MIN_DY || dy > BELL_MAX_DY) continue;
       const dx = bell.worldX - pPos.x;
       const dz = bell.worldZ - pPos.z;
       const dSq = dx * dx + dz * dz;
@@ -4023,13 +4044,26 @@ export class ChhupanChhupaiEngine {
       return;
     }
 
-    const bell = this.findNearestTempleBell(4.6);
+    const bell = this.findNearestTempleBell(BELL_RING_RANGE);
     if (!bell) return;
 
     this.audio.unlock();
     if (this.playerActor.sitPhase && this.playerActor.sitPhase !== 'none') {
       this.clearSeatedStateImmediate(this.playerActor);
     }
+
+    const pPos = this.playerActor.rig.root.position;
+    const dx = bell.worldX - pPos.x;
+    const dz = bell.worldZ - pPos.z;
+    const dist = Math.hypot(dx, dz);
+    // Step close enough beneath the hanging bell (~0.42m offset) so the raised right hand physically strikes the brass bell lip
+    if (dist > 0.46) {
+      const step = dist - 0.42;
+      pPos.x += (dx / dist) * step;
+      pPos.z += (dz / dist) * step;
+      this.resolveCollisions(pPos, CHAR_RADIUS);
+    }
+
     if (bell.label === 'School Bell') {
       this.audio.playSchoolBellRing();
     } else {
@@ -4049,16 +4083,18 @@ export class ChhupanChhupaiEngine {
     this.playerActor.emoteTimer = 0;
     this.playerActor.handshakeTimer = 0;
     this.playerActor.handshakePartnerId = null;
+    this.playerActor.pumpWaterTimer = 0;
     this.playerActor.bellRingTimer = BELL_RING_DURATION;
     this.playerActor.expressionOverride = 'happy';
     this.playerActor.expressionOverrideTimer = BELL_RING_DURATION + 0.25;
     this.lastPlayerAnimState = 'ring_bell';
 
-    const pPos = this.playerActor.rig.root.position;
-    this.playerActor.rig.root.rotation.y = Math.atan2(
-      bell.worldX - pPos.x,
-      bell.worldZ - pPos.z,
-    );
+    if (Math.hypot(bell.worldX - pPos.x, bell.worldZ - pPos.z) > 0.02) {
+      this.playerActor.rig.root.rotation.y = Math.atan2(
+        bell.worldX - pPos.x,
+        bell.worldZ - pPos.z,
+      );
+    }
 
     this.showBanner(
       bell.label === 'School Bell'
@@ -4069,7 +4105,9 @@ export class ChhupanChhupaiEngine {
     this.emitHud();
   }
 
-  private findNearestHandPump(maxRange = 4.2): HandPumpInteractive | null {
+  private findNearestHandPump(
+    maxRange = HAND_PUMP_RANGE,
+  ): HandPumpInteractive | null {
     if (!this.playerActor || this.handPumps.length === 0) return null;
     const pPos = this.playerActor.rig.root.position;
     let best: HandPumpInteractive | null = null;
@@ -4077,7 +4115,7 @@ export class ChhupanChhupaiEngine {
 
     for (let i = 0; i < this.handPumps.length; i++) {
       const pump = this.handPumps[i];
-      if (Math.abs(pPos.y - (pump.worldY - 1.05)) > 1.8) continue;
+      if (Math.abs(pPos.y - (pump.worldY - 1.05)) > 1.25) continue;
       const dx = pump.worldX - pPos.x;
       const dz = pump.worldZ - pPos.z;
       const dSq = dx * dx + dz * dz;
@@ -4118,13 +4156,34 @@ export class ChhupanChhupaiEngine {
       return;
     }
 
-    const pump = this.findNearestHandPump(4.2);
+    const pump = this.findNearestHandPump(HAND_PUMP_RANGE);
     if (!pump) return;
 
     this.audio.unlock();
     if (this.playerActor.sitPhase && this.playerActor.sitPhase !== 'none') {
       this.clearSeatedStateImmediate(this.playerActor);
     }
+
+    const pPos = this.playerActor.rig.root.position;
+    // Step right up to the pump lever handle contact spot outside the base collider so hands clasp the lever
+    if (
+      Math.hypot(pump.standX - pPos.x, pump.standZ - pPos.z) <= 2.4 &&
+      !this.isPositionBlocked(pump.standX, pump.standZ, CHAR_RADIUS, pPos.y)
+    ) {
+      pPos.x = pump.standX;
+      pPos.z = pump.standZ;
+    } else {
+      const dx = pump.handleWorldX - pPos.x;
+      const dz = pump.handleWorldZ - pPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.44) {
+        const step = dist - 0.38;
+        pPos.x += (dx / dist) * step;
+        pPos.z += (dz / dist) * step;
+      }
+    }
+    this.resolveCollisions(pPos, CHAR_RADIUS);
+
     this.audio.playHandPumpUse(0.68);
     this.handPumpCooldown = 0.38;
 
@@ -4139,14 +4198,15 @@ export class ChhupanChhupaiEngine {
     this.playerActor.emoteTimer = 0;
     this.playerActor.handshakeTimer = 0;
     this.playerActor.handshakePartnerId = null;
-    this.playerActor.bellRingTimer = 0.46;
+    this.playerActor.bellRingTimer = 0;
+    this.playerActor.pumpWaterTimer = PUMP_WATER_DURATION;
     this.playerActor.expressionOverride = 'happy';
     this.playerActor.expressionOverrideTimer = 0.72;
+    this.lastPlayerAnimState = 'pump_water';
 
-    const pPos = this.playerActor.rig.root.position;
     this.playerActor.rig.root.rotation.y = Math.atan2(
-      pump.worldX - pPos.x,
-      pump.worldZ - pPos.z,
+      pump.handleWorldX - pPos.x,
+      pump.handleWorldZ - pPos.z,
     );
 
     this.emitHud();
@@ -4169,7 +4229,7 @@ export class ChhupanChhupaiEngine {
     const target = this.activeNpcSystem.findNearestSlappableHuman(
       pPos.x,
       pPos.z,
-      2.9,
+      NPC_SLAP_RANGE,
       pPos.y,
       SLAP_MAX_DY,
       (tx, ty, tz) => this.hasClearPhysicalReach(pPos, { x: tx, y: ty, z: tz }),
@@ -4177,6 +4237,21 @@ export class ChhupanChhupaiEngine {
     if (!target) return;
 
     this.audio.unlock();
+    if (this.playerActor.sitPhase && this.playerActor.sitPhase !== 'none') {
+      this.clearSeatedStateImmediate(this.playerActor);
+    }
+
+    // Close the tiny remaining step right up to physical capsule touch (~0.78m) so the slap hand physically lands on the NPC
+    const dx = target.x - pPos.x;
+    const dz = target.z - pPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.82) {
+      const step = dist - 0.78;
+      pPos.x += (dx / dist) * step;
+      pPos.z += (dz / dist) * step;
+      this.resolveCollisions(pPos, CHAR_RADIUS);
+    }
+
     this.audio.playHiderSlap();
     this.npcSlapCooldown = 0.85;
 
@@ -5046,6 +5121,10 @@ export class ChhupanChhupaiEngine {
       actor.bellRingTimer = Math.max(0, actor.bellRingTimer - dt);
     }
 
+    if (actor.pumpWaterTimer && actor.pumpWaterTimer > 0) {
+      actor.pumpWaterTimer = Math.max(0, actor.pumpWaterTimer - dt);
+    }
+
     if (actor.slapFlinchTimer && actor.slapFlinchTimer > 0) {
       actor.slapFlinchTimer = Math.max(0, actor.slapFlinchTimer - dt);
     }
@@ -5522,27 +5601,31 @@ export class ChhupanChhupaiEngine {
           ? 'tag_lunge'
           : actor.bellRingTimer && actor.bellRingTimer > 0
             ? 'ring_bell'
-            : actor.handshakeTimer && actor.handshakeTimer > 0 && effectiveSpeed <= 0.15
-              ? 'handshake'
-              : !actor.grounded
-                ? 'jump'
-                : actor.activeEmote &&
-                    actor.emoteTimer &&
-                    actor.emoteTimer > 0 &&
-                    effectiveSpeed <= 0.15
-                  ? emoteToAnimState(actor.activeEmote)
-                  : this.resolveMovementAnimState(
-                      pos,
-                      effectiveSpeed,
-                      actor.isHiding,
-                    );
+            : actor.pumpWaterTimer && actor.pumpWaterTimer > 0
+              ? 'pump_water'
+              : actor.handshakeTimer && actor.handshakeTimer > 0 && effectiveSpeed <= 0.15
+                ? 'handshake'
+                : !actor.grounded
+                  ? 'jump'
+                  : actor.activeEmote &&
+                      actor.emoteTimer &&
+                      actor.emoteTimer > 0 &&
+                      effectiveSpeed <= 0.15
+                    ? emoteToAnimState(actor.activeEmote)
+                    : this.resolveMovementAnimState(
+                        pos,
+                        effectiveSpeed,
+                        actor.isHiding,
+                      );
 
     const interactionProgress =
       animState === 'ring_bell' && actor.bellRingTimer
         ? 1 - actor.bellRingTimer / BELL_RING_DURATION
-        : animState === 'handshake' && actor.handshakeTimer
-          ? 1 - actor.handshakeTimer / HANDSHAKE_DURATION
-          : 0;
+        : animState === 'pump_water' && actor.pumpWaterTimer
+          ? 1 - actor.pumpWaterTimer / PUMP_WATER_DURATION
+          : animState === 'handshake' && actor.handshakeTimer
+            ? 1 - actor.handshakeTimer / HANDSHAKE_DURATION
+            : 0;
     const gaze = this.computeConversationLook(actor);
     const expr = this.resolveActorFacialExpression(actor, animState);
 
@@ -6616,13 +6699,13 @@ export class ChhupanChhupaiEngine {
       !(this.countdownTimer > 0 && this.playerActor.role === 'seeker')
     ) {
       if (this.templeBellCooldown <= 0) {
-        const bell = this.findNearestTempleBell(4.6);
+        const bell = this.findNearestTempleBell(BELL_RING_RANGE);
         if (bell) {
           canRingTempleBell = true;
           templeBellLabel = bell.label;
         }
       }
-      const nearestPump = this.findNearestHandPump(4.2);
+      const nearestPump = this.findNearestHandPump(HAND_PUMP_RANGE);
       if (nearestPump) {
         canPumpWater = true;
         handPumpLabel = nearestPump.label;
@@ -6632,7 +6715,7 @@ export class ChhupanChhupaiEngine {
         const npcTarget = this.activeNpcSystem.findNearestSlappableHuman(
           pPos.x,
           pPos.z,
-          2.9,
+          NPC_SLAP_RANGE,
           pPos.y,
           SLAP_MAX_DY,
           (tx, ty, tz) => this.hasClearPhysicalReach(pPos, { x: tx, y: ty, z: tz }),

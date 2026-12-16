@@ -1972,6 +1972,45 @@ export function createCustomizedCharacter(
         return;
       }
 
+      // Village Hand Pump Lever-Pumping Pose: leans in and clasps the pump handle with both hands, pumping down/up in sync with the lever
+      if (state === 'pump_water') {
+        const p = THREE.MathUtils.clamp(interactionProgress, 0, 1);
+        const downStroke = Math.sin(p * Math.PI);
+        const k = 28;
+
+        const hipY = 0.68 - 0.055 * downStroke;
+        const torsoX = 0.24 + 0.24 * downStroke;
+        const lHipX = -0.14 - 0.14 * downStroke;
+        const rHipX = 0.12 + 0.06 * downStroke;
+        const lKneeX = 0.22 + 0.16 * downStroke;
+        const rKneeX = 0.16 + 0.14 * downStroke;
+
+        // Both arms angle forward and inward (+Z on left shoulder, -Z on right shoulder in XYZ Euler) to clasp the lever handle grip
+        const armForwardX = THREE.MathUtils.lerp(-1.12, -0.58, downStroke);
+        const elbowFlexX = THREE.MathUtils.lerp(-0.22, -0.45, downStroke);
+
+        bodyRoot.position.y = THREE.MathUtils.damp(bodyRoot.position.y, hipY, k, dt);
+        torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, torsoX, k, dt);
+        torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, 0, k, dt);
+        torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, 0, k, dt);
+        leftLegParts.hip.rotation.x = THREE.MathUtils.damp(leftLegParts.hip.rotation.x, lHipX, k, dt);
+        rightLegParts.hip.rotation.x = THREE.MathUtils.damp(rightLegParts.hip.rotation.x, rHipX, k, dt);
+        leftLegParts.knee.rotation.x = THREE.MathUtils.damp(leftLegParts.knee.rotation.x, lKneeX, k, dt);
+        rightLegParts.knee.rotation.x = THREE.MathUtils.damp(rightLegParts.knee.rotation.x, rKneeX, k, dt);
+
+        leftArmParts.shoulder.rotation.x = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.x, armForwardX, k, dt);
+        rightArmParts.shoulder.rotation.x = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.x, armForwardX, k, dt);
+        leftArmParts.shoulder.rotation.z = THREE.MathUtils.damp(leftArmParts.shoulder.rotation.z, 0.28, k, dt);
+        rightArmParts.shoulder.rotation.z = THREE.MathUtils.damp(rightArmParts.shoulder.rotation.z, -0.28, k, dt);
+        leftArmParts.elbow.rotation.x = THREE.MathUtils.damp(leftArmParts.elbow.rotation.x, elbowFlexX, k, dt);
+        rightArmParts.elbow.rotation.x = THREE.MathUtils.damp(rightArmParts.elbow.rotation.x, elbowFlexX, k, dt);
+
+        head.rotation.x = THREE.MathUtils.damp(head.rotation.x, 0.22 + 0.12 * downStroke, k, dt);
+        head.rotation.y = THREE.MathUtils.damp(head.rotation.y, 0, k, dt);
+        head.rotation.z = THREE.MathUtils.damp(head.rotation.z, 0, k, dt);
+        return;
+      }
+
       // Crisp athletic Jump pose with velocity-aware takeoff stretch, apex tuck, and landing prep
       if (state === 'jump') {
         const k = 18;

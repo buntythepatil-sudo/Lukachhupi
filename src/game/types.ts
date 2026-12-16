@@ -73,6 +73,7 @@ export type CharacterAnimState =
   | 'counting_eyes_closed'
   | 'tag_lunge'
   | 'ring_bell'
+  | 'pump_water'
   | 'caught_funny'
   | 'showcase'
   | 'handshake'
@@ -457,6 +458,10 @@ export interface HandPumpInteractive {
   worldX: number;
   worldY: number;
   worldZ: number;
+  handleWorldX: number;
+  handleWorldZ: number;
+  standX: number;
+  standZ: number;
   handleAngle: number;
   pumpCycle: number;
   flowTimer: number;

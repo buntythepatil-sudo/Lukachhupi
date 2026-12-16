@@ -694,31 +694,31 @@ export function buildSchoolCampusMap(
   ctx.group.add(bellPivot);
 
   const bellChain = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.02, 0.42, 7),
+    new THREE.CylinderGeometry(0.02, 0.02, 0.62, 7),
     brassMat,
   );
-  bellChain.position.y = -0.21;
+  bellChain.position.y = -0.31;
   bellPivot.add(bellChain);
 
   const bellCrown = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), brassMat);
-  bellCrown.position.y = -0.43;
+  bellCrown.position.y = -0.63;
   bellPivot.add(bellCrown);
 
   const bellBody = new THREE.Mesh(
     new THREE.CylinderGeometry(0.095, 0.23, 0.34, 14),
     brassMat,
   );
-  bellBody.position.y = -0.61;
+  bellBody.position.y = -0.81;
   bellBody.castShadow = true;
   bellPivot.add(bellBody);
 
   const bellLip = new THREE.Mesh(new THREE.TorusGeometry(0.222, 0.022, 8, 16), brassMat);
   bellLip.rotation.x = Math.PI / 2;
-  bellLip.position.y = -0.78;
+  bellLip.position.y = -0.98;
   bellPivot.add(bellLip);
 
   const clapperPivot = new THREE.Group();
-  clapperPivot.position.set(0, -0.54, 0);
+  clapperPivot.position.set(0, -0.74, 0);
   bellPivot.add(clapperPivot);
 
   const clapperStem = new THREE.Mesh(
@@ -742,7 +742,7 @@ export function buildSchoolCampusMap(
     }),
   );
   ringWave.rotation.x = Math.PI / 2;
-  ringWave.position.set(bellX, 2.38, bellZ);
+  ringWave.position.set(bellX, 2.18, bellZ);
   ringWave.visible = false;
   ctx.group.add(ringWave);
 
@@ -751,7 +751,7 @@ export function buildSchoolCampusMap(
     clapper: clapperPivot,
     ringWave,
     worldX: bellX,
-    worldY: 2.5,
+    worldY: 2.3,
     worldZ: bellZ,
     swingAngle: 0,
     swingVel: 0,

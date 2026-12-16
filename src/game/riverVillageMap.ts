@@ -703,6 +703,27 @@ function addOpenVillageShed(
   roof.castShadow = true;
   g.add(roof);
 
+  // Solid sloped grass/thatch shed roof colliders (players run freely beneath at ground level)
+  const roofW = w + 1.0;
+  const roofHalfD = (d + 1.0) * 0.5;
+  const roofSteps = 4;
+  const roofBandW = roofW / roofSteps;
+  for (let s = 0; s < roofSteps; s++) {
+    const localX = -roofW * 0.5 + (s + 0.5) * roofBandW;
+    // rotation.z = 0.08 tilts +X slightly UP (+localX * sin(0.08))
+    const surfaceTopY = 2.95 + localX * Math.sin(0.08) + 0.1;
+    ctx.boxes.push({
+      minX: x + localX - (roofBandW * 0.5 + 0.04),
+      maxX: x + localX + (roofBandW * 0.5 + 0.04),
+      minZ: z - roofHalfD,
+      maxZ: z + roofHalfD,
+      minY: 2.55,
+      topY: surfaceTopY,
+      climbable: true,
+      blocksSight: true,
+    });
+  }
+
   // Burlap storage sacks inside shed for cover
   const sackMat = new THREE.MeshStandardMaterial({ color: 0xb69764, roughness: 0.95 });
   addSolidBox(ctx, x - 2.1, z - 1.3, 1.5, 0.96, 1.4, sackMat, true, 0);

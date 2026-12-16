@@ -1093,7 +1093,7 @@ export function deriveAutoExpression(
   }
   if (state === 'emote_laugh' || state === 'emote_tease') return 'laughing';
   if (state === 'emote_surprise' || state === 'emote_banana_slip') return 'surprise';
-  if (state === 'handshake' || state === 'ring_bell' || state === 'emote_selfie') return 'happy';
+  if (state === 'handshake' || state === 'ring_bell' || state === 'pump_water' || state === 'emote_selfie') return 'happy';
   if (state === 'jump') return 'excited';
   if (
     state === 'emote_dance' ||

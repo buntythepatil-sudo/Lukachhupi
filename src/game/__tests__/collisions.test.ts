@@ -1353,7 +1353,119 @@ describe('Gully Chhupan Chhupai 1995 — 3D Collision & Map Integrity', () => {
       resolveWorldCollisions(kundProbe, CHAR_RADIUS, l21.colliders);
       expect(Math.hypot(kundProbe.x, kundProbe.z - 3.0)).toBeGreaterThan(0.5);
     });
+
+    it('enforces physical touch contact positions for hand pumps, temple/school bells, and slappable NPCs', () => {
+      // 1. Hand pump handle & stand contact positions sit right outside the pump collider within arm reach of the lever grip
+      for (const levelId of [1, 2, 3, 7]) {
+        const world = buildLevelMap(levelId, textures);
+        for (const pump of world.handPumps ?? []) {
+          const distStandToCenter = Math.hypot(pump.standX - pump.worldX, pump.standZ - pump.worldZ);
+          const distStandToHandle = Math.hypot(pump.standX - pump.handleWorldX, pump.standZ - pump.handleWorldZ);
+          expect(distStandToCenter).toBeGreaterThanOrEqual(1.45);
+          expect(distStandToHandle).toBeLessThanOrEqual(0.45);
+          const probe = new THREE.Vector3(pump.standX, 0, pump.standZ);
+          resolveWorldCollisions(probe, CHAR_RADIUS, world.colliders);
+          expect(Math.hypot(probe.x - pump.standX, probe.z - pump.standZ)).toBeLessThan(0.15);
+        }
+      }
+
+      // 2. Temple Bell (Level 1) & School Bell (Level 2) sit within vertical overhead hand-touch reach from their floor
+      const village = buildLevelMap(1, textures);
+      expect((village.templeBells ?? []).length).toBeGreaterThanOrEqual(1);
+      const tBell = village.templeBells![0];
+      expect(tBell.worldY - 0.48).toBeGreaterThanOrEqual(1.1);
+      expect(tBell.worldY - 0.48).toBeLessThanOrEqual(2.35);
+
+      const school = buildLevelMap(2, textures);
+      expect((school.templeBells ?? []).length).toBeGreaterThanOrEqual(1);
+      const sBell = school.templeBells![0];
+      expect(sBell.worldY).toBeGreaterThanOrEqual(1.9);
+      expect(sBell.worldY).toBeLessThanOrEqual(2.4);
+
+      // 3. NPC slap at physical touch range (1.25m) triggers only when touching, never from 2.0m+ away
+      const npcs = new VillageNpcSystem(1, textures, village.colliders, village.minimapLayout, 'high');
+      const slappableList = (
+        npcs as unknown as {
+          slappableHumans: Array<{ id: string; rig: { root: THREE.Group } }>;
+        }
+      ).slappableHumans;
+      expect(slappableList.length).toBeGreaterThan(0);
+      const npc = slappableList[0];
+      const nx = npc.rig.root.position.x;
+      const ny = npc.rig.root.position.y;
+      const nz = npc.rig.root.position.z;
+
+      expect(npcs.findNearestSlappableHuman(nx + 2.0, nz, 1.25, ny, 1.25)).toBeNull();
+      expect(npcs.findNearestSlappableHuman(nx + 0.85, nz, 1.25, ny, 1.25)).not.toBeNull();
+      npcs.dispose();
+    });
+
+    it('keeps stacked wooden crates and Village Map grass/thatch roofs physically solid (never hollow) while leaving interiors unobstructed', () => {
+      // 1. Stacked crates (e.g. Level 2 School Yard at (-22.2, -23.2)): upper crate blocks entry from lower crate & supports standing on top
+      const schoolWorld = buildLevelMap(2, textures);
+      const crateX = -22.2;
+      const crateZ = -23.2;
+
+      // Standing on bottom crate tier (y = 0.90) trying to stand at top-crate center (crateX + 0.05, crateZ + 0.02)
+      const insideUpperCrate = new THREE.Vector3(crateX + 0.05, 0.9, crateZ + 0.02);
+      resolveWorldCollisions(insideUpperCrate, CHAR_RADIUS, schoolWorld.colliders);
+      expect(Math.hypot(insideUpperCrate.x - (crateX + 0.05), insideUpperCrate.z - (crateZ + 0.02))).toBeGreaterThan(0.5);
+
+      // Jumping onto upper crate top (y = 1.75 descending) supports cleanly at 1.73m
+      const onTopCrate = new THREE.Vector3(crateX + 0.05, 1.75, crateZ + 0.02);
+      const topSupportY = resolveWorldCollisions(onTopCrate, CHAR_RADIUS, schoolWorld.colliders);
+      expect(topSupportY).toBeCloseTo(1.73, 2);
+
+      // 2. Village Map (Level 1): Grass/thatch mud house roofs (house-ne, house-w, house-se, house-north) & Cattle Shed grass roof
+      const village = buildLevelMap(1, textures);
+
+      // Landing on top of North-East Thatch House (9.8, -10.5) grass roof ridge & mid-slope supports actor solidly above ~4.1m
+      const onNeRoof = new THREE.Vector3(9.8, 4.95, -10.5);
+      const neSupport = resolveWorldCollisions(onNeRoof, CHAR_RADIUS, village.colliders);
+      expect(neSupport).toBeGreaterThanOrEqual(4.5);
+
+      // Standing at eave height beside ridge and walking horizontally must be supported/blocked, never drop to 0 inside roof
+      const neSlopeProbe = new THREE.Vector3(9.8, 4.0, -10.5 - 1.4);
+      const neSlopeSupport = resolveWorldCollisions(neSlopeProbe, CHAR_RADIUS, village.colliders);
+      expect(neSlopeSupport).toBeGreaterThanOrEqual(3.8);
+
+      // Jumping up at West Gully Thatch House (-13.2, 2.2) roof edge does not clip through roof
+      const wRoofRidge = new THREE.Vector3(-13.2, 4.6, 2.2);
+      expect(resolveWorldCollisions(wRoofRidge, CHAR_RADIUS, village.colliders)).toBeGreaterThanOrEqual(4.2);
+
+      // Walking & jumping inside North-East Thatch House remains completely unobstructed at floor level
+      const neHouse = village.houseInteriors.find((h) => h.id === 'house-ne')!;
+      const walkInside = simulateWalk(
+        village.colliders,
+        new THREE.Vector3(neHouse.doorX, 0.14, neHouse.doorZ),
+        0,
+        -1,
+        4.5,
+        1.1,
+      );
+      expect(walkInside.pos.z).toBeLessThan(neHouse.maxZ);
+
+      // Cattle Shed (-33.5, 1.5) grass thatch roof is solid on top (> 2.7m) and walkable beneath at y = 0
+      const onShedRoof = new THREE.Vector3(-33.5, 3.1, 1.5);
+      const shedTop = resolveWorldCollisions(onShedRoof, CHAR_RADIUS, village.colliders);
+      expect(shedTop).toBeGreaterThanOrEqual(2.75);
+
+      const underShed = new THREE.Vector3(-33.5, 0, 2.2);
+      resolveWorldCollisions(underShed, CHAR_RADIUS, village.colliders);
+      expect(Math.hypot(underShed.x - -33.5, underShed.z - 2.2)).toBeLessThan(0.05);
+
+      // 3. River Village (Level 7) Fisherman Thatch Hut (-19.5, -10.5) & Open Thatch Shed roofs are also solid
+      const riverWorld = buildLevelMap(7, textures);
+      const onHutThatch = new THREE.Vector3(-19.5, 4.7, -10.5);
+      expect(resolveWorldCollisions(onHutThatch, CHAR_RADIUS, riverWorld.colliders)).toBeGreaterThanOrEqual(4.4);
+
+      const shedCheck = riverWorld.colliders.boxes.find(
+        (b) => b.climbable && b.minY !== undefined && b.minY >= 2.5 && b.minY <= 2.6,
+      );
+      expect(shedCheck).toBeDefined();
+    });
   });
 });
+
 
 

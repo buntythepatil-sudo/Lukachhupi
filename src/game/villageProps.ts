@@ -740,6 +740,27 @@ export function buildSchoolBuilding(
   group.add(mainRoof);
   roofMeshes.push(mainRoof);
 
+  // Solid sloped school roof colliders (high minY keeps classrooms unobstructed below)
+  const schoolRoofHalfW = (width + 1.2) * 0.5;
+  const schoolRoofD = depth + 2.9;
+  const schoolRoofSteps = 4;
+  const schoolRoofBandD = schoolRoofD / schoolRoofSteps;
+  for (let s = 0; s < schoolRoofSteps; s++) {
+    const localZFromCenter = -schoolRoofD * 0.5 + (s + 0.5) * schoolRoofBandD;
+    const localZ = 0.75 + localZFromCenter;
+    const surfaceTopY = plinthH + height + 0.24 - localZFromCenter * Math.sin(0.08) + 0.12;
+    boxes.push({
+      minX: x - schoolRoofHalfW,
+      maxX: x + schoolRoofHalfW,
+      minZ: z + localZ - (schoolRoofBandD * 0.5 + 0.04),
+      maxZ: z + localZ + (schoolRoofBandD * 0.5 + 0.04),
+      minY: plinthH + height + 0.05,
+      topY: surfaceTopY,
+      climbable: true,
+      blocksSight: true,
+    });
+  }
+
   // School bell / flagpole outside left corner
   const poleMat = new THREE.MeshStandardMaterial({
     color: 0xb8bcc0,
@@ -759,6 +780,8 @@ export function buildSchoolBuilding(
       maxX: x - wallThick * 0.5,
       minZ: z - halfD + wallThick,
       maxZ: z + halfD - wallThick,
+      minY: -0.2,
+      maxY: plinthH + height - 0.1,
       doorX: x - 3.15,
       doorZ: z + halfD + 1.25,
       insideX: x - 3.15,
@@ -772,6 +795,8 @@ export function buildSchoolBuilding(
       maxX: x + halfW - wallThick,
       minZ: z - halfD + wallThick,
       maxZ: z + halfD - wallThick,
+      minY: -0.2,
+      maxY: plinthH + height - 0.1,
       doorX: x + 3.15,
       doorZ: z + halfD + 1.25,
       insideX: x + 3.15,

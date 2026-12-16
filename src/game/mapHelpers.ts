@@ -293,6 +293,7 @@ export function buildEnterableRoom(
         minZ: z + lz - sd * 0.5,
         maxZ: z + lz + sd * 0.5,
         blocksSight: true,
+        topY: height + 0.06,
       });
     }
   };
@@ -401,6 +402,17 @@ export function buildEnterableRoom(
     pW.position.x = -halfW - 0.1;
     room.add(pN, pS, pE, pW);
     roofMeshes.push(pN, pS, pE, pW);
+
+    ctx.boxes.push({
+      minX: x - halfW - 0.24,
+      maxX: x + halfW + 0.24,
+      minZ: z - halfD - 0.24,
+      maxZ: z + halfD + 0.24,
+      blocksSight: true,
+      minY: height + 0.18,
+      topY: height + 0.24,
+      climbable: true,
+    });
   } else if (roofStyle === 'tin') {
     const tinMat = new THREE.MeshStandardMaterial({
       color: roofColor,
@@ -418,6 +430,32 @@ export function buildEnterableRoom(
     roof.castShadow = true;
     room.add(roof);
     roofMeshes.push(roof);
+
+    const tinHalfW = halfW + 0.45;
+    const tinHalfD = halfD + 0.45;
+    const tinDrop = Math.sin(0.08) * tinHalfW;
+    ctx.boxes.push(
+      {
+        minX: x - tinHalfW,
+        maxX: x,
+        minZ: z - tinHalfD,
+        maxZ: z + tinHalfD,
+        blocksSight: true,
+        minY: height + 0.18,
+        topY: height + 0.35 + tinDrop * 0.5,
+        climbable: true,
+      },
+      {
+        minX: x,
+        maxX: x + tinHalfW,
+        minZ: z - tinHalfD,
+        maxZ: z + tinHalfD,
+        blocksSight: true,
+        minY: height + 0.18,
+        topY: height + 0.35 - tinDrop * 0.5,
+        climbable: true,
+      },
+    );
   } else if (roofStyle === 'thatch') {
     const thatchMat = new THREE.MeshStandardMaterial({
       map: textures.thatchRoof,
@@ -436,6 +474,27 @@ export function buildEnterableRoom(
     cone.castShadow = true;
     room.add(cone);
     roofMeshes.push(cone);
+
+    // Solid stepped grass/thatch pyramid roof colliders (walkable on top, never hollow inside)
+    const tiers = 7;
+    const maxPeak = height + 1.8;
+    const baseEdgeW = halfW * 1.07;
+    const baseEdgeD = halfD * 1.07;
+    for (let tIdx = 0; tIdx < tiers; tIdx++) {
+      const fracTop = (tIdx + 1) / tiers;
+      const fracOuter = tIdx / tiers;
+      const spanRatio = Math.max(0.14, 1 - fracOuter * 0.88);
+      ctx.boxes.push({
+        minX: x - baseEdgeW * spanRatio,
+        maxX: x + baseEdgeW * spanRatio,
+        minZ: z - baseEdgeD * spanRatio,
+        maxZ: z + baseEdgeD * spanRatio,
+        blocksSight: true,
+        minY: height + 0.18,
+        topY: height + 0.22 + fracTop * (maxPeak - (height + 0.22)),
+        climbable: true,
+      });
+    }
   } else if (roofStyle === 'dome') {
     const roofMat = new THREE.MeshStandardMaterial({
       color: roofColor,
@@ -452,14 +511,40 @@ export function buildEnterableRoom(
     room.add(slab);
     roofMeshes.push(slab);
 
+    const domeR = Math.min(width, depth) * 0.34;
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.min(width, depth) * 0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.SphereGeometry(domeR, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
       roofMat,
     );
     dome.position.set(0, height + 0.22, 0);
     dome.castShadow = true;
     room.add(dome);
     roofMeshes.push(dome);
+
+    ctx.boxes.push({
+      minX: x - halfW - 0.2,
+      maxX: x + halfW + 0.2,
+      minZ: z - halfD - 0.2,
+      maxZ: z + halfD + 0.2,
+      blocksSight: true,
+      minY: height + 0.18,
+      topY: height + 0.24,
+      climbable: true,
+    });
+    for (let tIdx = 0; tIdx < 4; tIdx++) {
+      const rFrac = 1 - tIdx * 0.22;
+      const hFrac = Math.sin(((tIdx + 1) / 4) * (Math.PI * 0.45));
+      ctx.boxes.push({
+        minX: x - domeR * rFrac,
+        maxX: x + domeR * rFrac,
+        minZ: z - domeR * rFrac,
+        maxZ: z + domeR * rFrac,
+        blocksSight: true,
+        minY: height + 0.18,
+        topY: height + 0.24 + domeR * hFrac,
+        climbable: true,
+      });
+    }
   } else {
     // Pitched clay-tile roof
     const tileMat = new THREE.MeshStandardMaterial({
@@ -479,6 +564,26 @@ export function buildEnterableRoom(
     roof.castShadow = true;
     room.add(roof);
     roofMeshes.push(roof);
+
+    const tiers = 6;
+    const maxPeak = height + 1.52;
+    const baseEdgeW = halfW * 1.05;
+    const baseEdgeD = halfD * 1.05;
+    for (let tIdx = 0; tIdx < tiers; tIdx++) {
+      const fracTop = (tIdx + 1) / tiers;
+      const fracOuter = tIdx / tiers;
+      const spanRatio = Math.max(0.16, 1 - fracOuter * 0.86);
+      ctx.boxes.push({
+        minX: x - baseEdgeW * spanRatio,
+        maxX: x + baseEdgeW * spanRatio,
+        minZ: z - baseEdgeD * spanRatio,
+        maxZ: z + baseEdgeD * spanRatio,
+        blocksSight: true,
+        minY: height + 0.18,
+        topY: height + 0.22 + fracTop * (maxPeak - (height + 0.22)),
+        climbable: true,
+      });
+    }
   }
 
   if (addInteriorProps) {
@@ -513,6 +618,8 @@ export function buildEnterableRoom(
     maxX: x + halfW - 0.15,
     minZ: z - halfD + 0.15,
     maxZ: z + halfD - 0.15,
+    minY: -0.2,
+    maxY: height - 0.1,
     doorX,
     doorZ,
     insideX,
@@ -745,15 +852,28 @@ export function addCrateStack(
   g.add(sack);
 
   ctx.group.add(g);
-  ctx.boxes.push({
-    minX: x - 1.05,
-    maxX: x + 1.0,
-    minZ: z - 0.6,
-    maxZ: z + 0.95,
-    blocksSight: true,
-    topY: 0.92,
-    climbable: true,
-  });
+  // Bottom crate tier + burlap sack (climbable 0.90m high) and upper crate tier (solid 0.90m -> 1.73m)
+  ctx.boxes.push(
+    {
+      minX: x - 1.05,
+      maxX: x + 1.0,
+      minZ: z - 0.6,
+      maxZ: z + 0.95,
+      blocksSight: true,
+      topY: 0.9,
+      climbable: true,
+    },
+    {
+      minX: x - 0.36,
+      maxX: x + 0.46,
+      minZ: z - 0.39,
+      maxZ: z + 0.43,
+      blocksSight: true,
+      minY: 0.85,
+      topY: 1.73,
+      climbable: false,
+    },
+  );
   ctx.hidingSpots.push({ x, z: z - 1.35, label, kind: 'gully' });
 }
 
