@@ -177,6 +177,12 @@ export interface NpcAssetPool {
   mouthDarkMat: THREE.MeshBasicMaterial;
   phoneMat: THREE.MeshStandardMaterial;
   flashMat: THREE.MeshBasicMaterial;
+  schoolNavyMat: THREE.MeshStandardMaterial;
+  schoolTieMat: THREE.MeshStandardMaterial;
+  zariGoldMat: THREE.MeshStandardMaterial;
+  ribbonRedMat: THREE.MeshStandardMaterial;
+  sockWhiteMat: THREE.MeshStandardMaterial;
+  blackShoeMat: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -527,6 +533,29 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     }),
   );
 
+  const schoolNavyMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1b2848, roughness: 0.78 }),
+  );
+  const schoolTieMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x9e1b2c, roughness: 0.62 }),
+  );
+  const zariGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe7b642,
+      roughness: 0.36,
+      metalness: 0.48,
+    }),
+  );
+  const ribbonRedMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xc82333, roughness: 0.52 }),
+  );
+  const sockWhiteMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xf7f4ec, roughness: 0.82 }),
+  );
+  const blackShoeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.34 }),
+  );
+
   const fabricWeaveTex = createFabricWeaveTexture();
   createdTextures.push(fabricWeaveTex);
 
@@ -579,6 +608,12 @@ export function createNpcAssetPool(textures: VillageTextureSet): NpcAssetPool {
     mouthDarkMat,
     phoneMat,
     flashMat,
+    schoolNavyMat,
+    schoolTieMat,
+    zariGoldMat,
+    ribbonRedMat,
+    sockWhiteMat,
+    blackShoeMat,
     dispose() {
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
@@ -779,6 +814,14 @@ export function createVillagerNpc(
   const skinMat = pool.skinMats[skinIdx];
   const faceMat = getPooledFaceMaterial(pool, archetype, skinIdx, seed);
 
+  const childVariant = seed % 3;
+  const isChildSchoolBoy = archetype === 'child_boy' && childVariant === 0;
+  const isChildKurtaBoy = archetype === 'child_boy' && childVariant === 1;
+  const isChildSchoolGirl = archetype === 'child_girl' && childVariant === 1;
+  const isChildSalwarGirl = archetype === 'child_girl' && childVariant === 2;
+  const isChildFrockGirl = archetype === 'child_girl' && childVariant === 0;
+  const isStudentFemale = archetype === 'student' && seed % 2 === 1;
+
   // Outfit materials
   let topColor = KURTA_PALETTE[seed % KURTA_PALETTE.length];
   let bottomColor = 0xf0e7d6;
@@ -813,17 +856,16 @@ export function createVillagerNpc(
     topColor = seed % 2 === 0 ? 0x475569 : 0x5c4a3e; // Smart blazer
     bottomColor = 0x2c3440;
     accentColor = 0xe2e8f0;
-  } else if (archetype === 'student' || archetype === 'tourist' || archetype === 'shopper') {
-    const modernTops = [0x2563eb, 0xdc2626, 0x059669, 0xd97706, 0x7c3aed, 0x0891b2, 0xe11d48];
-    const modernBottoms = [0x1e3a5f, 0x334155, 0x44403c, 0x292524];
-    topColor = modernTops[seed % modernTops.length];
-    bottomColor = modernBottoms[seed % modernBottoms.length];
-    accentColor = 0xf8fafc;
-  } else if (archetype === 'beachgoer') {
-    const resortTops = [0x06b6d4, 0xf97316, 0xfacc15, 0xec4899, 0x10b981];
-    topColor = resortTops[seed % resortTops.length];
-    bottomColor = 0x1e40af;
-    accentColor = 0xffffff;
+  } else if (archetype === 'student') {
+    topColor = seed % 2 === 0 ? 0xf4f1e6 : 0xcce2f5; // Crisp Indian school shirt
+    bottomColor = 0x1b2848; // Indian school navy shorts/pinafore
+    accentColor = 0x9e1b2c; // Maroon school tie & ribbon
+  } else if (archetype === 'tourist' || archetype === 'shopper' || archetype === 'beachgoer') {
+    // Festive & everyday Indian kids/youth kurtas & pattu colors
+    const desiTops = [0xd45234, 0x2f8c86, 0xc7365e, 0xe6a832, 0x3f915c, 0x3869a6, 0xd96284];
+    topColor = desiTops[seed % desiTops.length];
+    bottomColor = seed % 2 === 0 ? 0xf3ead7 : 0x1b2848;
+    accentColor = 0xe7b642;
   } else if (archetype === 'cricketer_blue') {
     topColor = 0x1b56b8; // Royal international blue ODI jersey
     bottomColor = 0x154393; // Matching athletic track pants
@@ -836,9 +878,22 @@ export function createVillagerNpc(
     topColor = 0xf8fafc; // Crisp white international match umpire shirt
     bottomColor = 0x1e242e; // Tailored black umpire trousers
     accentColor = 0x1e293b; // Dark blazer collar/tie accent
-  } else if (isChild) {
+  } else if (isChildSchoolBoy || isChildSchoolGirl) {
+    topColor = seed % 2 === 0 ? 0xf4f1e6 : 0xcce2f5;
+    bottomColor = 0x1b2848;
+    accentColor = 0x9e1b2c;
+  } else if (isChildKurtaBoy || isChildSalwarGirl) {
     topColor = CHILD_TOP_PALETTE[seed % CHILD_TOP_PALETTE.length];
-    bottomColor = archetype === 'child_girl' ? topColor : 0x2e3f58;
+    bottomColor = 0xf3ead7;
+    accentColor = 0xe7b642;
+  } else if (isChildFrockGirl) {
+    topColor = CHILD_TOP_PALETTE[seed % CHILD_TOP_PALETTE.length];
+    bottomColor = topColor;
+    accentColor = 0xe7b642;
+  } else if (isChild) {
+    // Madras check half-shirt & khaki half-pants
+    topColor = CHILD_TOP_PALETTE[seed % CHILD_TOP_PALETTE.length];
+    bottomColor = 0x6b563c;
     accentColor = 0xe8ba48;
   } else if (isElder) {
     topColor = 0xf4eee0;
@@ -875,13 +930,18 @@ export function createVillagerNpc(
   bodyRoot.position.y = 0.66;
   root.add(bodyRoot);
 
+  const hasSchoolSocks =
+    isChildSchoolBoy || isChildSchoolGirl || archetype === 'student';
+  const hasFullPyjamaLegs = isChildKurtaBoy || isChildSalwarGirl;
+
   // Legs
   const makeLeg = (xOffset: number): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
     hip.position.set(xOffset, 0, 0);
 
-    const thighMat =
-      archetype === 'child_girl' ? skinMat : bottomMat;
+    const hasBareThigh =
+      isChildFrockGirl || isChildSchoolGirl || isStudentFemale;
+    const thighMat = hasBareThigh ? skinMat : bottomMat;
     const thigh = new THREE.Mesh(pool.thighGeo, thighMat);
     thigh.position.y = -0.16;
     hip.add(thigh);
@@ -890,15 +950,33 @@ export function createVillagerNpc(
     knee.position.set(0, -0.32, 0);
     hip.add(knee);
 
-    const shinMat = isChild ? skinMat : bottomMat;
+    const shinMat =
+      hasFullPyjamaLegs || (!isChild && archetype !== 'student')
+        ? bottomMat
+        : hasSchoolSocks
+          ? pool.sockWhiteMat
+          : skinMat;
     const shin = new THREE.Mesh(pool.shinGeo, shinMat);
     shin.position.y = -0.15;
     knee.add(shin);
 
+    // Top bare-knee cap above knee-high socks for school kids
+    if (hasSchoolSocks && (isChild || isStudentFemale)) {
+      const kneeSkin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.061, 0.095, 7),
+        skinMat,
+      );
+      pool.geometries.push(kneeSkin.geometry);
+      kneeSkin.position.y = -0.045;
+      knee.add(kneeSkin);
+    }
+
     const footMat =
-      archetype === 'cricketer_blue' || archetype === 'cricketer_gold'
-        ? accentMat
-        : pool.sandalMat;
+      hasSchoolSocks
+        ? pool.blackShoeMat
+        : archetype === 'cricketer_blue' || archetype === 'cricketer_gold'
+          ? accentMat
+          : pool.sandalMat;
     const foot = new THREE.Mesh(pool.footGeo, footMat);
     foot.position.set(0, -0.31, 0.04);
     knee.add(foot);
@@ -1017,13 +1095,70 @@ export function createVillagerNpc(
       ep.position.set(sx, 0.57, 0);
       torso.add(ep);
     }
-  } else if (archetype === 'student' || archetype === 'tourist') {
-    // Modern backpack on back
-    const packGeo = new THREE.BoxGeometry(0.32, 0.38, 0.14);
-    pool.geometries.push(packGeo);
-    const pack = new THREE.Mesh(packGeo, bottomMat);
-    pack.position.set(0, 0.34, -0.18);
-    torso.add(pack);
+  } else if (archetype === 'student' || isChildSchoolBoy || isChildSchoolGirl) {
+    // Authentic Indian Schoolboy / Schoolgirl Uniform: crisp shirt, maroon school tie, navy skirt/belt & school bag!
+    const tieGeo = new THREE.BoxGeometry(0.055, 0.3, 0.025);
+    pool.geometries.push(tieGeo);
+    const tie = new THREE.Mesh(tieGeo, pool.schoolTieMat);
+    tie.position.set(0, 0.38, 0.13);
+    torso.add(tie);
+
+    const beltGeo = new THREE.BoxGeometry(0.42, 0.055, 0.25);
+    pool.geometries.push(beltGeo);
+    const belt = new THREE.Mesh(beltGeo, pool.schoolNavyMat);
+    belt.position.y = 0.095;
+    torso.add(belt);
+
+    if (isChildSchoolGirl || isStudentFemale) {
+      const pinaforeGeo = new THREE.CylinderGeometry(0.19, 0.32, 0.36, 10);
+      pool.geometries.push(pinaforeGeo);
+      const pinafore = new THREE.Mesh(pinaforeGeo, pool.schoolNavyMat);
+      pinafore.scale.set(1.0, 1.0, 0.78);
+      pinafore.position.y = -0.06;
+      torso.add(pinafore);
+    }
+
+    if (archetype === 'student' || seed % 2 === 0) {
+      const packGeo = new THREE.BoxGeometry(0.3, 0.34, 0.13);
+      pool.geometries.push(packGeo);
+      const pack = new THREE.Mesh(packGeo, pool.schoolNavyMat);
+      pack.position.set(0, 0.32, -0.18);
+      torso.add(pack);
+    }
+  } else if (
+    isChildKurtaBoy ||
+    isChildSalwarGirl ||
+    archetype === 'tourist' ||
+    archetype === 'shopper' ||
+    archetype === 'beachgoer'
+  ) {
+    // Vibrant Indian child/youth Kurta-Pyjama / Salwar Kameez with golden zari border & chest placket
+    const kurtaHem = new THREE.Mesh(pool.kurtaHemGeo, topMat);
+    kurtaHem.scale.set(1.0, 1.0, 0.68);
+    kurtaHem.position.y = -0.04;
+    torso.add(kurtaHem);
+
+    const zariHemGeo = new THREE.CylinderGeometry(0.245, 0.262, 0.06, 10);
+    pool.geometries.push(zariHemGeo);
+    const zariHem = new THREE.Mesh(zariHemGeo, pool.zariGoldMat);
+    zariHem.scale.set(1.0, 1.0, 0.68);
+    zariHem.position.y = -0.21;
+    torso.add(zariHem);
+
+    const placketGeo = new THREE.BoxGeometry(0.055, 0.26, 0.025);
+    pool.geometries.push(placketGeo);
+    const placket = new THREE.Mesh(placketGeo, pool.zariGoldMat);
+    placket.position.set(0, 0.41, 0.125);
+    torso.add(placket);
+
+    if (isChildSalwarGirl || seed % 2 === 1) {
+      const dupattaGeo = new THREE.BoxGeometry(0.095, 0.54, 0.27);
+      pool.geometries.push(dupattaGeo);
+      const dupatta = new THREE.Mesh(dupattaGeo, accentMat);
+      dupatta.position.set(-0.03, 0.33, 0.01);
+      dupatta.rotation.z = -0.54;
+      torso.add(dupatta);
+    }
   } else if (archetype === 'cricketer_blue' || archetype === 'cricketer_gold') {
     // International jersey chest V-stripe & collar accent
     const stripeGeo = new THREE.BoxGeometry(0.41, 0.09, 0.25);
@@ -1031,13 +1166,35 @@ export function createVillagerNpc(
     const chestStripe = new THREE.Mesh(stripeGeo, accentMat);
     chestStripe.position.set(0, 0.42, 0.01);
     torso.add(chestStripe);
-  } else if (archetype === 'child_girl') {
-    const frockGeo = new THREE.CylinderGeometry(0.19, 0.34, 0.42, 10);
+  } else if (isChildFrockGirl) {
+    // Traditional Indian Pattu Pavadai / Ghagra Frock with wide golden Zari border & kamarbandh sash
+    const frockGeo = new THREE.CylinderGeometry(0.19, 0.35, 0.44, 12);
     pool.geometries.push(frockGeo);
     const frock = new THREE.Mesh(frockGeo, topMat);
-    frock.scale.set(1.0, 1.0, 0.8);
-    frock.position.y = -0.08;
+    frock.scale.set(1.0, 1.0, 0.82);
+    frock.position.y = -0.09;
     torso.add(frock);
+
+    const zariHemGeo = new THREE.CylinderGeometry(0.325, 0.355, 0.085, 12);
+    pool.geometries.push(zariHemGeo);
+    const zariHem = new THREE.Mesh(zariHemGeo, pool.zariGoldMat);
+    zariHem.scale.set(1.0, 1.0, 0.82);
+    zariHem.position.y = -0.28;
+    torso.add(zariHem);
+
+    const waistGeo = new THREE.CylinderGeometry(0.202, 0.208, 0.065, 10);
+    pool.geometries.push(waistGeo);
+    const waist = new THREE.Mesh(waistGeo, pool.zariGoldMat);
+    waist.scale.set(1.0, 1.0, 0.72);
+    waist.position.y = 0.11;
+    torso.add(waist);
+  } else if (archetype === 'child_boy') {
+    // Madras-check Indian boy's bush shirt placket + belt
+    const placketGeo = new THREE.BoxGeometry(0.045, 0.38, 0.02);
+    pool.geometries.push(placketGeo);
+    const placket = new THREE.Mesh(placketGeo, accentMat);
+    placket.position.set(0, 0.34, 0.125);
+    torso.add(placket);
   }
 
   // Arms
@@ -1053,7 +1210,11 @@ export function createVillagerNpc(
     elbow.position.set(0, -0.22, 0);
     shoulder.add(elbow);
 
-    const longSleeve = isElder || archetype === 'man';
+    const longSleeve =
+      isElder ||
+      archetype === 'man' ||
+      isChildKurtaBoy ||
+      isChildSalwarGirl;
     const fore = new THREE.Mesh(pool.forearmGeo, longSleeve ? topMat : skinMat);
     fore.position.y = -0.12;
     elbow.add(fore);
@@ -1224,12 +1385,19 @@ export function createVillagerNpc(
     cap.rotation.x = -0.18;
     head.add(cap);
 
-    if (isWoman || archetype === 'child_girl' || archetype === 'bride') {
+    if (isWoman || archetype === 'child_girl' || isStudentFemale || archetype === 'bride') {
       const bun = new THREE.Mesh(pool.bunGeo, hairMat);
       bun.position.set(0, 0.21, -0.17);
       head.add(bun);
 
-      if (isWoman || archetype === 'bride') {
+      if (archetype === 'child_girl' || isStudentFemale) {
+        // Classic bright crimson Indian schoolgirl / child hair ribbon around bun
+        const ribbonGeo = new THREE.TorusGeometry(0.072, 0.017, 5, 10);
+        pool.geometries.push(ribbonGeo);
+        const ribbon = new THREE.Mesh(ribbonGeo, pool.ribbonRedMat);
+        ribbon.position.set(0, 0.21, -0.145);
+        head.add(ribbon);
+      } else if (isWoman || archetype === 'bride') {
         const gajraGeo = new THREE.TorusGeometry(0.072, 0.016, 5, 10);
         pool.geometries.push(gajraGeo);
         const gajraMat = new THREE.MeshStandardMaterial({

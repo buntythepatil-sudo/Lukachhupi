@@ -1667,7 +1667,11 @@ export default function App() {
       ...prev,
       outfitStyle,
       outfitColor:
-        outfitStyle === 'school_uniform' ? 0xf2ede0 : prev.outfitColor,
+        outfitStyle === 'school_uniform' &&
+        prev.outfitColor !== 0xf4f1e6 &&
+        prev.outfitColor !== 0xcce2f5
+          ? 0xf4f1e6
+          : prev.outfitColor,
     }));
   };
 
@@ -1675,10 +1679,6 @@ export default function App() {
     setCustomization((prev) => ({
       ...prev,
       outfitColor,
-      outfitStyle:
-        prev.outfitStyle === 'school_uniform' && outfitColor !== 0xf2ede0
-          ? 'shirt_shorts'
-          : prev.outfitStyle,
     }));
   };
 
@@ -5419,15 +5419,10 @@ export default function App() {
                                 : 'bg-[#150e0a]/80 border-amber-100/12 text-amber-100/80 hover:border-amber-200/35'
                             }`}
                           >
-                            <span
-                              className="relative flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full border border-amber-100/30 mb-0.5"
-                              style={{ backgroundColor: preset.skinHex }}
-                            >
-                              <span
-                                className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black/30 translate-y-1.5 sm:translate-y-2"
-                                style={{ backgroundColor: preset.outfitColorHex }}
-                              />
-                            </span>
+                            <ProfileAvatar
+                              avatarId={preset.id}
+                              sizeClass="w-6 h-6 sm:w-7 sm:h-7 mb-0.5"
+                            />
                             <span className="text-[9.5px] sm:text-[11px] font-semibold leading-tight truncate w-full">
                               {preset.defaultName}
                             </span>
@@ -5440,10 +5435,10 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 3. Traditional 1990s Outfit Style */}
+                  {/* 3. Authentic Indian Kids Outfit Style */}
                   <div className="mt-2.5 sm:mt-3">
                     <div className="text-[11px] sm:text-xs font-semibold text-amber-200/90 mb-1">
-                      1990s Outfit
+                      Indian Kids Outfit
                     </div>
                     <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
                       {OUTFIT_STYLE_OPTIONS.map((opt) => {
@@ -5470,8 +5465,16 @@ export default function App() {
                                 <span className="sm:hidden">Shirt</span>
                                 <span className="hidden sm:inline">{opt.label}</span>
                               </>
+                            ) : opt.id === 'kurta_pyjama' ? (
+                              <>
+                                <span className="sm:hidden">Kurta</span>
+                                <span className="hidden sm:inline">{opt.label}</span>
+                              </>
                             ) : (
-                              opt.label
+                              <>
+                                <span className="sm:hidden">Frock</span>
+                                <span className="hidden sm:inline">{opt.label}</span>
+                              </>
                             )}
                           </button>
                         );

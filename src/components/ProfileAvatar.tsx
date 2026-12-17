@@ -153,6 +153,14 @@ export function ProfileAvatar({
   const hasGamcha = preset.accessory === 'gamcha';
   const hasTwinBraids = preset.hairStyle === 'twin_braids';
   const hasHighBun = preset.hairStyle === 'high_bun';
+  const hasBobBand = preset.hairStyle === 'bob_band';
+  const isGirl =
+    hasTwinBraids ||
+    hasHighBun ||
+    hasBobBand ||
+    preset.hairStyle === 'long_braid';
+  const ribbonFill =
+    preset.outfitStyle === 'school_uniform' ? '#c82333' : '#e6a832';
 
   return (
     <span
@@ -162,13 +170,18 @@ export function ProfileAvatar({
       <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">
         <circle cx="20" cy="20" r="19" fill={option.bgHex} />
         {/* High bun or twin braids behind head */}
-        {hasHighBun && <circle cx="20" cy="6.5" r="4.5" fill="#181210" />}
+        {hasHighBun && (
+          <>
+            <circle cx="20" cy="6.5" r="4.5" fill="#181210" />
+            <circle cx="20" cy="9.2" r="1.4" fill={ribbonFill} />
+          </>
+        )}
         {hasTwinBraids && (
           <>
             <rect x="8.5" y="16" width="3.5" height="12" rx="1.6" fill="#181210" />
             <rect x="28" y="16" width="3.5" height="12" rx="1.6" fill="#181210" />
-            <circle cx="10.2" cy="27.5" r="1.4" fill="#e6a832" />
-            <circle cx="29.8" cy="27.5" r="1.4" fill="#e6a832" />
+            <circle cx="10.2" cy="27.5" r="1.5" fill={ribbonFill} />
+            <circle cx="29.8" cy="27.5" r="1.5" fill={ribbonFill} />
           </>
         )}
         {/* Shoulders / outfit */}
@@ -176,6 +189,60 @@ export function ProfileAvatar({
           d="M8 38 C9 30 14 27 20 27 C26 27 31 30 32 38 Z"
           fill={preset.outfitColorHex}
         />
+        {preset.outfitStyle === 'school_uniform' && (
+          <>
+            {/* Indian school tie & pinafore straps */}
+            <path d="M18.6 28.5 L21.4 28.5 L21.8 38 L18.2 38 Z" fill="#9e1b2c" />
+            {isGirl && (
+              <>
+                <rect x="13.4" y="29" width="2.5" height="9" fill="#1b294b" />
+                <rect x="24.1" y="29" width="2.5" height="9" fill="#1b294b" />
+              </>
+            )}
+          </>
+        )}
+        {preset.outfitStyle === 'kurta_pyjama' && (
+          <>
+            {/* Mandarin collar & golden kurta button placket */}
+            <rect x="18.7" y="27.5" width="2.6" height="8.5" rx="0.6" fill="#e6b543" />
+            <circle cx="20" cy="30" r="0.65" fill="#7a4c10" />
+            <circle cx="20" cy="32.8" r="0.65" fill="#7a4c10" />
+            {isGirl && (
+              <path
+                d="M11.5 29 L26.5 38"
+                stroke="#f5cb5c"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                opacity="0.85"
+              />
+            )}
+          </>
+        )}
+        {preset.outfitStyle === 'frock' && (
+          <>
+            {/* Golden zari neckline & silk odhni trim */}
+            <path
+              d="M15.2 27.6 Q20 31.2 24.8 27.6"
+              stroke="#e6b543"
+              strokeWidth="1.6"
+              fill="none"
+            />
+            <path
+              d="M11.5 29.2 L25 38"
+              stroke="#e6b543"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              opacity="0.8"
+            />
+          </>
+        )}
+        {preset.outfitStyle === 'shirt_shorts' && (
+          <>
+            {/* Checkered shirt collar & center button placket */}
+            <line x1="20" y1="28.5" x2="20" y2="38" stroke="#1e293b" strokeWidth="1.4" opacity="0.55" />
+            <line x1="11" y1="33.5" x2="29" y2="33.5" stroke="#ffffff" strokeWidth="0.7" opacity="0.3" />
+          </>
+        )}
         {hasGamcha && (
           <path
             d="M12 28 L16 38 M28 28 L24 38"
@@ -193,9 +260,17 @@ export function ProfileAvatar({
           d="M11.6 17 C11.6 10.6 15.2 8.2 20 8.2 C24.8 8.2 28.4 10.6 28.4 17 C26.6 13.4 23.6 12.2 20 12.2 C16.4 12.2 13.4 13.4 11.6 17 Z"
           fill="#181210"
         />
+        {hasBobBand && (
+          <path
+            d="M12.4 14.5 Q20 10.2 27.6 14.5"
+            stroke="#c82333"
+            strokeWidth="1.5"
+            fill="none"
+          />
+        )}
         {hasCap && (
           <>
-            <path d="M11.5 13.5 C12.5 8.5 27.5 8.5 28.5 13.5 Z" fill="#c94b2d" />
+            <path d="M11.5 13.5 C12.5 8.5 27.5 8.5 28.5 13.5 Z" fill="#224b7a" />
             <rect x="12" y="12.2" width="16" height="2.2" rx="1" fill="#e8b84b" />
           </>
         )}

@@ -81,9 +81,106 @@ export interface CharacterBuildConfig {
 // Shared across all player rigs for silky Android GPU performance
 // ============================================================================
 const fabricTexCache = new Map<string, THREE.CanvasTexture>();
+const zariBorderTexCache = new Map<string, THREE.CanvasTexture>();
 let cachedSkinBumpTex: THREE.CanvasTexture | null = null;
 let cachedHairStrandTex: THREE.CanvasTexture | null = null;
 let cachedSchoolCrestTex: THREE.CanvasTexture | null = null;
+let cachedSchoolTieTex: THREE.CanvasTexture | null = null;
+
+function getSchoolTieTexture(): THREE.CanvasTexture {
+  if (cachedSchoolTieTex) return cachedSchoolTieTex;
+  const W = 128;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Classic Indian school uniform maroon & navy diagonal-striped tie with crisp gold pinhole lines
+  ctx.fillStyle = '#182447';
+  ctx.fillRect(0, 0, W, H);
+
+  for (let y = -W; y < H + W; y += 36) {
+    ctx.fillStyle = '#a81c2c';
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y + W * 0.72);
+    ctx.lineTo(W, y + W * 0.72 + 16);
+    ctx.lineTo(0, y + 16);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#f2c14e';
+    ctx.beginPath();
+    ctx.moveTo(0, y + 17);
+    ctx.lineTo(W, y + W * 0.72 + 17);
+    ctx.lineTo(W, y + W * 0.72 + 21);
+    ctx.lineTo(0, y + 21);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedSchoolTieTex = tex;
+  return tex;
+}
+
+function getZariBorderTexture(baseHex: number): THREE.CanvasTexture {
+  const key = baseHex.toString(16);
+  const hit = zariBorderTexCache.get(key);
+  if (hit) return hit;
+
+  const W = 256;
+  const H = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const base = new THREE.Color(baseHex);
+  ctx.fillStyle = `#${base.getHexString()}`;
+  ctx.fillRect(0, 0, W, H);
+
+  // Upper & lower shimmering zari bands
+  ctx.fillStyle = '#e7b944';
+  ctx.fillRect(0, 3, W, 7);
+  ctx.fillRect(0, H - 10, W, 7);
+
+  ctx.fillStyle = '#fff0b3';
+  ctx.fillRect(0, 12, W, 2);
+  ctx.fillRect(0, H - 14, W, 2);
+
+  // Traditional Indian temple triangle & diamond gota-patti motif repeat
+  for (let x = 0; x < W; x += 24) {
+    ctx.fillStyle = '#f5cb5c';
+    ctx.beginPath();
+    ctx.moveTo(x + 12, 17);
+    ctx.lineTo(x + 21, H - 17);
+    ctx.lineTo(x + 3, H - 17);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#b91c3a';
+    ctx.beginPath();
+    ctx.arc(x + 12, H * 0.54, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  zariBorderTexCache.set(key, tex);
+  return tex;
+}
 
 function getSchoolCrestTexture(): THREE.CanvasTexture {
   if (cachedSchoolCrestTex) return cachedSchoolCrestTex;
@@ -206,14 +303,14 @@ function getFabricTexture(
   const ctx = canvas.getContext('2d')!;
 
   const base = new THREE.Color(baseHex);
-  const light = base.clone().lerp(new THREE.Color(0xffffff), 0.18);
-  const dark = base.clone().lerp(new THREE.Color(0x1a1410), 0.22);
-  const accent = base.clone().offsetHSL(0.08, 0.14, 0.22);
+  const light = base.clone().lerp(new THREE.Color(0xffffff), 0.24);
+  const dark = base.clone().lerp(new THREE.Color(0x1a1410), 0.26);
+  const accent = base.clone().offsetHSL(0.08, 0.16, 0.24);
 
   ctx.fillStyle = `#${base.getHexString()}`;
   ctx.fillRect(0, 0, W, H);
 
-  // Fine woven cotton warp & weft threads (authentic 1990s handloom/mill cloth)
+  // Fine woven cotton warp & weft threads (authentic Indian handloom/mill cloth)
   for (let y = 0; y < H; y += 4) {
     ctx.fillStyle =
       y % 8 === 0
@@ -230,23 +327,29 @@ function getFabricTexture(
   }
 
   if (kind === 'cotton_weave') {
-    // Classic 1990s Indian village checkered cotton shirt pattern
+    // Classic Indian Madras-check cotton bush-shirt plaid
     ctx.fillStyle = `#${dark.getHexString()}`;
-    ctx.globalAlpha = 0.16;
+    ctx.globalAlpha = 0.22;
     for (let i = 0; i < W; i += 32) {
-      ctx.fillRect(i, 0, 4, H);
-      ctx.fillRect(0, i, W, 4);
+      ctx.fillRect(i, 0, 5, H);
+      ctx.fillRect(0, i, W, 5);
     }
     ctx.fillStyle = `#${light.getHexString()}`;
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = 0.2;
     for (let i = 16; i < W; i += 32) {
-      ctx.fillRect(i, 0, 2, H);
-      ctx.fillRect(0, i, W, 2);
+      ctx.fillRect(i, 0, 3, H);
+      ctx.fillRect(0, i, W, 3);
+    }
+    ctx.fillStyle = '#f8e3a8';
+    ctx.globalAlpha = 0.18;
+    for (let i = 8; i < W; i += 32) {
+      ctx.fillRect(i, 0, 1.5, H);
+      ctx.fillRect(0, i, W, 1.5);
     }
     ctx.globalAlpha = 1;
   } else if (kind === 'kurta_khadi') {
-    // Organic hand-spun khadi slub texture & delicate woven vertical stripes
-    ctx.globalAlpha = 0.14;
+    // Hand-spun khadi slub texture + delicate woven Indian golden/ivory butti dots
+    ctx.globalAlpha = 0.15;
     ctx.fillStyle = `#${light.getHexString()}`;
     for (let x = 0; x < W; x += 24) {
       ctx.fillRect(x, 0, 2, H);
@@ -258,31 +361,46 @@ function getFabricTexture(
       const sy = (i * 83) % H;
       ctx.fillRect(sx, sy, 10 + (i % 14), 1);
     }
+    // Traditional tiny diamond butti weave
+    ctx.fillStyle = '#f7dfa0';
+    ctx.globalAlpha = 0.22;
+    for (let gy = 16; gy < H; gy += 32) {
+      for (let gx = 16; gx < W; gx += 32) {
+        const ox = gx + ((gy / 32) % 2 === 0 ? 0 : 16);
+        ctx.beginPath();
+        ctx.moveTo(ox, gy - 3.2);
+        ctx.lineTo(ox + 2.8, gy);
+        ctx.lineTo(ox, gy + 3.2);
+        ctx.lineTo(ox - 2.8, gy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
     ctx.globalAlpha = 1;
   } else if (kind === 'frock_print') {
-    // Nostalgic 1990s Indian block-printed cotton floral motifs
+    // Traditional Indian block-printed floral & gold zari pattu motifs
     for (let gy = 16; gy < H; gy += 32) {
       for (let gx = 16; gx < W; gx += 32) {
         const ox = gx + ((gy / 32) % 2 === 0 ? 0 : 14);
-        ctx.fillStyle = `#${light.getHexString()}`;
-        ctx.globalAlpha = 0.34;
+        ctx.fillStyle = '#fff3cf';
+        ctx.globalAlpha = 0.38;
         for (let p = 0; p < 5; p++) {
           const a = (p / 5) * Math.PI * 2;
           ctx.beginPath();
-          ctx.arc(ox + Math.cos(a) * 4.5, gy + Math.sin(a) * 4.5, 2.3, 0, Math.PI * 2);
+          ctx.arc(ox + Math.cos(a) * 4.6, gy + Math.sin(a) * 4.6, 2.3, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.fillStyle = `#${accent.getHexString()}`;
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = 0.55;
         ctx.beginPath();
-        ctx.arc(ox, gy, 2.1, 0, Math.PI * 2);
+        ctx.arc(ox, gy, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.globalAlpha = 1;
   } else {
-    // Crisp school-uniform cotton twill diagonal weave
-    ctx.strokeStyle = 'rgba(20, 20, 24, 0.05)';
+    // Crisp Indian school-uniform cotton poplin/twill weave
+    ctx.strokeStyle = 'rgba(20, 26, 48, 0.045)';
     ctx.lineWidth = 1;
     for (let i = -H; i < W + H; i += 6) {
       ctx.beginPath();
@@ -451,18 +569,22 @@ function addHairGeometry(
           braid.add(rightPlait);
         }
 
-        // Sleek dark hair elastic tie near bottom of braid (matching reference!)
-        const tieMat = new THREE.MeshStandardMaterial({
-          color: 0x1a2238,
-          roughness: 0.55,
-        });
+        // Bright Indian school/festival hair ribbon & bow near bottom of braid
         const tieBand = new THREE.Mesh(
-          new THREE.TorusGeometry(0.027, 0.0085, 6, 12),
-          tieMat,
+          new THREE.TorusGeometry(0.028, 0.011, 6, 12),
+          accentMat,
         );
         tieBand.rotation.x = Math.PI / 2;
         tieBand.position.set(-side * 0.024, -0.405, 0.168);
         braid.add(tieBand);
+
+        const bowWing = new THREE.Mesh(
+          new THREE.BoxGeometry(0.068, 0.024, 0.024),
+          accentMat,
+        );
+        bowWing.position.set(-side * 0.024, -0.405, 0.185);
+        bowWing.rotation.z = side * 0.22;
+        braid.add(bowWing);
 
         // Soft wispy tapered hair tassel below the elastic band
         const tassel = new THREE.Mesh(
@@ -964,14 +1086,16 @@ export function createCustomizedCharacter(
 
   const primaryOutfitColor =
     outfitStyle === 'school_uniform'
-      ? outfitColor || 0xf7b71d
+      ? outfitColor || 0xf4f1e6
       : outfitColor;
   const secondaryBottomColor =
     outfitStyle === 'school_uniform'
-      ? 0x1f2b4d
+      ? 0x1b294b
       : outfitStyle === 'kurta_pyjama'
-        ? 0xf2e7d2
-        : preset.secondaryColor;
+        ? 0xf3ead7
+        : outfitStyle === 'shirt_shorts'
+          ? (preset.secondaryColor || 0x5d4c37)
+          : preset.secondaryColor;
 
   const topFabricKind =
     outfitStyle === 'kurta_pyjama'
@@ -1004,23 +1128,46 @@ export function createCustomizedCharacter(
     sheen: 0.24,
     sheenRoughness: 0.82,
   });
-  const poloNavyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1a243e,
+  const uniformNavyMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1b294b,
     roughness: 0.74,
     metalness: 0.0,
     sheen: 0.25,
     sheenRoughness: 0.8,
   });
-  const poloWhiteTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xfbf9f4,
-    roughness: 0.65,
+  const uniformTieMat = new THREE.MeshStandardMaterial({
+    map: getSchoolTieTexture(),
+    roughness: 0.6,
+  });
+  const zariBorderMat = new THREE.MeshStandardMaterial({
+    map: getZariBorderTexture(
+      outfitStyle === 'frock' ? secondaryBottomColor : primaryOutfitColor,
+    ),
+    roughness: 0.42,
+    metalness: 0.32,
+  });
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xe6b543,
+    roughness: 0.28,
+    metalness: 0.78,
+  });
+  const silverMetalMat = new THREE.MeshStandardMaterial({
+    color: 0xd9dee6,
+    roughness: 0.24,
+    metalness: 0.85,
+  });
+  const beltLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0x261d18,
+    roughness: 0.52,
   });
   const trimAccentMat = new THREE.MeshStandardMaterial({
     color:
       outfitStyle === 'school_uniform'
-        ? 0x1a243e
-        : new THREE.Color(outfitColor).offsetHSL(0.06, 0.08, -0.14),
-    roughness: 0.68,
+        ? 0xb82430 // Iconic crimson Indian school ribbon & trim
+        : outfitStyle === 'frock'
+          ? 0xc4263d
+          : new THREE.Color(outfitColor).offsetHSL(0.06, 0.08, -0.14),
+    roughness: 0.6,
   });
   const skinMat = new THREE.MeshPhysicalMaterial({
     color: preset.skinColor,
@@ -1054,10 +1201,16 @@ export function createCustomizedCharacter(
           clearcoat: 0.78,
           clearcoatRoughness: 0.14,
         })
-      : new THREE.MeshStandardMaterial({
-          color: preset.sandalColor,
-          roughness: 0.58,
-        });
+      : outfitStyle === 'kurta_pyjama'
+        ? new THREE.MeshStandardMaterial({
+            color: 0x7a341e,
+            roughness: 0.46,
+            metalness: 0.08,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: preset.sandalColor,
+            roughness: 0.58,
+          });
   const shoeSoleMat = new THREE.MeshStandardMaterial({
     color: 0x222328,
     roughness: 0.78,
@@ -1067,7 +1220,7 @@ export function createCustomizedCharacter(
     roughness: 0.8,
   });
 
-  // Clean Pixar animated child/teen proportions
+  // Clean Pixar animated Indian child/teen proportions
   const isTeen = preset.ageGroup === 'teen';
   const shoulderHalfW = isTeen ? 0.236 : 0.222;
   const hipHalfW = isTeen ? 0.106 : 0.1;
@@ -1077,14 +1230,19 @@ export function createCustomizedCharacter(
   bodyRoot.position.y = 0.68;
   root.add(bodyRoot);
 
-  // Articulated 2-segment legs: tailored full-length navy trousers for school uniform & kurta, or shorts/frock
-  const isLongPants =
-    outfitStyle === 'kurta_pyjama' || outfitStyle === 'school_uniform';
+  // Articulated 2-segment legs:
+  // - kurta_pyjama: full-length churidar/pyjama trousers with ankle gathers + Mojari shoes
+  // - school_uniform: boys wear classic navy half-pants (shorts); girls wear pleated navy tunic skirt (bare thighs/knees) + knee socks & black school shoes
+  // - shirt_shorts: knee-length cotton half-pants + Hawai/Kolhapuri chappal
+  // - frock: bare legs with silver payal anklets + chappal under flared pattu skirt
+  const isLongPants = outfitStyle === 'kurta_pyjama';
+  const hasBareThighs =
+    outfitStyle === 'frock' || (outfitStyle === 'school_uniform' && isGirl);
   const makeLeg = (xOffset: number): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
     hip.position.set(xOffset, 0, 0);
 
-    const thighMat = outfitStyle === 'frock' ? skinMat : bottomMat;
+    const thighMat = hasBareThighs ? skinMat : bottomMat;
     const hipCap = new THREE.Mesh(
       new THREE.SphereGeometry(0.082, 10, 8),
       thighMat,
@@ -1104,13 +1262,13 @@ export function createCustomizedCharacter(
     thigh.castShadow = true;
     hip.add(thigh);
 
-    // Hem cuff for shorts
-    if (!isLongPants && outfitStyle !== 'frock') {
+    // Neat hem cuff for boys' half-pants (school_uniform boys & shirt_shorts)
+    if (!isLongPants && !hasBareThighs) {
       const cuff = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.07, 0.072, 0.055, 12),
+        new THREE.CylinderGeometry(0.072, 0.075, 0.06, 12),
         bottomMat,
       );
-      cuff.position.y = -0.27;
+      cuff.position.y = -0.265;
       hip.add(cuff);
     }
 
@@ -1124,7 +1282,7 @@ export function createCustomizedCharacter(
     );
     knee.add(kneeCap);
 
-    // Straight tailored trouser leg down to ankle (or contoured calf for shorts/frock)
+    // Straight tailored pyjama leg down to ankle (or natural bare knee transitioning into socks/anklets)
     const calf = new THREE.Mesh(
       new THREE.CylinderGeometry(
         isLongPants ? 0.07 : 0.058,
@@ -1139,23 +1297,25 @@ export function createCustomizedCharacter(
     knee.add(calf);
 
     if (outfitStyle === 'school_uniform') {
-      // Neat folded trouser hem cuff right above the glossy school shoe
-      const trouserHem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.064, 0.065, 0.032, 12),
-        bottomMat,
+      // Signature calf/knee-high crisp white Indian school socks with double navy elastic stripes!
+      const sockCylinder = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.044, 0.225, 12),
+        sockMat,
       );
-      trouserHem.position.y = -0.285;
-      knee.add(trouserHem);
+      sockCylinder.position.y = -0.195;
+      knee.add(sockCylinder);
+
+      for (const bandY of [-0.092, -0.11]) {
+        const sockStripe = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.0565, 0.0555, 0.009, 12),
+          uniformNavyMat,
+        );
+        sockStripe.position.y = bandY;
+        knee.add(sockStripe);
+      }
 
       if (isGirl) {
-        // Reference girl's glossy black Mary-Jane shoe with crisp white sock peeking on instep!
-        const whiteAnkleSock = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.048, 0.046, 0.055, 10),
-          sockMat,
-        );
-        whiteAnkleSock.position.y = -0.3;
-        knee.add(whiteAnkleSock);
-
+        // Girl's glossy black Bata Mary-Jane school shoe over white sock instep
         const whiteInstep = new THREE.Mesh(
           new THREE.SphereGeometry(0.048, 10, 8),
           sockMat,
@@ -1164,7 +1324,6 @@ export function createCustomizedCharacter(
         whiteInstep.position.set(0, -0.312, 0.038);
         knee.add(whiteInstep);
 
-        // Sleek glossy black Mary-Jane body (rounded toe + heel shell)
         const shoeShell = new THREE.Mesh(
           new THREE.CapsuleGeometry(0.054, 0.11, 6, 12),
           sandalMat,
@@ -1175,7 +1334,6 @@ export function createCustomizedCharacter(
         shoeShell.castShadow = true;
         knee.add(shoeShell);
 
-        // Signature Mary-Jane black strap curving cleanly across the white sock instep
         const mjStrap = new THREE.Mesh(
           new THREE.TorusGeometry(0.052, 0.011, 6, 14, Math.PI),
           sandalMat,
@@ -1191,7 +1349,7 @@ export function createCustomizedCharacter(
         sole.position.set(0, -0.349, 0.048);
         knee.add(sole);
       } else {
-        // Reference boy's glossy black leather derby lace-up school shoe
+        // Boy's glossy black leather school shoe
         const ankleCollar = new THREE.Mesh(
           new THREE.CylinderGeometry(0.052, 0.05, 0.045, 10),
           sandalMat,
@@ -1209,7 +1367,6 @@ export function createCustomizedCharacter(
         shoeUpper.castShadow = true;
         knee.add(shoeUpper);
 
-        // Subtle lace bridge detail
         for (let l = 0; l < 2; l++) {
           const lace = new THREE.Mesh(
             new THREE.BoxGeometry(0.046, 0.008, 0.014),
@@ -1227,8 +1384,55 @@ export function createCustomizedCharacter(
         sole.position.set(0, -0.349, 0.048);
         knee.add(sole);
       }
+    } else if (outfitStyle === 'kurta_pyjama') {
+      // Churidar ankle gathers + traditional Indian embroidered Mojari / Jutti shoes
+      for (let r = 0; r < 2; r++) {
+        const gather = new THREE.Mesh(
+          new THREE.TorusGeometry(0.058, 0.01, 6, 12),
+          bottomMat,
+        );
+        gather.rotation.x = Math.PI / 2;
+        gather.position.y = -0.255 - r * 0.026;
+        knee.add(gather);
+      }
+
+      const mojariUpper = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.054, 0.115, 6, 12),
+        sandalMat,
+      );
+      mojariUpper.rotation.x = Math.PI / 2;
+      mojariUpper.scale.set(1.06, 1.0, 0.7);
+      mojariUpper.position.set(0, -0.32, 0.048);
+      mojariUpper.castShadow = true;
+      knee.add(mojariUpper);
+
+      const mojariZari = new THREE.Mesh(
+        new THREE.BoxGeometry(0.052, 0.012, 0.065),
+        goldTrimMat,
+      );
+      mojariZari.position.set(0, -0.292, 0.072);
+      mojariZari.rotation.x = 0.18;
+      knee.add(mojariZari);
+
+      const sole = new THREE.Mesh(
+        new THREE.BoxGeometry(0.112, 0.02, 0.22),
+        shoeSoleMat,
+      );
+      sole.position.set(0, -0.349, 0.048);
+      knee.add(sole);
     } else {
-      // Sculpted human foot + authentic chappal (sandal sole & V-strap)
+      // Traditional silver Payal (anklet) for girls wearing pattu frock
+      if (outfitStyle === 'frock') {
+        const payal = new THREE.Mesh(
+          new THREE.TorusGeometry(0.046, 0.007, 6, 12),
+          silverMetalMat,
+        );
+        payal.rotation.x = Math.PI / 2;
+        payal.position.y = -0.285;
+        knee.add(payal);
+      }
+
+      // Sculpted foot + classic Indian Kolhapuri / Hawai chappal
       const footMesh = new THREE.Mesh(
         new THREE.CapsuleGeometry(0.046, 0.095, 5, 10),
         skinMat,
@@ -1266,14 +1470,16 @@ export function createCustomizedCharacter(
   const rightLegParts = makeLeg(hipHalfW);
   bodyRoot.add(leftLegParts.hip, rightLegParts.hip);
 
-  // Torso group pivoted at waist with clean Pixar silhouette
+  // Torso group pivoted at waist with clean Pixar Indian child silhouette
   const torso = new THREE.Group();
   bodyRoot.add(torso);
 
-  // Sculpted pelvis & trouser waist
+  // Sculpted pelvis & waist/pinafore base
   const hipsMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(0.175, 0.186, 0.18, 16),
-    outfitStyle === 'frock' ? topMat : bottomMat,
+    outfitStyle === 'frock' || outfitStyle === 'kurta_pyjama'
+      ? topMat
+      : bottomMat,
   );
   hipsMesh.scale.set(1.04, 1.0, 0.68);
   hipsMesh.position.y = 0.045;
@@ -1283,12 +1489,12 @@ export function createCustomizedCharacter(
   // Sculpted contoured upper torso (soft Pixar child/teen taper)
   const torsoLathePts = [
     new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.178, 0.015), // soft relaxed shirt hem
-    new THREE.Vector2(0.174, 0.15), // lower ribcage
-    new THREE.Vector2(isTeen ? 0.2 : 0.19, 0.35), // chest
-    new THREE.Vector2(isTeen ? 0.212 : 0.198, 0.455), // shoulders
-    new THREE.Vector2(0.135, 0.515), // trapezius slope
-    new THREE.Vector2(0.078, 0.535), // collar base
+    new THREE.Vector2(0.178, 0.015),
+    new THREE.Vector2(0.174, 0.15),
+    new THREE.Vector2(isTeen ? 0.2 : 0.19, 0.35),
+    new THREE.Vector2(isTeen ? 0.212 : 0.198, 0.455),
+    new THREE.Vector2(0.135, 0.515),
+    new THREE.Vector2(0.078, 0.535),
   ];
   const torsoGeo = new THREE.LatheGeometry(torsoLathePts, 18);
   const chestMesh = new THREE.Mesh(torsoGeo, topMat);
@@ -1298,7 +1504,7 @@ export function createCustomizedCharacter(
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
-  // Slender Pixar neck cylinder bridging polo collar into the expressive head
+  // Slender Pixar neck cylinder bridging collar into head
   const neckMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(0.056, 0.066, 0.13, 12),
     skinMat,
@@ -1307,144 +1513,263 @@ export function createCustomizedCharacter(
   neckMesh.castShadow = true;
   torso.add(neckMesh);
 
-  // Crisp folded collar ring (dark navy + white edge trim for school_uniform polo!)
+  // Crisp Indian clothing collars, ties, belts, kurtas, frocks & dupattas
   if (outfitStyle === 'school_uniform') {
+    // Crisp pointed shirt collar band
     const collarBase = new THREE.Mesh(
-      new THREE.TorusGeometry(0.086, 0.024, 8, 18),
-      poloNavyMat,
+      new THREE.TorusGeometry(0.085, 0.022, 8, 18),
+      topMat,
     );
     collarBase.rotation.x = Math.PI / 2 + 0.14;
     collarBase.scale.set(1.06, 0.92, 1.0);
     collarBase.position.set(0, 0.608, 0.008);
     torso.add(collarBase);
 
-    // Crisp white polo collar tipping stripe along the outer collar rim
-    const collarWhiteStripe = new THREE.Mesh(
-      new THREE.TorusGeometry(0.098, 0.006, 6, 18),
-      poloWhiteTrimMat,
-    );
-    collarWhiteStripe.rotation.x = Math.PI / 2 + 0.14;
-    collarWhiteStripe.scale.set(1.06, 0.92, 1.0);
-    collarWhiteStripe.position.set(0, 0.614, 0.01);
-    torso.add(collarWhiteStripe);
-
-    // Sculpted folded front V-neck polo collar wings (left & right lapel flaps)
     for (const s of [-1, 1]) {
-      const lapel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.072, 0.048, 0.016),
-        poloNavyMat,
+      const collarPoint = new THREE.Mesh(
+        new THREE.BoxGeometry(0.068, 0.044, 0.014),
+        topMat,
       );
-      lapel.position.set(s * 0.056, 0.562, 0.092);
-      lapel.rotation.set(-0.28, s * 0.34, s * 0.42);
-      torso.add(lapel);
-
-      const lapelStripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.074, 0.009, 0.018),
-        poloWhiteTrimMat,
-      );
-      lapelStripe.position.set(s * 0.056, 0.542, 0.096);
-      lapelStripe.rotation.set(-0.28, s * 0.34, s * 0.42);
-      torso.add(lapelStripe);
+      collarPoint.position.set(s * 0.05, 0.566, 0.095);
+      collarPoint.rotation.set(-0.28, s * 0.34, s * 0.48);
+      torso.add(collarPoint);
     }
 
-    // Relaxed untucked yellow polo shirt hem draping cleanly over navy trousers
-    const poloHem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.178, 0.194, 0.11, 18),
+    // Classic Indian maroon-gold-navy striped school tie!
+    const tieKnot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.042, 0.042, 0.022),
+      uniformTieMat,
+    );
+    tieKnot.position.set(0, 0.556, 0.114);
+    torso.add(tieKnot);
+
+    const tieBlade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.036, 0.32, 4),
+      uniformTieMat,
+    );
+    tieBlade.rotation.y = Math.PI / 4;
+    tieBlade.scale.set(1.0, 1.0, 0.3);
+    tieBlade.position.set(0, 0.382, 0.13);
+    torso.add(tieBlade);
+
+    // Shirt breast pocket + circular gold-and-navy school crest badge on left chest
+    const pocket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.072, 0.075, 0.01),
       topMat,
     );
-    poloHem.scale.set(1.02, 1.0, 0.68);
-    poloHem.position.y = 0.068;
-    poloHem.castShadow = true;
-    torso.add(poloHem);
+    pocket.position.set(0.092, 0.415, 0.123);
+    pocket.rotation.y = 0.28;
+    torso.add(pocket);
 
-    // Subtle yellow polo front placket & 2 tidy matching buttons
-    const placket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.038, 0.155, 0.012),
-      topMat,
-    );
-    placket.position.set(0, 0.47, 0.125);
-    torso.add(placket);
-
-    const poloBtnMat = new THREE.MeshStandardMaterial({
-      color: 0xf8e7b0,
-      roughness: 0.32,
-    });
-    for (let b = 0; b < 2; b++) {
-      const btn = new THREE.Mesh(
-        new THREE.SphereGeometry(0.0085, 8, 6),
-        poloBtnMat,
-      );
-      btn.position.set(0, 0.49 - b * 0.055, 0.133);
-      torso.add(btn);
-    }
-
-    // Iconic circular gold-and-navy embroidered school crest on left chest!
     const crestMat = new THREE.MeshStandardMaterial({
       map: getSchoolCrestTexture(),
       transparent: true,
       roughness: 0.68,
     });
-    const crest = new THREE.Mesh(new THREE.CircleGeometry(0.044, 18), crestMat);
-    crest.position.set(0.092, 0.415, 0.128);
+    const crest = new THREE.Mesh(new THREE.CircleGeometry(0.034, 18), crestMat);
+    crest.position.set(0.092, 0.418, 0.132);
     crest.rotation.y = 0.28;
     crest.rotation.x = -0.08;
     torso.add(crest);
-  } else {
-    const collar = new THREE.Mesh(
-      new THREE.TorusGeometry(0.086, 0.022, 8, 16),
-      topMat,
-    );
-    collar.rotation.x = Math.PI / 2 + 0.12;
-    collar.scale.set(1.05, 0.9, 1.0);
-    collar.position.set(0, 0.605, 0.01);
-    torso.add(collar);
-  }
 
-  // Outfit-specific garment details for non-school-uniform styles
-  if (outfitStyle === 'kurta_pyjama') {
-    const kurtaSkirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.182, 0.242, 0.44, 16),
+    // Waist belt + silver buckle
+    const belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.18, 0.044, 18),
+      beltLeatherMat,
+    );
+    belt.scale.set(1.04, 1.0, 0.69);
+    belt.position.y = 0.105;
+    torso.add(belt);
+
+    const buckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.052, 0.048, 0.024),
+      silverMetalMat,
+    );
+    buckle.position.set(0, 0.105, 0.124);
+    torso.add(buckle);
+
+    if (isGirl) {
+      // Classic Indian schoolgirl pleated navy pinafore / tunic skirt & shoulder straps
+      const schoolSkirt = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.178, 0.32, 0.36, 18),
+        uniformNavyMat,
+      );
+      schoolSkirt.scale.set(1.02, 1.0, 0.8);
+      schoolSkirt.position.y = -0.06;
+      schoolSkirt.castShadow = true;
+      torso.add(schoolSkirt);
+
+      for (const s of [-1, 1]) {
+        const strap = new THREE.Mesh(
+          new THREE.BoxGeometry(0.046, 0.46, 0.25),
+          uniformNavyMat,
+        );
+        strap.position.set(s * 0.1, 0.35, 0.0);
+        torso.add(strap);
+      }
+    }
+  } else if (outfitStyle === 'kurta_pyjama') {
+    // Crisp standing Mandarin / Bandhgala collar with golden trim
+    const mandarinCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.078, 0.084, 0.056, 16, 1, true, 0.35, Math.PI * 1.78),
       topMat,
     );
-    kurtaSkirt.scale.set(1.02, 1.0, 0.68);
-    kurtaSkirt.position.y = -0.075;
+    mandarinCollar.position.set(0, 0.608, 0.006);
+    mandarinCollar.rotation.y = Math.PI * 0.1;
+    torso.add(mandarinCollar);
+
+    const collarPiping = new THREE.Mesh(
+      new THREE.TorusGeometry(0.08, 0.008, 6, 16),
+      goldTrimMat,
+    );
+    collarPiping.rotation.x = Math.PI / 2;
+    collarPiping.position.set(0, 0.635, 0.006);
+    torso.add(collarPiping);
+
+    // Flared traditional Kurta skirt with shimmering woven zari hem border
+    const kurtaSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.255, 0.47, 18),
+      topMat,
+    );
+    kurtaSkirt.scale.set(1.02, 1.0, 0.7);
+    kurtaSkirt.position.y = -0.08;
     kurtaSkirt.castShadow = true;
     torso.add(kurtaSkirt);
 
-    const placket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.052, 0.26, 0.022),
-      trimAccentMat,
+    const kurtaZariHem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.242, 0.256, 0.068, 18),
+      zariBorderMat,
     );
-    placket.position.set(0, 0.42, 0.126);
+    kurtaZariHem.scale.set(1.02, 1.0, 0.7);
+    kurtaZariHem.position.y = -0.285;
+    torso.add(kurtaZariHem);
+
+    // Embroidered button placket + 4 golden kurta buttons
+    const placket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.054, 0.27, 0.02),
+      zariBorderMat,
+    );
+    placket.position.set(0, 0.43, 0.125);
     torso.add(placket);
+
+    for (let b = 0; b < 4; b++) {
+      const btn = new THREE.Mesh(
+        new THREE.SphereGeometry(0.011, 8, 6),
+        goldTrimMat,
+      );
+      btn.position.set(0, 0.515 - b * 0.058, 0.136);
+      torso.add(btn);
+    }
+
+    if (isGirl) {
+      // Graceful diagonal Silk Dupatta draped over left shoulder & chest (Salwar Kameez)
+      const dupattaColor = new THREE.Color(primaryOutfitColor).offsetHSL(0.45, 0.08, 0.05);
+      const dupattaMat = new THREE.MeshPhysicalMaterial({
+        color: dupattaColor,
+        roughness: 0.6,
+        sheen: 0.55,
+        sheenColor: new THREE.Color(0xfff4d4),
+      });
+      const dupattaSash = new THREE.Mesh(
+        new THREE.BoxGeometry(0.095, 0.58, 0.275),
+        dupattaMat,
+      );
+      dupattaSash.position.set(-0.02, 0.32, 0.008);
+      dupattaSash.rotation.z = -0.58;
+      dupattaSash.castShadow = true;
+      torso.add(dupattaSash);
+
+      const dupattaTail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.36, 0.03),
+        dupattaMat,
+      );
+      dupattaTail.position.set(-0.145, 0.32, -0.145);
+      dupattaTail.rotation.z = 0.14;
+      torso.add(dupattaTail);
+    }
   } else if (outfitStyle === 'frock') {
+    // Traditional Indian Pattu Pavadai / Ghagra Choli / Zari Frock
+    const neckZari = new THREE.Mesh(
+      new THREE.TorusGeometry(0.092, 0.016, 8, 18),
+      goldTrimMat,
+    );
+    neckZari.rotation.x = Math.PI / 2 + 0.12;
+    neckZari.scale.set(1.06, 0.92, 1.0);
+    neckZari.position.set(0, 0.6, 0.012);
+    torso.add(neckZari);
+
+    // Flared pleated silk skirt with thick woven gold Zari border at hem
     const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.178, 0.365, 0.49, 18),
+      new THREE.CylinderGeometry(0.178, 0.375, 0.5, 20),
       topMat,
     );
-    skirt.scale.set(1.0, 1.0, 0.84);
-    skirt.position.y = -0.085;
+    skirt.scale.set(1.0, 1.0, 0.85);
+    skirt.position.y = -0.09;
     skirt.castShadow = true;
     torso.add(skirt);
 
     const hemTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.34, 0.37, 0.075, 18),
-      bottomMat,
+      new THREE.CylinderGeometry(0.34, 0.378, 0.095, 20),
+      zariBorderMat,
     );
-    hemTrim.scale.set(1.0, 1.0, 0.84);
+    hemTrim.scale.set(1.0, 1.0, 0.85);
     hemTrim.position.y = -0.295;
     torso.add(hemTrim);
 
+    // Embroidered Kamarbandh waistband with central gold medallion
     const sash = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.186, 0.07, 16),
-      trimAccentMat,
+      new THREE.CylinderGeometry(0.182, 0.188, 0.075, 18),
+      zariBorderMat,
     );
     sash.scale.set(1.02, 1.0, 0.72);
     sash.position.y = 0.12;
     torso.add(sash);
+
+    const waistGem = new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 8, 8),
+      goldTrimMat,
+    );
+    waistGem.scale.set(1.2, 1.0, 0.55);
+    waistGem.position.set(0, 0.12, 0.132);
+    torso.add(waistGem);
+
+    // Sheer contrasting Odhni / Dupatta sash
+    const odhniMat = new THREE.MeshPhysicalMaterial({
+      color: secondaryBottomColor,
+      roughness: 0.58,
+      sheen: 0.5,
+      sheenColor: new THREE.Color(0xffeab3),
+    });
+    const odhni = new THREE.Mesh(
+      new THREE.BoxGeometry(0.075, 0.54, 0.27),
+      odhniMat,
+    );
+    odhni.position.set(-0.025, 0.325, 0.008);
+    odhni.rotation.z = -0.58;
+    torso.add(odhni);
   } else if (outfitStyle === 'shirt_shorts') {
+    // 1990s Indian kid Madras-check half-shirt: pointed collar, breast pocket, button placket & belt
+    const collarBase = new THREE.Mesh(
+      new THREE.TorusGeometry(0.086, 0.022, 8, 16),
+      topMat,
+    );
+    collarBase.rotation.x = Math.PI / 2 + 0.14;
+    collarBase.scale.set(1.05, 0.9, 1.0);
+    collarBase.position.set(0, 0.606, 0.01);
+    torso.add(collarBase);
+
+    for (const s of [-1, 1]) {
+      const collarFlap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.064, 0.042, 0.014),
+        topMat,
+      );
+      collarFlap.position.set(s * 0.05, 0.564, 0.095);
+      collarFlap.rotation.set(-0.28, s * 0.34, s * 0.45);
+      torso.add(collarFlap);
+    }
+
     const buttonStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 0.41, 0.015),
+      new THREE.BoxGeometry(0.042, 0.41, 0.015),
       trimAccentMat,
     );
     buttonStrip.position.set(0, 0.35, 0.124);
@@ -1462,9 +1787,34 @@ export function createCustomizedCharacter(
       btn.position.set(0, 0.21 + b * 0.095, 0.134);
       torso.add(btn);
     }
+
+    // Left breast pocket
+    const pocket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.072, 0.074, 0.014),
+      trimAccentMat,
+    );
+    pocket.position.set(0.09, 0.415, 0.125);
+    pocket.rotation.y = 0.26;
+    torso.add(pocket);
+
+    // Shorts waist belt & brass buckle
+    const belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.18, 0.042, 16),
+      beltLeatherMat,
+    );
+    belt.scale.set(1.04, 1.0, 0.69);
+    belt.position.y = 0.105;
+    torso.add(belt);
+
+    const buckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.048, 0.044, 0.022),
+      goldTrimMat,
+    );
+    buckle.position.set(0, 0.105, 0.124);
+    torso.add(buckle);
   }
 
-  // Articulated 2-segment Pixar arms (soft rounded sleeve + polo navy/white cuff trim + smooth tapered forearm & hand)
+  // Articulated 2-segment Pixar arms (crisp shirt/kurta/choli sleeves + smooth forearm & hand)
   const isLongSleeve = outfitStyle === 'kurta_pyjama';
   const makeArm = (
     xOffset: number,
@@ -1489,21 +1839,21 @@ export function createCustomizedCharacter(
     upperArm.castShadow = true;
     shoulder.add(upperArm);
 
-    // Signature dark navy + white stripe polo sleeve cuff band (matching reference photo!)
-    if (outfitStyle === 'school_uniform') {
-      const sleeveCuff = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.059, 0.059, 0.032, 12),
-        poloNavyMat,
+    // Folded sleeve cuff / Zari gold arm trim for traditional & school outfits
+    if (outfitStyle === 'frock') {
+      const choliBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.059, 0.059, 0.03, 12),
+        goldTrimMat,
       );
-      sleeveCuff.position.y = -0.198;
-      shoulder.add(sleeveCuff);
-
-      const sleeveStripe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0605, 0.0605, 0.0085, 12),
-        poloWhiteTrimMat,
+      choliBand.position.y = -0.195;
+      shoulder.add(choliBand);
+    } else if (outfitStyle === 'school_uniform' || outfitStyle === 'shirt_shorts') {
+      const sleeveHem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 0.026, 12),
+        topMat,
       );
-      sleeveStripe.position.y = -0.198;
-      shoulder.add(sleeveStripe);
+      sleeveHem.position.y = -0.196;
+      shoulder.add(sleeveHem);
     }
 
     const elbow = new THREE.Group();
